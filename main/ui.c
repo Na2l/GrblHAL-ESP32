@@ -522,6 +522,7 @@ static esp_err_t ui_files_handler (httpd_req_t *req)
 static esp_err_t ui_files_upload_handler (httpd_req_t *req)
 {
     char path[64] = "";
+    char dir[4] = "";
     char buf[512];
     vfs_file_t *file;
     size_t total = 0;
@@ -529,6 +530,17 @@ static esp_err_t ui_files_upload_handler (httpd_req_t *req)
 
     if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/')
         return ui_ok(req, false, "bad path");
+
+    // POST /api/files?path=/<dir>&dir=1 creates a directory instead of
+    // uploading: the PCB wizard needs a project folder per job, and the FAT
+    // layer has no way to create one implicitly from a file path.
+    if(ui_query_str(req, "dir", dir, sizeof(dir)) && dir[0] == '1') {
+        vfs_stat_t st;
+        // Idempotent: an existing project folder is not an error for the wizard.
+        if(vfs_stat(path, &st) == 0 && st.st_mode.directory)
+            return ui_ok(req, true, NULL);
+        return ui_ok(req, vfs_mkdir(path) == 0, "mkdir failed");
+    }
 
     if((file = vfs_open(path, "w")) == NULL)
         return ui_ok(req, false, "cannot create");

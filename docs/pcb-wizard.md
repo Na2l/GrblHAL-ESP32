@@ -5,6 +5,19 @@ runs on a PC with FlatCAM) and the **PCB wizard** in the web UI (runs on the
 controller). The wizard does not generate G-code; it consumes a project folder
 that matches this contract.
 
+## Creating the folder
+
+The project folder is created through the UI's file API (the FAT layer cannot
+create a directory implicitly from a file path):
+
+```sh
+curl -X POST "http://<ip>/api/files?path=/relay4&dir=1"     # idempotent
+curl --data-binary @top.nc "http://<ip>/api/files?path=/relay4/top.nc"
+```
+
+`/api/files?path=/<dir>&dir=1` answers `{"ok":true}` for a new folder *and* for
+one that already exists.
+
 ## Folder layout
 
 The project folder lives on the controller's SD card (`/sdcard/<project>/`).

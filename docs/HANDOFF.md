@@ -86,6 +86,17 @@ pio run -e dlc32-max
   31,307 B, 71 % less; identity fallback byte-identical). `main/index_html.h`
   is gone - the page comes from the generated `main/app_assets.h`.
 
+## On the SD card (2026-11-25)
+
+- `/relay4/` is a real project folder from the FlatCAM helper:
+  `top.nc` (384,116 B), `drills.nc` (6,529 B, 3 tools), `profile.nc`
+  (6,117 B), `project.json`. Uploaded byte-exact; `verify.py` passes locally.
+  It is the first folder the PCB wizard can be pointed at.
+- New endpoint: `POST /api/files?path=/<dir>&dir=1` creates a folder
+  (idempotent). No UI button yet.
+- Older generations still on the card: `/pcb1`, `/proj1`, `/proj_test`, and a
+  0-byte `/top.nc` + `/drills.nc` at the root - left untouched.
+
 ## Test tooling (browser)
 
 Playwright + Chromium live outside the repo (`.tools/`, gitignored). To run the
