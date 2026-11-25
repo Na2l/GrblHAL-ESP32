@@ -112,12 +112,16 @@ Design agreed, not implemented:
   heap ~230 KB (no PSRAM on this module).
 
 ### 4. New WebUI (wizard-like) — P1 implemented
-- Static assets in `storage` partition (4.43 MB) or SD; served gzip; browser
-  does rendering. No device RAM cost for UI itself.
-- Endpoints needed: project list/save (SD), file upload, job start/stop/pause,
-  heightmap start/cancel/status/events, OTA upload/status, settings.
-- Wizard flow to mirror Arduino pages: select wizard (PCB / Flatten / Simple
-  job) -> folder -> file -> jog/zero -> probe/heightmap -> run -> progress.
+- Single self-contained page embedded in the app image: `main/index.html` is
+  compiled into `main/app_assets.h` by `scripts/gen_assets.py` (plain + gzip,
+  108 kB -> 31 kB), so it costs flash, not RAM, and needs no storage partition.
+  Browser does all rendering; PWA install works (docs/PWA_INSTALL.md).
+- Served from `ui.c` on port 80 together with the API: status/poll, command,
+  jog, zero, home, files (list/upload/delete), settings, diag, pins, SD
+  mount/unmount, heightmap, output, OTA.
+- Wizard flow: select wizard (PCB / Flatten / Simple job) -> folder -> file ->
+  jog/zero -> probe/heightmap -> run -> progress. Setup and calibration wizards
+  are implemented; the run steps are not (they need job streaming, see 7).
 - During transfers assume no other activity (accepted).
 
 ### 5. SmartPCB generator (Python side)
@@ -134,6 +138,39 @@ Design agreed, not implemented:
 - Probe/heightmap dry run (dial indicator/pen), then scrap PCB.
 - OTA power-cut/rollback matrix.
 - Regression: WiFi/WebUI/SD, 4-axis jog, existing G-code.
+
+### 7. SD job streaming (P2) - design, not implemented
+The UI's job page is a placeholder, but the **streaming engine is already
+compiled into the firmware**; only the entry point and UI are missing.
+
+What exists in `main/sdcard/fs_stream.c` (`FS_ENABLE`, listed in
+`main/CMakeLists.txt`):
+- `stream_file(state, path)` - refuses unless idle/check mode, opens the file,
+  redirects `hal.stream` to it, tracks line numbers, traps status messages to
+  terminate on error, and cleans up when the program completes or is reset.
+- `stream_get_job_info()` -> `stream_job_t {name, size, pos, line_number}` -
+  everything needed for a progress bar.
+- Pause/resume ride on the normal realtime commands; the job survives a feed
+  hold and is aborted by a soft reset.
+- Today the only callers are the disabled ESP3D webui (`ESP700`/`ESP701` in
+  `main/webui/commands_v*.c`) - our `ui.c` never calls it, which is why the
+  page says "no job running".
+
+Work needed:
+1. `ui.c`: `GET /api/job` (state, file, size, pos, line, percent, feed) and
+   `POST /api/job {action: start|pause|resume|stop, path}`.
+   - `start` must run in the grbl task context (`task_add_immediate()`), not in
+     the HTTP server task; reuse the guards from `stream_file()` (idle only).
+   - stop = `CMD_RESET` (+ unlock); pause = `CMD_FEED_HOLD`; resume =
+     `CMD_CYCLE_START`.
+2. Job page: pick a file from `/api/files`, Start/Pause/Resume/Stop, progress
+   bar + line counter, and a warning that a stop is a reset (loses position
+   unless homed).
+3. Wizard run steps then call the same endpoint (PCB/flatten run flows).
+
+Open questions: M6/tool-change suspend (`hal.stream.suspend_read`); whether to
+auto-home or refuse start when `$20=0`; how much of the file to keep for
+"resume from line N" after a stop.
 
 ## Bring-up log (24 Nov 2026)
 
@@ -154,10 +191,26 @@ Design agreed, not implemented:
   `M102` (probe grid) not run yet - needs the work area clear.
 - WiFi STA re-joined (192.168.1.66); OTA endpoint on port 8080.
 
+## Bring-up log (25 Nov 2026)
+
+- `CONFIG_HTTPD_MAX_REQ_HDR_LEN` was 512 -> every real browser got
+  431 and the UI never loaded. Now 2048 (board verified).
+- A clean checkout could not build: `scripts/gen_assets.py` never ran under
+  SCons, so `main/app_assets.h` was missing. Fixed; verified with a clean build.
+- UI page gzipped (108,348 -> 31,307 B) with an identity fallback.
+- PWA install verified in Chrome 131 and Edge 142 (installability errors empty,
+  `beforeinstallprompt` fires); see docs/PWA_INSTALL.md.
+- Header pill shows `commit[-dirty] · built <stamp>`; the build-stamp "dirty"
+  flag now ignores generated files, submodules and untracked dirs.
+- Deployed via A/B OTA repeatedly (ota_0/ota_1 alternating), health gate OK.
+
 ## Current blockers
 
-- Board not on USB (CH340 absent since 22:34) -> cannot flash/test the
-  heightmap + OTA builds. Reconnect/power-cycle the board.
-- Probe wiring/invert (`$6`) and grid parameters (N, span) need confirmation
-  before the first M102 probe.
-- OTA password must be chosen before deployment.
+- Job streaming (7) not started; blocked only by UI work in progress.
+- `docs/screens/` re-capture and the `docs/README.md` gallery rebuild are
+  deferred until the UI edits land (`scripts/capture_screens.mjs` +
+  `scripts/gen_screens_gallery.py` are ready).
+- Upstream PRs for `patches/grbl-naxis4.patch` and
+  `patches/networking-ftpd-sd-mount.patch` not opened (needs pushes to forks ->
+  explicit approval).
+- OTA password rotation deferred by decision (2026-11-25).
