@@ -28,7 +28,8 @@ Rules:
 - Feed mode: `G94` (units/min).
 - Coordinates are relative to the work origin touched at wizard step 2;
   Z=0 is the probed surface (heightmap compensation applied by the controller).
-- File names are case-insensitive; the phase list is fixed, extra files are ignored.
+- File names are case-insensitive; the phase list is fixed, extra files are ignored
+  (`run_flatcam.tcl` from the helper is one of those).
 
 ## Tool-change markers (SmartPCB)
 
@@ -42,6 +43,10 @@ The wizard builds its tool-change dialogs from the G-code. A tool change is a
 - `Dia` is the tool diameter in **mm** (used for the dialog title).
 - `Total`/`tool` is informational (drill count for that tool).
 - Files without markers still run; the wizard then asks for a manual tool change.
+
+FlatCAM Evo's default Excellon preprocessor already emits exactly this line, so
+a job produced with `pcb-toolpath-helper/` normally carries the markers without
+extra work; `postprocess.py` only adds them when a CAM tool did not.
 
 ## Validation (wizard step 1)
 

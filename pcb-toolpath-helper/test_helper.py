@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Tests for the PCB toolpath helper that do not need FlatCAM installed.
+
+    python3 test_helper.py        (or: python3 -m unittest discover -p 'test_*.py')
+
+Covers the parts that are pure text: header normalisation, Excellon tool
+parsing, drill counting, SmartPCB marker injection, and verify.py's verdicts.
+The FlatCAM automation itself cannot be tested here (FlatCAM is GPLv3 and not a
+dependency of this repo); run the generated run_flatcam.py where it is
+installed.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import postprocess  # noqa: E402
+import verify  # noqa: E402
+
+EXCELLON = """M48
+;DRILL file {KiCad}
+FMAT,2
+METRIC
+T1C0.800
+T2C1.000
+%
+T1
+X1.0Y2.0
+X3.0Y4.0
+T2
+X5.0Y6.0
+M30
+"""
+
+DRILL_GCODE = """G90
+G05
+T1
+M6
+X1.0Y2.0
+X3.0Y4.0
+T2
+M6
+X5.0Y6.0
+M30
+"""
+
+
+class TestHeader(unittest.TestCase):
+    def test_adds_missing_modes_after_comments(self):
+        text, missing = postprocess.ensure_header("(comment)\nG0 X1\n")
+        self.assertEqual(missing, ["G21", "G90", "G94"])
+        self.assertTrue(text.startswith("(comment)\nG21\nG90\nG94\nG0 X1\n"))
+
+    def test_keeps_existing_modes(self):
+        src = "G21\nG90\nG94\nG0 X1\n"
+        text, missing = postprocess.ensure_header(src)
+        self.assertEqual(missing, [])
+        self.assertEqual(text, src)
+
+    def test_word_inside_comment_does_not_count(self):
+        text, missing = postprocess.ensure_header("(units are G21)\nG0 X1\n")
+        self.assertIn("G21", missing)
+        self.assertEqual(text.count("G21"), 2)  # the comment plus the added line
+
+
+class TestExcellon(unittest.TestCase):
+    def test_parse_tools(self):
+        self.assertEqual(postprocess.parse_excellon_tools(EXCELLON), {1: 0.8, 2: 1.0})
+
+    def test_parse_tools_spaces(self):
+        self.assertEqual(postprocess.parse_excellon_tools("T3 C 0.5\n"), {3: 0.5})
+
+    def test_count_drills_per_tool(self):
+        self.assertEqual(postprocess.count_drills(DRILL_GCODE), {1: 2, 2: 1})
+
+    def test_count_ignores_comments(self):
+        text = "T1\n(X1 Y1 in a comment)\nX1Y1\n"
+        self.assertEqual(postprocess.count_drills(text), {1: 1})
+
+
+class TestMarkers(unittest.TestCase):
+    def test_markers_inserted_after_tool_change(self):
+        out = postprocess.inject_markers(DRILL_GCODE, {1: 0.8, 2: 1.0})
+        self.assertIn("(MSG, Change to Tool Dia = 0.8000 ||| Total drills for tool T1 = 2)", out)
+        self.assertIn("(MSG, Change to Tool Dia = 1.0000 ||| Total drills for tool T2 = 1)", out)
+        # marker follows the M6 line, not the bare T line
+        lines = out.splitlines()
+        i = lines.index("M6")
+        self.assertTrue(lines[i + 1].startswith("(MSG, Change to Tool Dia = 0.8000"))
+
+    def test_marker_only_once_per_tool(self):
+        src = "T1\nM6\nX1Y1\nT1\nX2Y2\n"
+        out = postprocess.inject_markers(src, {1: 0.8})
+        self.assertEqual(out.count("Change to Tool Dia"), 1)
+
+    def test_existing_markers_untouched(self):
+        src = "(MSG, Change to Tool Dia = 0.8000 ||| Total drills for tool T1 = 1)\nT1\nX1Y1\n"
+        self.assertEqual(postprocess.inject_markers(src, {1: 0.8}), src)
+
+    def test_tool_t_selector_without_m6(self):
+        out = postprocess.inject_markers("T1\nX1Y1\n", {1: 0.8})
+        self.assertEqual(out.splitlines()[1], "(MSG, Change to Tool Dia = 0.8000 ||| Total drills for tool T1 = 1)")
+
+    def test_unknown_tool_diameter_is_zero(self):
+        out = postprocess.inject_markers("T9\nX1Y1\n", {1: 0.8})
+        self.assertIn("Tool Dia = 0.0000", out)
+
+
+class TestProcessFile(unittest.TestCase):
+    def test_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "drills.nc")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(DRILL_GCODE)
+            changes = postprocess.process_file(path, tools={1: 0.8, 2: 1.0})
+            self.assertTrue(any("G21" in c for c in changes))
+            self.assertTrue(any("markers" in c for c in changes))
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("G21", text)
+            self.assertIn("Change to Tool Dia", text)
+
+    def test_second_pass_is_noop(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "top.nc")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("G21\nG90\nG94\nG0 X1\n")
+            self.assertEqual(postprocess.process_file(path, tools=None), [])
+
+
+class TestVerify(unittest.TestCase):
+    def _run(self, folder):
+        return subprocess.run([sys.executable, os.path.join(HERE, "verify.py"), folder],
+                              capture_output=True, text=True)
+
+    def _folder(self, files):
+        d = tempfile.mkdtemp()
+        for name, content in files.items():
+            mode = "wb" if isinstance(content, bytes) else "w"
+            with open(os.path.join(d, name), mode) as fh:
+                fh.write(content)
+        return d
+
+    def test_valid_folder_passes(self):
+        d = self._folder({
+            "top.nc": "G21\nG90\nG94\nG0 X1\n",
+            "drills.nc": "G21\nG90\nG94\n" + DRILL_GCODE,
+        })
+        r = self._run(d)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("tool changes across the folder: 0", r.stdout)
+
+    def test_missing_top_fails(self):
+        d = self._folder({"profile.nc": "G21\nG90\nG94\nG0 X1\n"})
+        r = self._run(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing required phase: top.nc", r.stdout)
+
+    def test_empty_file_fails(self):
+        d = self._folder({"top.nc": ""})
+        r = self._run(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("file is empty", r.stdout)
+
+    def test_binary_file_fails(self):
+        d = self._folder({"top.nc": b"G21\x00\x90binary"})
+        r = self._run(d)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not plain text", r.stdout)
+
+    def test_missing_modes_only_warn(self):
+        d = self._folder({"top.nc": "G0 X1\n"})
+        r = self._run(d)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("WARN", r.stdout)
+        self.assertIn("missing G21", r.stdout)
+
+    def test_comment_only_mode_does_not_count(self):
+        d = self._folder({"top.nc": "G90\nG94\n(units: G21)\nG0 X1\n"})
+        r = self._run(d)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("missing G21", r.stdout)
+
+    def test_markers_counted(self):
+        d = self._folder({
+            "top.nc": "G21\nG90\nG94\n",
+            "drills.nc": "G21\nG90\nG94\n" + postprocess.inject_markers(DRILL_GCODE, {1: 0.8, 2: 1.0}),
+        })
+        r = self._run(d)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("tool changes across the folder: 2", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
