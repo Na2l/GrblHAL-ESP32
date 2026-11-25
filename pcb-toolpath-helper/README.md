@@ -46,10 +46,12 @@ python3 verify.py ./projects/3018-board
 `--runner auto` (default) uses a local `flatcam` if found, else the Docker image
 if present, else only writes the script and tells you how to run it.
 
-Useful options: `--isolation-tool 0.2` (V-bit cut width at `--z-cut`),
-`--passes 1`, `--overlap 20` (percent), `--z-cut -0.1`, `--drill-depth -1.7`,
-`--cutout-tool 3.0`, `--feeds 400`, `--feed-z 90`, `--speed 10000`,
-`--no-mirror-bottom`, `--mirror-drills`.
+Defaults follow the cutting rules in the FlatCAM notes: **V-bit tool shape**
+(`--vbit-tip 0.1 --vbit-angle 30`) so FlatCAM derives the isolation width,
+**`--passes 2`**, **`--overlap 22`** (percent), `--z-cut -0.1`,
+`--drill-depth -1.7`, `--cutout-tool 3.0`, `--feeds 400`, `--feed-z 90`,
+`--speed 10000`. Extras: `--no-mirror-bottom`, `--mirror-drills`, and
+`--isolation-tool <dia>` to override the V-bit with a flat tool.
 
 ## Verified against
 
@@ -58,8 +60,8 @@ FlatCAM **Evo v1.09** (`flatcam:latest`), with the KiCad demo board
 
 | file | size | notes |
 |---|---|---|
-| `top.nc` | 47,892 B | isolation, 34 paths |
-| `bottom.nc` | 69,393 B | mirrored about the outline |
+| `top.nc` | 94,902 B | 2 passes at 22 % overlap, 68 paths |
+| `bottom.nc` | 131,702 B | mirrored about the outline |
 | `drills.nc` | 5,308 B | 5 tools (T1,T2,T4,T5,T6), one `M6` each, markers emitted by FlatCAM |
 | `profile.nc` | 9,169 B | cutout, extents outside the board by tool radius + margin |
 
@@ -72,7 +74,16 @@ FlatCAM **Evo v1.09** (`flatcam:latest`), with the KiCad demo board
   prints the tail of the FlatCAM log.
 - `drillcncjob` takes `-feedrate_z`, not `-feedrate`, and `-spindlespeed` must
   be an **integer** (`10000`, not `10000.0`).
-- `-combine` is boolean: `-combine 1`. `-overlap` is a percentage.
+- `-combine` is boolean: `-combine 1`.
+- **`-overlap` is a percentage of the tool diameter, 0–99.9999** — FlatCAM's own
+  help says "for a 25% overlap use -overlap 25". A value of `0.04` therefore
+  means 0.04 %, not 4 %: the passes end up one diameter apart and the isolation
+  is worthless. The helper warns below 5.
+- **V-bit width depends on depth**: `tip + 2·|z_cut|·tan(angle/2)`. A 30° bit
+  with a 0.1 mm tip is 0.1536 mm wide at −0.1 mm but **0.1804 mm at −0.15 mm**,
+  so a diameter computed for one depth is wrong for another. `isolate` gets the
+  tool shape, and the `-dia` handed to `cncjob` is derived from the depth the
+  job actually cuts (`vbit_diameter()` in flatcam_gen.py, covered by tests).
 - `mirror bottom -axis X` flips **Y** coordinates about the outline bounding
   box (FlatCAM's axis naming), which is what the flip step expects.
 - Docker is driven with `docker cp`, not bind mounts: a daemon that does not

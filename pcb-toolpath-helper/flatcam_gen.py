@@ -28,6 +28,7 @@ against FlatCAM Evo v1.09 (the `flatcam:latest` image) - see
 `docs/pcb-wizard.md` and the notes in pcb-toolpath-helper/README.md.
 """
 import argparse
+import math
 import os
 import shutil
 import subprocess
@@ -38,6 +39,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import postprocess  # noqa: E402  (local helper module)
 
 PHASES = ("top", "bottom", "drills", "profile")
+
+
+def vbit_diameter(tip_dia, angle_deg, depth):
+    """Cut width of a V-bit at `depth`: tip + 2 * |depth| * tan(angle/2).
+
+    The width depends on the depth, so a diameter computed for one depth is
+    wrong for another (a 30 deg bit with a 0.1 mm tip is 0.1536 mm wide at
+    -0.1 mm and 0.1804 mm at -0.15 mm). Always derive it from the depth the
+    job actually cuts.
+    """
+    return tip_dia + 2 * abs(depth) * math.tan(math.radians(angle_deg / 2))
 
 
 def tcl_script(paths, out_dir, opts):
@@ -69,16 +81,18 @@ def tcl_script(paths, out_dir, opts):
 
     lines += [
         "",
-        "isolate top -dia %(iso)s -passes %(passes)s -overlap %(overlap)s -combine 1 -outname top_iso",
-        "cncjob top_iso -dia %(iso)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
+        "isolate top %(isotool)s -passes %(passes)s -overlap %(overlap)s -iso_type 2 "
+        "-clear_leftovers 1 -combine 1 -outname top_iso",
+        "cncjob top_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
         "-feedrate_z %(feedz)s -pp default -outname top_cnc",
         "write_gcode top_cnc %s/top.nc" % out_dir,
     ]
 
     if paths.get("bottom"):
         lines += [
-            "isolate bottom -dia %(iso)s -passes %(passes)s -overlap %(overlap)s -combine 1 -outname bottom_iso",
-            "cncjob bottom_iso -dia %(iso)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
+            "isolate bottom %(isotool)s -passes %(passes)s -overlap %(overlap)s -iso_type 2 "
+            "-clear_leftovers 1 -combine 1 -outname bottom_iso",
+            "cncjob bottom_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
             "-feedrate_z %(feedz)s -pp default -outname bottom_cnc",
             "write_gcode bottom_cnc %s/bottom.nc" % out_dir,
         ]
@@ -205,10 +219,14 @@ def main():
     ap.add_argument("--flatcam", default="flatcam", help="local FlatCAM executable/flatcam.py")
     ap.add_argument("--docker", dest="image", default="flatcam:latest", help="FlatCAM docker image")
 
-    ap.add_argument("--isolation-tool", type=float, default=0.2,
-                    help="isolation tool diameter in mm (V-bit cut width at --z-cut)")
-    ap.add_argument("--passes", type=int, default=1)
-    ap.add_argument("--overlap", type=int, default=20, help="percent of the tool diameter")
+    ap.add_argument("--vbit-tip", type=float, default=0.1,
+                    help="V-bit tip diameter in mm (FlatCAM derives the cut width)")
+    ap.add_argument("--vbit-angle", type=float, default=30.0, help="V-bit angle in degrees")
+    ap.add_argument("--isolation-tool", type=float, default=None,
+                    help="override: use this flat tool diameter instead of the V-bit geometry")
+    ap.add_argument("--passes", type=int, default=2, help="1-2; extra passes only widen the cut")
+    ap.add_argument("--overlap", type=float, default=22.0,
+                    help="PERCENT of the tool diameter (0-99.99), not a fraction")
     ap.add_argument("--z-cut", type=float, default=-0.1, help="isolation cut depth (mm)")
     ap.add_argument("--drill-depth", type=float, default=-1.7, help="drill depth (mm)")
     ap.add_argument("--drill-tool", type=float, default=0.8, help="fallback drill diameter")
@@ -226,9 +244,27 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="write run_flatcam.tcl and stop")
     args = ap.parse_args()
 
+    # V-bit geometry: FlatCAM derives the isolation width from the tool shape;
+    # cncjob still wants a diameter, so use the width at the actual cut depth
+    # (tip + 2 * |z_cut| * tan(angle/2)) - never a value computed for another depth.
+    if args.isolation_tool:
+        iso_dia = args.isolation_tool
+        iso_tool = "-dia %s" % iso_dia
+    else:
+        iso_dia = vbit_diameter(args.vbit_tip, args.vbit_angle, args.z_cut)
+        iso_tool = ("-tool_shape V -vtipdia %s -vtipangle %s -cutz %s"
+                    % (args.vbit_tip, args.vbit_angle, args.z_cut))
+
+    if args.overlap < 5:
+        print("WARN --overlap is a PERCENTAGE of the tool diameter (0-99.99): %.2f means "
+              "%.2f%% - passes will barely touch. 20-25 is the usual value." % (args.overlap, args.overlap))
+    if args.passes > 2:
+        print("WARN %d passes widen the cut without improving isolation; 1-2 is the "
+              "recommended range." % args.passes)
+
     # Tcl template placeholders
     args.__dict__.update({
-        "iso": args.isolation_tool, "zcut": args.z_cut, "zmove": 0.8,
+        "isotool": iso_tool, "isodia": iso_dia, "zcut": args.z_cut, "zmove": 0.8,
         "feed": args.feeds, "feedz": args.feed_z, "drillz": args.drill_depth,
         "dpp": 0.5, "travelz": args.travel_z, "rpm": int(args.speed),
         "toolchangez": args.toolchange_z, "cutdia": args.cutout_tool,

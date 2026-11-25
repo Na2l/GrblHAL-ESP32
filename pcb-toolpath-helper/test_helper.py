@@ -18,6 +18,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import flatcam_gen  # noqa: E402
 import postprocess  # noqa: E402
 import verify  # noqa: E402
 
@@ -47,6 +48,25 @@ M6
 X5.0Y6.0
 M30
 """
+
+
+class TestVbit(unittest.TestCase):
+    """The cut width depends on depth - the old wrapper's bug."""
+
+    def test_width_at_0_1mm(self):
+        self.assertAlmostEqual(flatcam_gen.vbit_diameter(0.1, 30, -0.1), 0.15359, places=5)
+
+    def test_width_at_0_15mm_is_wider(self):
+        # Same bit, deeper cut: 0.1804 mm, not 0.1536 - the case that broke the
+        # hand-computed diameter.
+        self.assertAlmostEqual(flatcam_gen.vbit_diameter(0.1, 30, -0.15), 0.180385, places=6)
+
+    def test_depth_sign_does_not_matter(self):
+        self.assertAlmostEqual(flatcam_gen.vbit_diameter(0.1, 30, -0.1),
+                               flatcam_gen.vbit_diameter(0.1, 30, 0.1))
+
+    def test_flat_tool_is_its_tip(self):
+        self.assertAlmostEqual(flatcam_gen.vbit_diameter(0.2, 0, -0.1), 0.2)
 
 
 class TestHeader(unittest.TestCase):
