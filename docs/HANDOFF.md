@@ -10,8 +10,9 @@ https://github.com/Na2l/GrblHAL-ESP32 (fork of `grblHAL/ESP32`).
   **not** in this repo). AP fallback `grblHAL_AP` / `192.168.5.1`.
 - Running: grblHAL ESP32 driver + our UI; A/B OTA (`ota_0`/`ota_1`,
   oradata states VALID), health gate + rollback enabled.
-- Slot contents after the 2026-11-25 PWA check: `ota_0` =
-  `v3018-pro-v1-6-g6592ca2` (current), `ota_1` = `v1-5-g80264e3` (fallback).
+- Slot contents after the 2026-11-25 gzip deploy: `ota_1` =
+  `v3018-pro-v1-7-g13b3bef` (current), `ota_0` = `v1-6-g6592ca2` (fallback,
+  valid).
 - OTA endpoint: `POST http://<ip>:8080/ota` with `X-OTA-Password`.
 
 ## Secrets
@@ -66,6 +67,11 @@ pio run -e dlc32-max
 - PWA install verified in Chrome 131 and Edge 142 (16/16 checks,
   `beforeinstallprompt` fired) - see `docs/PWA_INSTALL.md` and
   `scripts/test_pwa_install.mjs`.
+- UI page is now gzipped: `scripts/gen_assets.py` bakes the build stamp into the
+  page, emits plain + `gzip.compress(..., mtime=0)` blobs, and `ui_root_handler`
+  answers `Accept-Encoding: gzip` with `Content-Encoding: gzip` (108,348 B ->
+  31,307 B, 71 % less; identity fallback byte-identical). `main/index_html.h`
+  is gone - the page comes from the generated `main/app_assets.h`.
 
 ## Known issues / notes
 
@@ -84,13 +90,10 @@ pio run -e dlc32-max
 
 ## Next steps
 
-1. gzip the embedded UI page (`Content-Encoding: gzip` + identity fallback);
-   `scripts/gen_assets.py` is the natural place (assets are already embedded
-   there), and the page is sent from `ui_root_handler()`.
-2. Re-capture screenshots into `docs/screens/` and update `docs/README.md`.
-3. P2: SD job streaming (start/pause/stop, progress), then wizard run flows.
-4. Heightmap import/export + per-project persistence.
-5. Fork `grblHAL/core` and `grblHAL/Plugin_networking`, apply `patches/*.patch`,
+1. Re-capture screenshots into `docs/screens/` and update `docs/README.md`.
+2. P2: SD job streaming (start/pause/stop, progress), then wizard run flows.
+3. Heightmap import/export + per-project persistence.
+4. Fork `grblHAL/core` and `grblHAL/Plugin_networking`, apply `patches/*.patch`,
    open PRs; then drop `scripts/patch_submodules.py`.
-6. Rotate the OTA password (it was exposed in an early commit, history was
+5. Rotate the OTA password (it was exposed in an early commit, history was
    rewritten; rotation makes it moot).

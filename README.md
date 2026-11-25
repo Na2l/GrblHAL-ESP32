@@ -16,7 +16,7 @@ a fork of the upstream **ESP32 grblHAL driver**:
 
 | Area | Files | Notes |
 |---|---|---|
-| Web UI (port 80) | `main/ui.c`, `main/ui.h`, `main/index.html`, `main/index_html.h` | Self-contained page (no CDN), JSON API, live status, jog/zero, files, console, settings, firmware page, setup + calibration wizards. Replaces the stock ESP3D page. |
+| Web UI (port 80) | `main/ui.c`, `main/ui.h`, `main/index.html` (+ generated `main/app_assets.h`) | Self-contained page (no CDN) served plain or precompressed (`Content-Encoding: gzip`, 108 kB -> 31 kB), JSON API, live status, jog/zero, files, console, settings, firmware page, setup + calibration wizards. Replaces the stock ESP3D page. |
 | Heightmap | `main/heightmap.c/.h`, `main/heightmap_plugin.c` | N×N probed grid (`M102` probe, `M103` report, `M104` clear), bilinear compensation, fail-closed checks. |
 | A/B OTA | `main/ota.c`, `main/ota.h` | Upload to inactive slot, image validation, health gate + rollback, boot-loop counter, `$RB`/`$RS`, BOOT-button rollback, per-slot status. |
 | Machine setup | `main/ui.c` API + UI | Steps/mm, rates, acceleration, travel, limit polarity, direction invert, homing config, limit/probe/steps tests, settings backup/restore. |
