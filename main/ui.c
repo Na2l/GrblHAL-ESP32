@@ -24,6 +24,8 @@
 #include "esp_http_server.h"
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "esp_system.h"
 
 #include "grbl/gcode.h"
@@ -320,6 +322,50 @@ static esp_err_t ui_root_handler (httpd_req_t *req)
     }
 
     return httpd_resp_send(req, index_html, (ssize_t)strlen(index_html));
+}
+
+// "Machine is set up" is a property of the controller, not of the browser that
+// happened to dismiss the hint: it lives in the NVS partition, so it survives a
+// reload, a different phone, and SD card removal.
+#define UI_SETUP_NS   "cncui"
+#define UI_SETUP_KEY  "setup_done"
+
+static bool ui_setup_done (void)
+{
+    nvs_handle_t h;
+    uint8_t done = 0;
+
+    if(nvs_open(UI_SETUP_NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, UI_SETUP_KEY, &done);
+        nvs_close(h);
+    }
+
+    return done != 0;
+}
+
+static esp_err_t ui_setup_handler (httpd_req_t *req)
+{
+    char value[8];
+
+    if(req->method == HTTP_GET) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"done\":%s}", ui_setup_done() ? "true" : "false");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, buf);
+    }
+
+    bool done = ui_query_str(req, "done", value, sizeof(value)) ? (value[0] == '1') : true;
+
+    nvs_handle_t h;
+    if(nvs_open(UI_SETUP_NS, NVS_READWRITE, &h) != ESP_OK)
+        return ui_ok(req, false, "nvs open failed");
+
+    esp_err_t err = done ? nvs_set_u8(h, UI_SETUP_KEY, 1) : nvs_erase_key(h, UI_SETUP_KEY);
+    if(err == ESP_OK)
+        err = nvs_commit(h);
+    nvs_close(h);
+
+    return ui_ok(req, err == ESP_OK, "nvs write failed");
 }
 
 static esp_err_t ui_status_handler (httpd_req_t *req)
@@ -886,6 +932,8 @@ static void ui_start (void *arg)
         { .uri = "/api/files",     .method = HTTP_POST,   .handler = ui_files_upload_handler },
         { .uri = "/api/files",     .method = HTTP_DELETE, .handler = ui_files_delete_handler },
         { .uri = "/api/settings",   .method = HTTP_GET,     .handler = ui_settings_handler },
+        { .uri = "/api/setup",      .method = HTTP_GET,     .handler = ui_setup_handler },
+        { .uri = "/api/setup",      .method = HTTP_POST,    .handler = ui_setup_handler },
         { .uri = "/api/limits/clear", .method = HTTP_POST,   .handler = ui_limits_clear_handler },
         { .uri = "/api/alarm/clear", .method = HTTP_POST,   .handler = ui_alarm_clear_handler },
         { .uri = "/api/diag",      .method = HTTP_GET,     .handler = ui_diag_handler },

@@ -150,7 +150,7 @@ canvas{width:100%;height:220px;display:block}
   <h3>CNC · DLC32 MAX</h3>
   <div class="card" id="setupwarn" style="display:none;border-color:var(--warn);margin-bottom:10px">
    <div class="small" id="setupwarntxt" style="color:#f0d47a"></div>
-   <div class="row" style="margin-top:8px"><button class="p" onclick="go('settings-machine')">Open Machine</button>
+   <div class="row" style="margin-top:8px"><button class="p" onclick="go('machine-setup')">Open setup wizard</button>
     <button onclick="dismissSetup()">Dismiss</button></div>
   </div>
   <div class="grid">
@@ -854,7 +854,8 @@ function setupWBack () { if (SETUPW.step > 1) { SETUPW.step--; setupWRender(); }
 function setupWNext () {
   delete SETUPW.skipped[SETUPW.step];
   if (SETUPW.step === 1) delete SETUPW.skipped[3];
-  if (SETUPW.step < SETUPW_STEPS.length) { SETUPW.step++; setupWRender(); } else go('settings');
+  if (SETUPW.step < SETUPW_STEPS.length) { SETUPW.step++; setupWRender(); }
+  else { api('/api/setup?done=1', {method:'POST'}).catch(() => {}); go('settings'); }
 }
 function setupWSkip () {
   SETUPW.skipped[SETUPW.step] = true;
@@ -1356,12 +1357,12 @@ async function machineSave () {
 // ---------------------------------------------------------------------------
 // PCB wizard: steps with Back / Skip / Continue- Next / Cancel
 // ---------------------------------------------------------------------------
-const PCB_STEPS = ['Project', 'Setup', 'Flatten', 'Heightmap', 'Run'];
-let WIZ = { step: 1, project: null, skipped: {}, hmPoll: null };
+const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Zero Z', 'Flatten', 'Heightmap', 'Run'];
+let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 
 function wizReset () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
-  WIZ = { step: 1, project: null, skipped: {}, hmPoll: null };
+  WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 }
 
 function wizCancel () {
@@ -1379,7 +1380,7 @@ function wizSkip () {
   wizRender();
 }
 
-function wizCanSkip () { return WIZ.step === 3 || WIZ.step === 4; }
+function wizCanSkip () { return WIZ.step === 6; }   // only the heightmap is optional
 
 async function wizNext () {
   const step = WIZ.step;
@@ -1387,20 +1388,18 @@ async function wizNext () {
   if (step === 1) {
     if (!WIZ.project) return;
     WIZ.step = 2;
-  } else if (step === 2) {
-    WIZ.step = 3;
-  } else if (step === 3) {
-    WIZ.step = 4;                      // flatten execution arrives with P2
-  } else if (step === 4) {
-    if (WIZ.skipped[4]) { WIZ.step = 5; wizRender(); return; }
+  } else if (step >= 2 && step <= 5) {
+    WIZ.step++;                        // home, zero XY, zero Z, flatten
+  } else if (step === 6) {
+    if (WIZ.skipped[6]) { WIZ.step = 7; wizRender(); return; }
     const hm = await api('/api/heightmap');
-    if (hm.state === 'ready') { WIZ.step = 5; wizRender(); return; }
+    if (hm.state === 'ready') { WIZ.step = 7; wizRender(); return; }
     const r = await api('/api/heightmap?action=probe', {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
-    setBusy($('#wiznext'), true, 'Probing…');
+    setBusy($('#wiznext'), true, 'Probing...');
     wizWatchHeightmap();
-  } else if (step === 5) {
-    alert('Job streaming arrives with P2 — the sequence is validated but cannot run yet.');
+  } else if (step === 7) {
+    alert('Job streaming arrives with P2 - the sequence is validated but cannot run yet.');
     return;
   }
 
@@ -1431,6 +1430,8 @@ async function wizStep1 () {
     const r = await api('/api/files?path=/');
     folders = r.files.filter(f => f.d && f.n !== 'littlefs');
   } catch (e) {}
+  // A slow folder listing must not repaint the body after the user moved on.
+  if (WIZ.step !== 1) return;
   let html = '<div class="card"><h3>Select the project folder on the SD card</h3>';
   if (!folders.length) html += '<div class="small">No folders found on the SD card.</div>';
   folders.forEach(f => {
@@ -1461,20 +1462,34 @@ async function wizLoadFiles (folder) {
 
 function wizSelect (name) { WIZ.project = name; wizRender(); }
 
-function wizStep2 () {
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Setup the job</h3>
-    <div class="small">Home the machine and zero the work origin (X/Y on the PCB corner, Z on the surface).</div>
-    <div class="row" style="margin-top:10px">
-     <button onclick="cmdLine('$H')">Home</button>
-     <button onclick="zero('xy')">Zero XY</button>
-     <button onclick="zero('z')">Zero Z</button>
-     <button onclick="go('move')">Jog…</button>
-    </div></div>
-   <div class="card"><div class="small">Project: <b>/${WIZ.project || '?'}</b></div></div>`;
+function wizStepCard (title, done, text, buttons) {
+  return `<div class="card"><h3>${title}${done ? ' ✓' : ''}</h3>
+    <div class="small">${text}</div>
+    <div class="row" style="margin-top:10px">${buttons}</div>
+    <div class="small" style="margin-top:8px">Machine state: <b id="wizstate">${S.state || '…'}</b></div></div>`;
 }
 
-function wizStep3 () {
+function wizHomeStep () {
+  $('#wizbody').innerHTML = wizStepCard('Home the machine', WIZ.done.home,
+    'Nothing must be on the spoil board and the tool must clear the switches. Z homes first, then X and Y.',
+    `<button class="p" onclick="wizHome()">Home ($H)</button>`);
+}
+
+function wizXYStep () {
+  $('#wizbody').innerHTML = wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
+    'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
+    `<button class="p" onclick="wizZero('xy')">Zero XY (G10 L20)</button>
+     <button onclick="go('move')">Jog…</button>`);
+}
+
+function wizZStep () {
+  $('#wizbody').innerHTML = wizStepCard('Zero Z on the PCB surface', WIZ.done.z,
+    'Touch the tool to the copper surface (or use the probe plate) and zero Z. The heightmap, if you run it next, is measured from here.',
+    `<button class="p" onclick="wizZero('z')">Zero Z (G10 L20)</button>
+     <button onclick="go('move')">Jog…</button>`);
+}
+
+function wizFlattenStep () {
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Flatten the spoil board (optional)</h3>
     <div class="small">Flattening mills the spoil board flat so the PCB sits level. Not recommended to skip.<br>
@@ -1482,28 +1497,34 @@ function wizStep3 () {
     <div class="row" style="margin-top:10px"><button disabled title="P2">Run flatten</button></div></div>`;
 }
 
-async function wizStep4 () {
+function wizHeightmapStep () {
   let hm = { state: 'unknown' };
-  try { hm = await api('/api/heightmap'); } catch (e) {}
-  const skipped = WIZ.skipped[4] ? '<div class="small" style="color:var(--warn)">Skipped — the job will run without height compensation.</div>' : '';
+  api('/api/heightmap').then(r => {
+    const el = $('#hmstate');
+    if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
+  }).catch(() => {});
+  const skipped = WIZ.skipped[6] ? '<div class="small" style="color:var(--warn)">Skipped — the job will run without height compensation.</div>' : '';
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Probe the PCB surface?</h3>
     <div class="small">Install the Z endmill and connect the probe wires to the controller and the PCB before continuing.
      If the PCB surface is good enough you can skip this step (not recommended).</div>
     ${skipped}
-    <div class="small" style="margin-top:8px">Heightmap state: <b>${hm.state}</b>${hm.n ? ' · ' + hm.n + '×' + hm.n : ''}</div>
+    <div class="small" style="margin-top:8px">Heightmap state: <span id="hmstate"><b>${hm.state}</b></span></div>
     <div class="row" style="margin-top:10px"><button onclick="go('heightmap','wizard-pcb')">Open heightmap page</button></div></div>`;
 }
 
-function wizStep5 () {
+function wizRunStep () {
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Run</h3>
     <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
-     Heightmap: ${WIZ.skipped[4] ? 'skipped' : 'applied if probed'}.</div>
+     Heightmap: ${WIZ.skipped[6] ? 'skipped' : 'applied if probed'}.</div>
     <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
      streamer is in place.</div>
     <div class="row" style="margin-top:10px"><button onclick="go('console')">Open console</button></div></div>`;
 }
+
+function wizHome () { cmdLine('$H'); WIZ.done.home = true; wizRender(); }
+function wizZero (axis) { zero(axis); WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true; wizRender(); }
 
 function wizRender () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
@@ -1520,17 +1541,19 @@ function wizRender () {
     });
   }
   if (WIZ.step === 1) wizStep1();
-  else if (WIZ.step === 2) wizStep2();
-  else if (WIZ.step === 3) wizStep3();
-  else if (WIZ.step === 4) wizStep4();
-  else wizStep5();
+  else if (WIZ.step === 2) wizHomeStep();
+  else if (WIZ.step === 3) wizXYStep();
+  else if (WIZ.step === 4) wizZStep();
+  else if (WIZ.step === 5) wizFlattenStep();
+  else if (WIZ.step === 6) wizHeightmapStep();
+  else wizRunStep();
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
   if (back) back.disabled = WIZ.step === 1;
   if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; }
   if (next) {
-    next.textContent = WIZ.step === 5 ? 'Start job' : (WIZ.step === 4 && !WIZ.skipped[4] ? 'Probe →' : 'Continue →');
-    next.disabled = (WIZ.step === 1 && !WIZ.project) || WIZ.step === 5;
+    next.textContent = WIZ.step === 7 ? 'Start job' : (WIZ.step === 6 && !WIZ.skipped[6] ? 'Probe →' : 'Continue →');
+    next.disabled = (WIZ.step === 1 && !WIZ.project) || WIZ.step === 7;
   }
 }
 
@@ -1638,19 +1661,30 @@ window.addEventListener('hashchange', () => {
 });
 
 function dismissSetup () {
-  try { sessionStorage.setItem('setupdismiss', '1'); } catch (e) {}
+  api('/api/setup?done=1', {method:'POST'}).catch(() => {});
   const el = $('#setupwarn'); if (el) el.style.display = 'none';
 }
 
 async function checkSetup () {
   try {
-    if (sessionStorage.getItem('setupdismiss')) return;
     const st = await api('/api/settings');
-    const defaults = st.axes.filter(a => Math.abs(a.steps - 250) < 0.001).map(a => a.letter);
-    const travelDefault = st.axes.filter(a => Math.abs(Math.abs(a.travel) - 200) < 0.001).map(a => a.letter);
+    // The 4th axis (A) is unused on a 3-axis machine and stays at its defaults;
+    // it is not evidence that the machine was never calibrated. Likewise a
+    // travel that happens to equal 200 mm (Z here) is only suspicious when the
+    // axis was never touched at all - so a calibrated axis (steps != 250) is
+    // trusted for travel too.
+    const axes = st.axes.filter(a => a.letter !== 'A');
+    const untouched = a => Math.abs(a.steps - 250) < 0.001;
+    const defaults = axes.filter(untouched).map(a => a.letter);
+    const travelDefault = axes.filter(a => untouched(a) && Math.abs(Math.abs(a.travel) - 200) < 0.001).map(a => a.letter);
     const msgs = [];
     if (defaults.length) msgs.push('<b>steps/mm not calibrated</b> (' + defaults.join(',') + ' = 250 default) — measure a 100 mm move and set $100-$103');
     if (travelDefault.length) msgs.push('<b>travel still default</b> (200 mm) — set $130-$133 to the real machine limits');
+    // "Set up" is stored on the controller (NVS), not in this browser: any
+    // phone/desktop sees the same state and clearing site data cannot bring
+    // the hint back.
+    const flag = await api('/api/setup');
+    if (flag && flag.done) return;
     const el = $('#setupwarn');
     if (msgs.length && el) { $('#setupwarntxt').innerHTML = msgs.join('<br>'); el.style.display = ''; }
   } catch (e) {}
