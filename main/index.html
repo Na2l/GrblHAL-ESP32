@@ -945,7 +945,7 @@ function calRender () {
     b.innerHTML = `<div class="card"><h3>1 · Home the machine</h3>
       <div class="small">Z homes first and backs off, then X and Y. Nothing must be pressed and the tool must be clear.</div>
       <div class="row" style="margin-top:10px"><button class="p" onclick="cmdLine('$H')">Home ($H)</button></div>
-      <div class="small" style="margin-top:8px">state: ${S.state}</div></div>`;
+      <div class="small" style="margin-top:8px">state: <b id="calstate">—</b></div></div>`;
   } else if (step >= 2 && step <= 4) {
     const ax = CAL_AXES[step];
     b.innerHTML = stepsHTML('cal', ax, ax === 'Z' ? 20 : 100, ax === 'Z' ? 300 : 800);
@@ -1701,6 +1701,11 @@ function render() {
   if (pi) pi.classList.toggle('on', !!S.probe);
   const pt = $('#probetxt');
   if (pt) pt.textContent = S.probe ? 'triggered' : 'not triggered';
+
+  // Live state text on pages that render it inside static HTML (the template is
+  // built before the first /api/poll answer arrives).
+  const cs = $('#calstate');
+  if (cs) cs.textContent = S.state || '—';
 
   const ji = $('#jobinfo');
   if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';

@@ -67,6 +67,11 @@ pio run -e dlc32-max
 - PWA install verified in Chrome 131 and Edge 142 (16/16 checks,
   `beforeinstallprompt` fired) - see `docs/PWA_INSTALL.md` and
   `scripts/test_pwa_install.mjs`.
+- `/api/info` reported a stale version (the ESP app descriptor is baked at CMake
+  configure time, so incremental builds lied). It now reports the same
+  `branch-commit[-dirty]` stamp the UI header shows.
+- Calibration wizard step 1 printed `state: undefined` because the template was
+  built before the first `/api/poll` answer; it now updates live.
 - UI page is now gzipped: `scripts/gen_assets.py` bakes the build stamp into the
   page, emits plain + `gzip.compress(..., mtime=0)` blobs, and `ui_root_handler`
   answers `Accept-Encoding: gzip` with `Content-Encoding: gzip` (108,348 B ->
@@ -82,6 +87,10 @@ pio run -e dlc32-max
 - The manifest is static, so every board installs as the same `CNC 3018-PRO`.
 - The main page shows "A = 250 default - not calibrated" on every boot even
   though the A axis is unused; the reminder only checks A's default value.
+- `docs/README.md` still points at the old flat captures in `docs/`; the new
+  set in `docs/screens/` is **not committed yet** - re-run
+  `scripts/capture_screens.mjs` (hash navigation only, no motion) and
+  `scripts/gen_screens_gallery.py` once the UI edits in progress settle.
 - Job page is a placeholder: SD job streaming (P2) not implemented yet.
 - Heightmap import/export and per-project persistence: not implemented.
 - Wizard job flows (PCB/flatten/run) are not implemented; setup and calibration
@@ -90,7 +99,9 @@ pio run -e dlc32-max
 
 ## Next steps
 
-1. Re-capture screenshots into `docs/screens/` and update `docs/README.md`.
+1. Re-capture screenshots into `docs/screens/` and regenerate `docs/README.md`
+   with `scripts/gen_screens_gallery.py` (tooling is ready; wait for the UI
+   edits in progress to land first).
 2. P2: SD job streaming (start/pause/stop, progress), then wizard run flows.
 3. Heightmap import/export + per-project persistence.
 4. Fork `grblHAL/core` and `grblHAL/Plugin_networking`, apply `patches/*.patch`,

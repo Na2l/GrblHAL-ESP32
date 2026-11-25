@@ -359,16 +359,23 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     char buf[896];
+    // The app descriptor's version is baked when CMake configures the build, so
+    // it lags behind incremental builds. Report the compiled-in stamp instead,
+    // the same one the UI header shows.
+    char version[80];
 
     if(running)
         esp_ota_get_state_partition(running, &state);
+
+    snprintf(version, sizeof(version), "%s-%s%s", BUILD_BRANCH, BUILD_COMMIT,
+             BUILD_DIRTY[0] ? "-dirty" : "");
 
     snprintf(buf, sizeof(buf),
              "{\"version\":\"%s\",\"project\":\"%s\",\"idf\":\"%s\","
              "\"date\":\"%s\",\"time\":\"%s\",\"built\":\"%s\",\"api\":1,\"reset_reason\":%d,"
              "\"branch\":\"%s\",\"commit\":\"%s\",\"dirty\":\"%s\",\"core\":\"%s\",\"board\":\"%s\","
              "\"slot\":\"%s\",\"ota_state\":%d,\"free_heap\":%u,\"uptime\":%lu}",
-             desc ? desc->version : "?",
+             version,
              desc ? desc->project_name : "?",
              desc ? desc->idf_ver : "?",
              desc ? desc->date : "?",
