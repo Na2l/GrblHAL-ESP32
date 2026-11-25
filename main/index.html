@@ -1661,7 +1661,7 @@ async function loadInfo () {
     const i = await api('/api/info');
     const el = $('#fwbuild');
     if (el) {
-      const tag = 'v' + (i.commit || '?') + (i.dirty ? '-dirty' : '');
+      const tag = (i.commit || '?') + (i.dirty ? '-dirty' : '');
       el.textContent = tag + ' · built ' + (i.built || (i.date + ' ' + i.time));
       el.title = (i.version || 'firmware') + ' · ' + (i.branch || '?') + '@' + (i.commit || '?')
         + (i.dirty ? ' (' + i.dirty + ')' : '') + ' · built ' + (i.built || '?');
