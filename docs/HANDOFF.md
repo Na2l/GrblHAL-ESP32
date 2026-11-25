@@ -78,6 +78,25 @@ pio run -e dlc32-max
   31,307 B, 71 % less; identity fallback byte-identical). `main/index_html.h`
   is gone - the page comes from the generated `main/app_assets.h`.
 
+## Test tooling (browser)
+
+Playwright + Chromium live outside the repo (`.tools/`, gitignored). To run the
+checks against a board:
+
+```sh
+cd .tools/pwa-test && npm i playwright && npx playwright install chromium
+PLAYWRIGHT_MODULE="$PWD/node_modules/playwright/index.mjs" \
+PLAYWRIGHT_BROWSERS_PATH=/workspace/.tools/browsers \
+  node /workspace/scripts/test_pwa_install.mjs http://192.168.1.66
+# screenshots (hash navigation only - never commands motion):
+PLAYWRIGHT_MODULE=... PLAYWRIGHT_BROWSERS_PATH=... \
+  node /workspace/scripts/capture_screens.mjs http://192.168.1.66
+python3 /workspace/scripts/gen_screens_gallery.py   # rebuild docs/README.md
+```
+
+`PWA_EXECUTABLE=<path>` points the PWA test at another Chromium build (used to
+verify Edge).
+
 ## Known issues / notes
 
 - `docs/screens/` screenshots are partly **stale** (some show old breadcrumbs,
@@ -95,6 +114,10 @@ pio run -e dlc32-max
 - Heightmap import/export and per-project persistence: not implemented.
 - Wizard job flows (PCB/flatten/run) are not implemented; setup and calibration
   wizards are.
+- `/api/fw/status` still reports the other slot's `esp_app_desc` version, which
+  is baked at CMake configure time and therefore lags incremental builds (the
+  firmware page can show an older version than the header stamp). `/api/info`
+  was fixed to use `BUILD_*`; the running slot in `fw/status` should follow.
 - `Na2l/3018-Pro` still has an older `dlc32max-ui` branch (backup only).
 
 ## Next steps
