@@ -29,7 +29,14 @@ def git(*args, cwd=project):
 
 branch = git("rev-parse", "--abbrev-ref", "HEAD") or "?"
 commit = git("rev-parse", "--short", "HEAD") or "?"
-dirty = "dirty" if git("status", "--porcelain") else ""
+# Report "dirty" only for real changes in this repository:
+#  - build_stamp.h is regenerated on every build (new timestamp),
+#  - app_assets.h is generated,
+#  - the submodules are always modified because scripts/patch_submodules.py
+#    applies the two required local patches.
+_status = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all",
+              "--", ".", ":(exclude)main/build_stamp.h", ":(exclude)main/app_assets.h")
+dirty = "dirty" if _status else ""
 core = git("rev-parse", "--short", "HEAD", cwd=os.path.join(project, "main", "grbl")) or "?"
 
 content = (
