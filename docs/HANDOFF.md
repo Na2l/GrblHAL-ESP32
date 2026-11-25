@@ -10,6 +10,8 @@ https://github.com/Na2l/GrblHAL-ESP32 (fork of `grblHAL/ESP32`).
   **not** in this repo). AP fallback `grblHAL_AP` / `192.168.5.1`.
 - Running: grblHAL ESP32 driver + our UI; A/B OTA (`ota_0`/`ota_1`,
   oradata states VALID), health gate + rollback enabled.
+- Slot contents after the 2026-11-25 PWA check: `ota_0` =
+  `v3018-pro-v1-6-g6592ca2` (current), `ota_1` = `v1-5-g80264e3` (fallback).
 - OTA endpoint: `POST http://<ip>:8080/ota` with `X-OTA-Password`.
 
 ## Secrets
@@ -52,10 +54,28 @@ pio run -e dlc32-max
 - A/B: keep the other slot on a known-good build; `$RS` reports slots,
   `$RB` rolls back.
 
+## Recently fixed (2026-11-25)
+
+- **431 on every real browser**: `CONFIG_HTTPD_MAX_REQ_HDR_LEN` was 512, so any
+  Chrome/Edge request (≈1 kB of headers) got 431 and the page never loaded.
+  Raised to 2048 in `sdkconfig_s3_8m` and `sdkconfig.dlc32_max`; verified on
+  the board (200 up to 2048 bytes, 431 above).
+- **Clean build was broken**: `scripts/gen_assets.py` refused to run under
+  SCons (`__main__` guard), so `main/app_assets.h` was never generated on a
+  fresh clone. Now runs standalone and as a pre-script.
+- PWA install verified in Chrome 131 and Edge 142 (16/16 checks,
+  `beforeinstallprompt` fired) - see `docs/PWA_INSTALL.md` and
+  `scripts/test_pwa_install.mjs`.
+
 ## Known issues / notes
 
 - `docs/screens/` screenshots are partly **stale** (some show old breadcrumbs,
   old diagram, old wizard buttons). Regenerate after flow validation.
+- The service worker is network-first and pre-caches nothing, so the installed
+  app is **not** offline-capable (blank page with the controller off).
+- The manifest is static, so every board installs as the same `CNC 3018-PRO`.
+- The main page shows "A = 250 default - not calibrated" on every boot even
+  though the A axis is unused; the reminder only checks A's default value.
 - Job page is a placeholder: SD job streaming (P2) not implemented yet.
 - Heightmap import/export and per-project persistence: not implemented.
 - Wizard job flows (PCB/flatten/run) are not implemented; setup and calibration
@@ -64,10 +84,13 @@ pio run -e dlc32-max
 
 ## Next steps
 
-1. Re-capture screenshots into `docs/screens/` and update `docs/README.md`.
-2. P2: SD job streaming (start/pause/stop, progress), then wizard run flows.
-3. Heightmap import/export + per-project persistence.
-4. Fork `grblHAL/core` and `grblHAL/Plugin_networking`, apply `patches/*.patch`,
+1. gzip the embedded UI page (`Content-Encoding: gzip` + identity fallback);
+   `scripts/gen_assets.py` is the natural place (assets are already embedded
+   there), and the page is sent from `ui_root_handler()`.
+2. Re-capture screenshots into `docs/screens/` and update `docs/README.md`.
+3. P2: SD job streaming (start/pause/stop, progress), then wizard run flows.
+4. Heightmap import/export + per-project persistence.
+5. Fork `grblHAL/core` and `grblHAL/Plugin_networking`, apply `patches/*.patch`,
    open PRs; then drop `scripts/patch_submodules.py`.
-5. Rotate the OTA password (it was exposed in an early commit, history was
+6. Rotate the OTA password (it was exposed in an early commit, history was
    rewritten; rotation makes it moot).

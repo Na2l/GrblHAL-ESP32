@@ -63,27 +63,21 @@ pio run -e dlc32-max
 ### Install as a web app (installable UI / PWA)
 
 Chrome/Edge can install the UI as a standalone window ("app"), but a browser
-only allows this on a **secure context**. Two things are required:
+only allows this on a **secure context**. The board serves plain HTTP, so
+install needs either HTTPS or, for desktop testing, the
+`--unsafely-treat-insecure-origin-as-secure` flag
+(`chrome://flags` / `edge://flags`, or the command-line switch).
 
-1. **HTTPS** (or localhost). The board currently serves plain HTTP, so install
-   is blocked with "this app cannot be installed".
-   - Long term: serve the UI over HTTPS (`esp_https_server`, port 443) with a
-     self-signed certificate that is trusted on the device.
-   - For testing on desktop, the flag workaround works in both Chromium
-     browsers:
-     - Chrome: `chrome://flags/#unsafely-treat-insecure-origin-as-secure`
-     - Edge: `edge://flags/#unsafely-treat-insecure-origin-as-secure`
-     add `http://<board-ip>`, enable, then relaunch the browser.
-     (Also available in Chrome for Android; not available on iOS Safari.)
-2. **Web app manifest + icons**: `name`, `short_name`, `start_url`,
-   `display: standalone`, `theme_color`, and 192x192 + 512x512 maskable icons
-   (plus a service worker for reliable install behaviour).
+Verified end to end on the board in Chrome 131 and Edge 142: manifest, icons,
+service worker and Chrome's own installability check all pass, and
+`beforeinstallprompt` fires. Step-by-step instructions, the automated test and
+the limits (per-origin flag, no install in incognito, phones need HTTPS, no
+offline cache) are in [`docs/PWA_INSTALL.md`](docs/PWA_INSTALL.md).
 
-On iOS Safari there is no PWA install prompt for HTTP origins; use
-"Add to Home Screen" (browser shortcut, opens in a tab).
-
-Without HTTPS the UI still works fully in a normal browser tab; only the
-standalone-app installation needs the secure context.
+On iOS Safari there is no PWA install prompt for HTTP origins; "Add to Home
+Screen" is a bookmark that opens in a tab. Without HTTPS the UI still works
+fully in a normal browser tab; only the standalone-app installation needs the
+secure context.
 
 ## Validation status
 

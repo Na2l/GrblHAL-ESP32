@@ -38,6 +38,10 @@ build
 backups/
 sdkconfig.generic_s3
 
+# local tooling (Playwright browser + node_modules for the PWA test)
+.tools/
+node_modules/
+
 # local secrets
 main/ota_secret.h
 

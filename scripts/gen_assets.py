@@ -7,11 +7,16 @@ artwork (icon-only favicon, icon+CNC app icons).
 import os
 
 # Runs both standalone and as a PlatformIO pre-script (SCons has no __file__).
+# SCons executes this file as a plain script (__name__ != "__main__"), so the
+# generation below must not be guarded by __main__ only - otherwise a clean
+# checkout builds without main/app_assets.h and ui.c fails to compile.
 try:
     Import("env")                       # noqa: F821 - SCons builtin
     ROOT = env.subst("$PROJECT_DIR")    # noqa: F821
+    UNDER_SCONS = True
 except Exception:
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    UNDER_SCONS = False
 
 ICONS = [
     ("icon32_png", "docs/logo/icon-32.png"),
@@ -79,5 +84,5 @@ def main():
     print("wrote main/app_assets.h")
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" or UNDER_SCONS:
     main()
