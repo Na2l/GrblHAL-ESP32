@@ -10,9 +10,9 @@ https://github.com/Na2l/GrblHAL-ESP32 (fork of `grblHAL/ESP32`).
   **not** in this repo). AP fallback `grblHAL_AP` / `192.168.5.1`.
 - Running: grblHAL ESP32 driver + our UI; A/B OTA (`ota_0`/`ota_1`,
   oradata states VALID), health gate + rollback enabled.
-- Slot contents after the 2026-11-25 gzip deploy: `ota_1` =
-  `v3018-pro-v1-7-g13b3bef` (current), `ota_0` = `v1-6-g6592ca2` (fallback,
-  valid).
+- Slot contents after the 2026-11-25 UI work: current build
+  `3018-pro-f4cd2dc` (alternating slots on each OTA), other slot holds the
+  previous valid build; health gate state 2.
 - OTA endpoint: `POST http://<ip>:8080/ota` with `X-OTA-Password`.
 
 ## Secrets
@@ -70,6 +70,14 @@ pio run -e dlc32-max
 - `/api/info` reported a stale version (the ESP app descriptor is baked at CMake
   configure time, so incremental builds lied). It now reports the same
   `branch-commit[-dirty]` stamp the UI header shows.
+- The main page printed the firmware version as an unstyled line that sat on
+  the tile grid and duplicated the header pill. The pill now shows
+  `commit[-dirty] · built <stamp>` (ellipsised, full text in the tooltip); the
+  body line is gone.
+- `build_stamp.py` counted its own generated header, the always-patched
+  submodules and untracked dirs as dirty, so every build advertised `-dirty`.
+  It now counts tracked changes in this repo only, so the flag means "the
+  driver sources differ from the commit".
 - Calibration wizard step 1 printed `state: undefined` because the template was
   built before the first `/api/poll` answer; it now updates live.
 - UI page is now gzipped: `scripts/gen_assets.py` bakes the build stamp into the
