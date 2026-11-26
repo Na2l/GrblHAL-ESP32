@@ -1392,7 +1392,7 @@ let WOS = null;
 let WOS_BUSY = false;
 
 function wosValid () { return !!(WOS && typeof WOS.x === 'number' && typeof WOS.y === 'number'); }
-function wosHomed () { return ((S.homed || 0) & 7) === 7; }
+function wosHomed () { return wizHomed(); }   // same rule as the wizard gate
 
 function wosPaint () {
   const tile = $('#wostile'), info = $('#wosinfo');
