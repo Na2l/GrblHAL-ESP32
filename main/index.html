@@ -22,6 +22,15 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 .joggrp{display:flex;gap:6px;align-items:center}
 .joggrp .muted{min-width:28px}
 .joggrp button{min-width:38px}
+.split{display:grid;grid-template-columns:290px 1fr;gap:12px;align-items:start}
+@media (max-width:760px){ .split{grid-template-columns:1fr} }
+.tree{max-height:420px;overflow:auto}
+.tnode{cursor:pointer;padding:7px 4px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center}
+.tnode:hover,.tnode.sel{color:var(--acc)}
+.caret{width:12px;display:inline-block}
+.tfile{cursor:pointer;padding:4px 4px 4px 28px;font-size:12px}
+.tfile:hover{color:var(--acc)}
+.tfile.muted{color:var(--dim);cursor:default}
 .filelnk{cursor:pointer}
 .filelnk:hover{color:var(--acc)}
 .btnico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:6px}
@@ -1537,45 +1546,56 @@ function wizWatchHeightmap () {
 async function wizStep1 () {
   const b = $('#wizbody');
   b.innerHTML = '<div class="card"><h3>Select the project folder on the SD card</h3><div class="small loading">loading…</div></div>';
-  let folders = [];
+
+  let folders = [], files = [];
   try {
     const r = await api('/api/files?path=/');
     folders = r.files.filter(f => f.d && f.n !== 'littlefs');
   } catch (e) {}
-  // A slow folder listing must not repaint the body after the user moved on.
   if (WIZ.step !== 1) return;
-  let html = '<div class="card"><h3>Select the project folder on the SD card</h3>';
-  if (!folders.length) html += '<div class="small">No folders found on the SD card.</div>';
-  folders.forEach(f => {
-    const sel = WIZ.project === f.n ? ' sel' : '';
-    html += `<div class="folder${sel}" onclick="wizSelect('${f.n.replace(/'/g, "\\\\'")}')">▸ ${f.n}<small>folder</small></div>`;
-  });
-  html += '<div class="row" style="margin-top:10px"><button onclick="go(\'files\')">Open Files</button></div></div>';
+
   if (WIZ.project) {
-    html += `<div class="card"><h3>Files in /${WIZ.project}</h3><div class="small" id="wizfiles">loading…</div><canvas id="wizpreview" width="760" height="240" style="width:100%;height:auto;margin-top:10px;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas><div class="small muted" id="wizpreviewinfo"></div></div>`;
+    try {
+      const rf = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
+      files = rf.files.filter(f => !f.d).map(f => f.n);
+    } catch (e) {}
+    if (WIZ.step !== 1) return;
   }
-  b.innerHTML = html;
-  if (WIZ.project) wizLoadFiles(WIZ.project);
+
+  const esc = t => String(t).replace(/'/g, "\\'");
+  const tree = folders.map(f => {
+    const open = f.n === WIZ.project;
+    let row = `<div class="tnode${open ? ' sel' : ''}" onclick="wizTreePick('${esc(f.n)}')">`
+            + `<span class="caret">${open ? '▾' : '▸'}</span>${f.n}</div>`;
+    if (open) {
+      row += files.map(n => /\.(nc|gcode|tap|txt)$/i.test(n)
+        ? `<div class="tfile" onclick="wizPreview('${esc(WIZ.project)}','${esc(n)}')">${n}</div>`
+        : `<div class="tfile muted">${n}</div>`).join('');
+      row += ['top', 'bottom', 'drills', 'profile']
+        .filter(w => !files.some(n => n.toLowerCase().startsWith(w)))
+        .map(w => `<div class="tfile muted">${w}.nc (missing)</div>`).join('');
+    }
+    return row;
+  }).join('');
+
+  b.innerHTML = `
+   <div class="split">
+    <div class="card"><h3>SD card</h3>
+      <div class="tree" id="wiztree">${tree || '<div class="small muted">No folders on the card.</div>'}</div>
+      <div class="row" style="margin-top:10px"><button onclick="go('files')">Open Files</button></div></div>
+    <div class="card"><h3>${WIZ.project ? 'Preview /' + WIZ.project : 'Preview'}</h3>
+      <canvas id="wizpreview" width="560" height="360" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+      <div class="small muted" id="wizpreviewinfo"></div></div>
+   </div>`;
+
+  const top = files.find(n => n.toLowerCase().startsWith('top')) || files[0];
+  if (top) wizPreview(WIZ.project, top);
 }
 
-async function wizLoadFiles (folder) {
-  try {
-    const r = await api('/api/files?path=' + encodeURIComponent('/' + folder));
-    const el = $('#wizfiles');
-    if (!el) return;
-    const names = r.files.filter(f => !f.d).map(f => f.n);
-    const want = ['top', 'bottom', 'drills', 'profile'];
-    el.innerHTML = want.map(w => {
-      const f = names.find(n => n.toLowerCase().startsWith(w));
-      return f
-        ? `<div class="filelnk" onclick="wizPreview('${folder}','${f}')">✓ ${w}.nc</div>`
-        : `<div>· ${w}.nc <span class="muted">(missing)</span></div>`;
-    }).join('');
-    const firstTop = names.find(n => n.toLowerCase().startsWith('top'));
-    if (firstTop) wizPreview(folder, firstTop);
-  } catch (e) {}
+function wizTreePick (name) {
+  WIZ.project = (WIZ.project === name) ? null : name;   // click again to collapse
+  wizRender();
 }
-
 
 // ---- toolpath preview ------------------------------------------------------
 // Minimal G-code reader: enough to show what a phase file will cut (modal
@@ -1653,7 +1673,6 @@ async function wizPreview (folder, file) {
   }
 }
 
-function wizSelect (name) { WIZ.project = name; wizRender(); }
 
 
 // Small inline icons for the wizard actions (stroke = currentColor).
