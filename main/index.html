@@ -1605,14 +1605,25 @@ async function wizStep1 () {
   const top = files.find(n => n.toLowerCase().startsWith('top')) || files[0];
   if (top) wizPreview(WIZ.project, top);
 
-  if (WIZ.scrollToPreview) {
-    WIZ.scrollToPreview = false;
-    // On a tablet the folder list fills the screen; bring the next action into
-    // view instead of leaving the operator hunting for it.
-    const next = $('#wiznext');
-    if (next && next.getBoundingClientRect().bottom > window.innerHeight)
-      next.scrollIntoView({behavior:'smooth', block:'end'});
-  }
+  if (WIZ.scrollToPreview) wizScrollToNext();
+}
+
+
+// The page keeps growing after a folder is picked (the tree expands, the file
+// list appears, the canvas is laid out, then drawn), so a single scroll lands
+// short. Scroll to the bottom now and again as those settle.
+let WIZ_SCROLL_TIMERS = [];
+function wizScrollToNext () {
+  WIZ.scrollToPreview = false;
+  WIZ_SCROLL_TIMERS.forEach(t => clearTimeout(t));
+  const toBottom = () => {
+    const doc = document.scrollingElement || document.documentElement;
+    const max = doc.scrollHeight - window.innerHeight;
+    if (max > 0 && window.scrollY < max - 4)
+      window.scrollTo({top: max, behavior:'smooth'});
+  };
+  toBottom();
+  WIZ_SCROLL_TIMERS = [150, 400, 900, 1600].map(ms => setTimeout(toBottom, ms));
 }
 
 function wizTreePick (name) {
@@ -1698,6 +1709,9 @@ async function wizPreview (folder, file) {
     if (label) label.textContent = 'Cannot read ' + file + ' (' + e.message + ').';
   } finally {
     if (spin) spin.style.display = 'none';
+    const doc = document.scrollingElement || document.documentElement;
+    if (doc.scrollHeight - window.innerHeight > 0 && window.scrollY > 0)
+      window.scrollTo({top: doc.scrollHeight, behavior:'smooth'});
   }
 }
 
