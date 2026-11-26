@@ -118,6 +118,13 @@ verify Edge).
 
 ## Known issues / notes
 
+- **The heightmap is not applied to motion.** `heightmap_offset()` (bilinear
+  interpolation of the probed grid) exists and is correct, but it has no caller:
+  `M102` stores the map, `M103` reports it, the UI draws it, and no move is
+  corrected. Wiring it needs a plan-time hook plus invalidation on flip/re-zero,
+  and it must fail closed (refuse to run without a valid map) rather than cut at
+  the wrong depth.
+
 - `docs/screens/` screenshots are partly **stale** (some show old breadcrumbs,
   old diagram, old wizard buttons). Regenerate after flow validation.
 - The service worker is network-first and pre-caches nothing, so the installed

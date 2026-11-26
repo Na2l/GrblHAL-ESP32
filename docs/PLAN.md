@@ -34,7 +34,9 @@ submodule, `N_AXIS=4` patched in `config.h`).
 ### 1. Heightmap (core feature)
 Done (v0.1, build-verified, unit-tested on host):
 - `main/heightmap.{c,h}`: state machine (empty/probing/ready/invalid), N×N
-  grid (max 9), machine-Z storage, bilinear interpolation + edge clamp,
+  grid (max 9), machine-Z storage, bilinear interpolation + edge clamp
+  (`heightmap_offset()` - **no caller yet**: the map is collected but Z is not
+  compensated until a plan-time hook is wired),
   fail-closed validity, checksum. Host tests: 19/19 pass.
 - `main/heightmap_plugin.c`: `M102` probe grid (blocking, like a canned cycle,
   uses core `mc_probe_cycle`/`mc_line`), `M103` report, `M104` clear;
