@@ -2,12 +2,19 @@
 /*
   test_wizard_flow.mjs - click through the PCB wizard pages.
 
-  This is a page walkthrough, not a command test: it serves main/index.html from
-  node, mocks /api/* so no controller is involved, then presses the real buttons
-  (Continue / Back / Skip / Cancel) and checks that the right page appears with
-  the right footer state. No machine, no motion, no G-code assertions.
+  This is a page walkthrough. It presses the real buttons (Continue / Back /
+  Skip / Cancel / Probe Z) and checks the page, the active step chip and the
+  footer state.
 
-    PLAYWRIGHT_MODULE=... node scripts/test_wizard_flow.mjs
+  Two modes:
+    (default)          offline: serves main/index.html from node with /api/*
+                       mocked, so the whole wizard can be walked with no board.
+    --live <url>       against a real controller, clicking only what a user can
+                       click. It never calls an endpoint directly - the UI's own
+                       guards (homed / idle / probe done) are what decide whether
+                       an action happens, which is exactly what is being tested.
+
+    PLAYWRIGHT_MODULE=... node scripts/test_wizard_flow.mjs [--live http://<ip>]
 */
 
 import fs from 'node:fs';
@@ -19,6 +26,9 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PAGE = fs.readFileSync(path.join(ROOT, 'main', 'index.html'));
+
+const liveArg = process.argv.indexOf('--live');
+const LIVE = liveArg > 0 ? (process.argv[liveArg + 1] || 'http://192.168.1.66').replace(/\/$/, '') : null;
 
 // A machine that is homed and idle, so every page can be walked without
 // stubbing internals: the UI only reads state from /api/poll.
@@ -66,8 +76,14 @@ const server = http.createServer((req, res) => {
   });
 });
 
-await new Promise(r => server.listen(0, '127.0.0.1', r));
-const BASE = `http://127.0.0.1:${server.address().port}`;
+let BASE;
+if (LIVE) {
+  BASE = LIVE;
+  console.log(`LIVE mode: ${BASE} (clicking only, no direct API calls)\n`);
+} else {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  BASE = `http://127.0.0.1:${server.address().port}`;
+}
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -121,6 +137,22 @@ check('page 1: picking a folder enables Continue', !(await footer()).nextDisable
 // -- walk forward through every page --------------------------------------
 await page.click('#wiznext');
 check('page 2 is Home', await waitHeading('Home the machine'), await heading());
+
+if (LIVE) {
+  // On a real machine the point is the guard, not the motion: while the
+  // controller reports no homed axes the wizard must refuse to continue, and
+  // this walkthrough stops here rather than commanding anything itself.
+  const st = await page.evaluate(() => ({ homed: S.homed }));
+  check('live: wizard reports the machine position state', typeof st.homed === 'number', 'homed=' + st.homed);
+  check('live: Continue is blocked while unhomed (UI guard)', st.homed !== 0 || (await footer()).nextDisabled,
+    'homed=' + st.homed);
+  check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
+  await browser.close();
+  const failedLive = results.filter(r => !r.ok);
+  console.log(`\n${results.length - failedLive.length}/${results.length} page checks passed (live, stopped before any motion)`);
+  if (failedLive.length) { console.log('failed:', failedLive.map(f => f.name).join(', ')); process.exit(1); }
+  process.exit(0);
+}
 check('page 2 chip active', (await activeStep()) === '2 Home', await activeStep());
 check('page 2: no Skip', !(await footer()).skipShown);
 await page.click('#wiznext');
@@ -170,7 +202,7 @@ check('Cancel leaves the wizard for the wizards page',
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
 await browser.close();
-server.close();
+if (!LIVE) server.close();
 
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} page checks passed`);
