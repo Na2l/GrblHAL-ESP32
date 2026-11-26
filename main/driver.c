@@ -34,6 +34,7 @@
 #include <sys/time.h>
 
 #include "./driver.h"
+#include "beep.h"
 #include "heightmap.h"
 #include "ota.h"
 #include "ui.h"
@@ -3842,6 +3843,10 @@ bool driver_init (void)
 
 #if HEIGHTMAP_ENABLE
     heightmap_plugin_init();
+#endif
+
+#if BUZZER_ENABLE
+    beep_init();
 #endif
 
 #if OTA_ENABLE

@@ -77,6 +77,7 @@ set(SRCS
  grbl/kinematics/polar.c
  grbl/kinematics/asymmetric_ganging.c
  littlefs_hal.c
+ beep.c
  heightmap.c
  heightmap_math.c
  heightmap_plugin.c
