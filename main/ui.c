@@ -452,6 +452,11 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
     return ui_send_json(req, buf);
 }
 
+static void ui_run_system_command (char *line)
+{
+    system_execute_line(line, NULL);
+}
+
 static esp_err_t ui_command_handler (httpd_req_t *req)
 {
     char line[192];
@@ -467,6 +472,17 @@ static esp_err_t ui_command_handler (httpd_req_t *req)
 
     if(len == 0)
         return ui_ok(req, false, "empty");
+
+    // grbl.enqueue_gcode() refuses while the controller is in ALARM, which made
+    // the UI's own Unlock ($X) button useless exactly when it is needed. System
+    // commands are run in the grbl task instead.
+    if(line[0] == '$') {
+        static char pending[192];
+        strncpy(pending, line, sizeof(pending) - 1);
+        pending[sizeof(pending) - 1] = '\0';
+        task_add_immediate((foreground_task_ptr)ui_run_system_command, pending);
+        return ui_ok(req, true, NULL);
+    }
 
     return ui_ok(req, grbl.enqueue_gcode(line), "busy");
 }
@@ -496,6 +512,17 @@ static esp_err_t ui_jog_handler (httpd_req_t *req)
 
     snprintf(line, sizeof(line), "$J=G91 %c%.3f F%.0f",
              (char)(axis[0] & 0xDF), (double)d, (double)feed);
+
+    // grbl.enqueue_gcode() refuses while the controller is in ALARM, which made
+    // the UI's own Unlock ($X) button useless exactly when it is needed. System
+    // commands are run in the grbl task instead.
+    if(line[0] == '$') {
+        static char pending[192];
+        strncpy(pending, line, sizeof(pending) - 1);
+        pending[sizeof(pending) - 1] = '\0';
+        task_add_immediate((foreground_task_ptr)ui_run_system_command, pending);
+        return ui_ok(req, true, NULL);
+    }
 
     return ui_ok(req, grbl.enqueue_gcode(line), "busy");
 }
