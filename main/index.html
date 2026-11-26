@@ -1555,10 +1555,23 @@ async function wizNext () {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
     const hm = await api('/api/heightmap');
     if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }
-    const r = await api('/api/heightmap?action=probe', {method:'POST'});
+    const box = await designBox(WIZ.project);
+    let query = '/api/heightmap?action=probe';
+    if (box) {
+      // Z is already 5 mm up from the probe step; only lift if it is lower.
+      if (S.z < 2) {
+        await cmdLine('G90 G0 Z5 F300');
+        await wizWaitState(['Idle', 'Alarm'], 15000);
+      }
+      await cmdLine(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`);
+      await wizWaitState(['Idle', 'Alarm'], 20000);
+      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+    }
+    const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
     setBusy($('#wiznext'), true, 'Probing...');
     wizWatchHeightmap();
+    return;                       // wizRender() would clear the poll timer below
   } else if (step === 8) {
     alert('Job streaming arrives with P2 - the sequence is validated but cannot run yet.');
     return;
@@ -1577,6 +1590,7 @@ function wizWatchHeightmap () {
       if (hm.state === 'ready' || hm.state === 'invalid') {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
         setBusy($('#wiznext'), false);
+        if (hm.state === 'ready') WIZ.step = 8;      // a good map: continue to Run
         wizRender();
       }
     } catch (e) {}
@@ -1661,6 +1675,58 @@ function wizTreePick (name) {
   WIZ.project = opening ? name : null;                  // click again to collapse
   WIZ.scrollToPreview = opening;
   wizRender();
+}
+
+
+// ---- design bounds -------------------------------------------------------
+// The heightmap must follow the PCB, not the tool. Parse every phase file in
+// the project and take the union of the XY extents; bottom.nc is already
+// mirrored by the CAM step, so this also covers double-sided boards.
+function gcodeBounds (text) {
+  let x = 0, y = 0, absolute = true;
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line[0] === '(' || line[0] === ';' || line[0] === '%') continue;
+    if (line.indexOf('G90') >= 0) absolute = true;
+    if (line.indexOf('G91') >= 0) absolute = false;
+    if (!/[XY]/.test(line)) continue;
+    const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/);
+    if (!mx && !my) continue;
+    const nx = absolute ? (mx ? parseFloat(mx[1]) : x) : x + (mx ? parseFloat(mx[1]) : 0);
+    const ny = absolute ? (my ? parseFloat(my[1]) : y) : y + (my ? parseFloat(my[1]) : 0);
+    if (!isFinite(nx) || !isFinite(ny)) continue;
+    minx = Math.min(minx, nx); maxx = Math.max(maxx, nx);
+    miny = Math.min(miny, ny); maxy = Math.max(maxy, ny);
+    x = nx; y = ny;
+  }
+  return isFinite(minx) ? { minx, maxx, miny, maxy } : null;
+}
+
+async function designBox (folder) {
+  if (!folder) return null;
+  if (WIZ.box && WIZ.box.folder === folder) return WIZ.box;
+  let box = null;
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent('/' + folder));
+    const phases = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n));
+    for (const f of phases) {
+      const fr = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(f.n)}`, {cache:'no-store'});
+      if (!fr.ok) continue;
+      const b = gcodeBounds(await fr.text());
+      if (!b) continue;
+      box = box ? { minx: Math.min(box.minx, b.minx), maxx: Math.max(box.maxx, b.maxx),
+                    miny: Math.min(box.miny, b.miny), maxy: Math.max(box.maxy, b.maxy) } : b;
+    }
+  } catch (e) {}
+  if (box) {
+    box.folder = folder;
+    box.cx = (box.minx + box.maxx) / 2;
+    box.cy = (box.miny + box.maxy) / 2;
+    box.size = Math.max(box.maxx - box.minx, box.maxy - box.miny) * 1.1 + 5;
+  }
+  WIZ.box = box;
+  return box;
 }
 
 // ---- toolpath preview ------------------------------------------------------
@@ -1912,6 +1978,12 @@ async function wizProbeZ () {
   const feed = parseFloat($('#wizprobe-feed')?.value) || 50;
 
   if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return false; }
+  if (S.probe) {
+    // Already in contact (clip touching the tool, or the plate is under the bit):
+    // G38.2 would "find" the surface instantly and zero at the wrong height.
+    if (msg) msg.textContent = 'Probe input is already triggered - check the clip and the tool, then retry.';
+    return false;
+  }
   if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
 
   // G91: the probe target is relative to where Z is now. In G90 the same words
@@ -2515,7 +2587,19 @@ async function hmLoad() { try { HM = await api('/api/heightmap'); hmRender(); } 
 async function hmAction (a) {
   if (a === 'probe') {
     const btn = $('#hmprobe');
-    const r = await api('/api/heightmap?action=probe', {method:'POST'});
+    const box = await designBox(WIZ.project);
+    let query = '/api/heightmap?action=probe';
+    if (box) {
+      // Z is already 5 mm up from the probe step; only lift if it is lower.
+      if (S.z < 2) {
+        await cmdLine('G90 G0 Z5 F300');
+        await wizWaitState(['Idle', 'Alarm'], 15000);
+      }
+      await cmdLine(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`);
+      await wizWaitState(['Idle', 'Alarm'], 20000);
+      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+    }
+    const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
     setBusy(btn, true, 'Probing…');
     const t0 = Date.now();

@@ -52,6 +52,11 @@ void heightmap_init (void);
 /// Register settings/M-codes; called from the driver init.
 void heightmap_plugin_init (void);
 
+// Probe area supplied by the UI (work coordinates): centre plus the size of the
+// square that covers the design. size <= 1 restores the legacy behaviour
+// (grid anchored at the current tool position).
+void heightmap_plugin_set_area (float x, float y, float size);
+
 heightmap_state_t heightmap_get_state (void);
 const char *heightmap_state_name (heightmap_state_t state);
 

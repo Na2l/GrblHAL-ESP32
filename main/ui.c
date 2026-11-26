@@ -816,8 +816,18 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 
     ui_query_str(req, "action", action, sizeof(action));
 
-    if(!strcmp(action, "probe"))
+    if(!strcmp(action, "probe")) {
+        char vx[16], vy[16], vs[16];
+        // Optional probe area from the UI (design centre + covering size), so
+        // the grid follows the PCB instead of wherever the tool happens to be.
+        if(ui_query_str(req, "x", vx, sizeof(vx)) &&
+           ui_query_str(req, "y", vy, sizeof(vy)) &&
+           ui_query_str(req, "size", vs, sizeof(vs)))
+            heightmap_plugin_set_area((float)atof(vx), (float)atof(vy), (float)atof(vs));
+        else
+            heightmap_plugin_set_area(0.0f, 0.0f, 0.0f);      // no area: legacy behaviour
         return ui_ok(req, grbl.enqueue_gcode("M102"), "busy");
+    }
 
     if(!strcmp(action, "clear"))
         return ui_ok(req, grbl.enqueue_gcode("M104"), "busy");

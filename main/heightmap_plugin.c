@@ -54,6 +54,18 @@
 #endif
 
 static user_mcode_ptrs_t hm_user_mcode;
+
+// Optional probe area supplied by the UI: the centre of the design and the
+// square that covers it. Three floats, nothing per-point.
+static struct { bool valid; float x, y, size; } hm_area;
+
+void heightmap_plugin_set_area (float x, float y, float size)
+{
+    hm_area.x = x;
+    hm_area.y = y;
+    hm_area.size = size;
+    hm_area.valid = size > 1.0f;
+}
 static char hm_msg_buf[160];
 
 static void hm_report_msg (const char *text, message_type_t type)
@@ -97,6 +109,11 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     target[Y_AXIS] = y;
     if(!isnan(z))
         target[Z_AXIS] = z;
+
+    if(rapid && !isnan(z) && z < gc_state.position[Z_AXIS] - 0.01f) {
+        hm_report_msg("HM: refusing a rapid Z descent", Message_Error);
+        return false;
+    }
 
     hm_plan_data(&plan, feed, rapid);
 
@@ -206,7 +223,15 @@ static void hm_start_probe (void)
     uint8_t n = HEIGHTMAP_GRID_N;
     float x0 = gc_state.position[X_AXIS];
     float y0 = gc_state.position[Y_AXIS];
-    float step = HEIGHTMAP_PROBE_SIZE_MM / (float)(n - 1);
+    // Probe the design, not the tool position: when the UI supplies an area the
+    // grid is centred on its centre and sized to cover it.
+    float size = HEIGHTMAP_PROBE_SIZE_MM;
+    if(hm_area.valid) {
+        size = hm_area.size;
+        x0 = hm_area.x - size / 2.0f;
+        y0 = hm_area.y - size / 2.0f;
+    }
+    float step = size / (float)(n - 1);
     float machine_z;
     const heightmap_t *hm;
 
@@ -273,10 +298,16 @@ static void hm_start_probe (void)
             report_message(hm_msg_buf, Message_Info);
 
             // Retract after each point so the next traverse is above the surface.
-            if(!hm_move_to(gc_state.position[X_AXIS], gc_state.position[Y_AXIS],
-                           gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
-                why = "retract after point rejected";
-                goto failed;
+            {
+                float retract_z = gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM;
+                float surface_z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm
+                                  - gc_get_offset(Z_AXIS, false);
+                if(retract_z < surface_z + HEIGHTMAP_RETRACT_MM)
+                    retract_z = surface_z + HEIGHTMAP_RETRACT_MM;
+                if(!hm_move_to(gc_state.position[X_AXIS], gc_state.position[Y_AXIS], retract_z, true, 0.0f)) {
+                    why = "retract after point rejected";
+                    goto failed;
+                }
             }
         }
     }

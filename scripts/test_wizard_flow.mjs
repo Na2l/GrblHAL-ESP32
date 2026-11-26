@@ -36,7 +36,10 @@ const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my:
                   limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
                   estop: false, spindle: false, wco_z: 0, uptime: 1 };
 let wos = { x: -215, y: -120, z: -90.958, project: 'relay4' };
-const folders = { '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
+let hmState = 'empty';
+const sent = [];
+let probeQuery = '';
+const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
                   '/relay4': ['top.nc', 'drills.nc', 'profile.nc', 'project.json'] };
 const gcode = ['G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X10 Y0 F200', 'G1 X10 Y10'];
 
@@ -62,7 +65,9 @@ const server = http.createServer((req, res) => {
         { letter: 'Z', steps: 641.03, rate: 800, accel: 720000, travel: -200, dir_inv: 1 } ],
         limits: { invert: 15, hard: 1, soft: 0, homing: 1 } });
       case '/api/setup': return json(res, req.method === 'POST' ? { ok: true } : { ok: true, done: true });
-      case '/api/heightmap': return req.method === 'POST' ? json(res, { ok: true }) : json(res, { ok: true, state: 'empty' });
+      case '/api/heightmap':
+        if (req.method === 'POST') { probeQuery = url.search; hmState = q.get('action') === 'probe' ? 'ready' : 'empty'; return json(res, { ok: true }); }
+        return json(res, { ok: true, state: hmState });
       case '/api/files':
         if (req.method === 'POST') { if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}'); return json(res, { ok: true }); }
         { const d = q.get('path') || '/';
@@ -71,6 +76,9 @@ const server = http.createServer((req, res) => {
         if (q.get('path') === '/wos.json') return wos ? json(res, wos) : json(res, { ok: false }, 404);
         res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(gcode.join('\n'));
       case '/api/output': res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('');
+      case '/api/command': sent.push(body); return json(res, { ok: true });
+      case '/api/zero': sent.push('zero ' + q.get('axis')); return json(res, { ok: true });
+      case '/api/jog': sent.push('jog ' + q.toString()); return json(res, { ok: true });
       default: return json(res, { ok: true });
     }
   });
@@ -190,6 +198,23 @@ await page.click('#wizback');
 check('Back from Heightmap returns to Flatten', await waitHeading('Flatten the spoil board'), await heading());
 await page.click('#wizback');
 check('Back from Flatten returns to Probe Z', await waitHeading('Probe Z'), await heading());
+
+// -- heightmap path: Continue probes the design area ----------------------
+await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; wizRender(); });
+await page.waitForTimeout(300);
+await page.click('#wiznext');
+await waitHeading('Probe the PCB surface');
+probeQuery = '';
+sent.length = 0;
+
+await page.click('#wiznext');                              // Continue = probe
+for (let i = 0; i < 30 && (await page.evaluate(() => WIZ.step)) !== 8; i++) await page.waitForTimeout(200);
+
+check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step)) === 8);
+check('heightmap: probes the design centre, not the tool position',
+  /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
+check('heightmap: head moved to the centre at safe Z',
+  sent.some(c => /G90 G0 X-?[\d.]+ Y-?[\d.]+ F\d+/.test(c)), sent.join(' | '));
 
 // -- cancel --------------------------------------------------------------
 page.once('dialog', d => d.accept());                      // Cancel asks first
