@@ -1515,11 +1515,17 @@ async function wizNext () {
     // Continuing *is* the confirmation: zero X/Y at the current position.
     await wizZero('xy');
     WIZ.step = 4;
+  } else if (step === 5 && !WIZ.done.z) {
+    // Continuing is the confirmation here too: probe, zero, lift, then advance.
+    if (!(await wizProbeZ())) return;
+    if (typeof (WIZ.wosZ ?? S.mz) === 'number')
+      await wosSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
+    WIZ.step = 6;
   } else if (step >= 2 && step <= 6) {
     if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
       await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
-    if (step === 5 && WIZ.done.z && typeof S.mz === 'number')
-      await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
+    if (step === 5 && WIZ.done.z && typeof (WIZ.wosZ ?? S.mz) === 'number')
+      await wosSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
     WIZ.step++;                        // home, zero XY, jog Z, probe, flatten
   } else if (step === 7) {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
@@ -1863,9 +1869,10 @@ function wizJogZStep () {
 
 function wizProbeStep () {
   $('#wizbody').innerHTML = wizStepCard('Probe Z', WIZ.done.z,
-    'Press <b>Probe Z</b>: the machine moves down slowly until the probe touches, and Z is zeroed at that point.',
+    'Press <b>Probe Z</b> (or just Continue): the machine moves down slowly until the probe touches, Z is zeroed there ' +
+    'and the tool is lifted 5 mm clear.',
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z</button>
-     <button data-need-idle onclick="wizZero('z')" title="No probe? Zero at the current Z">Zero at current Z</button>`) +
+     <button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
         <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
@@ -1874,32 +1881,49 @@ function wizProbeStep () {
       <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>`;
 }
 
+// Probe, zero and lift. Resolves true when Z was zeroed.
 async function wizProbeZ () {
   const msg = $('#wizprobemsg');
-  const dist = parseFloat($('#wizprobe-dist').value) || 10;
-  const feed = parseFloat($('#wizprobe-feed').value) || 50;
-  if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return; }
+  const dist = parseFloat($('#wizprobe-dist')?.value) || 10;
+  const feed = parseFloat($('#wizprobe-feed')?.value) || 50;
+
+  if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return false; }
   if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
+
   const r = await cmdLine(`G38.2 Z-${Math.abs(dist)} F${Math.abs(feed)}`);
-  if (!r || !r.ok) { if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.msg) || 'machine not idle?'); return; }
-  wizWatchProbe();
+  if (!r || !r.ok) { if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.ok === false) ? (r.msg || 'machine not idle?') : 'machine not idle?'); return false; }
+
+  const state = await wizWaitState(['Idle', 'Alarm'], 30000);
+  if (state === 'Alarm') {
+    if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
+    return false;
+  }
+
+  await cmdLine('G10 L20 P1 Z0');
+  WIZ.done.z = true;
+  WIZ.wosZ = S.mz;                 // machine Z of the surface, before lifting
+  await wizLiftZ(5);
+  if (msg) msg.textContent = 'Z zeroed at the surface, lifted 5 mm.';
+  wizRender();
+  return true;
 }
 
-function wizWatchProbe () {
-  const t = setInterval(async () => {
-    const msg = $('#wizprobemsg');
-    const st = S.state;
-    if (st === 'Run' || st === 'Jog' || st === 'Homing') return;
-    clearInterval(t);
-    if (st === 'Alarm') {
-      if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
-      return;
-    }
-    const z = await cmdLine('G10 L20 P1 Z0');
-    WIZ.done.z = !!z.ok;
-    if (msg) msg.textContent = z.ok ? 'Z zeroed at the surface.' : 'Could not zero Z.';
-    wizRender();
-  }, 400);
+// Clear the work: raise Z 5 mm above the zero just set (G91 then back to G90).
+async function wizLiftZ (mm) {
+  await cmdLine(`G91 G0 Z${Math.abs(mm)} F300`);
+  await wizWaitState(['Idle', 'Alarm'], 15000);
+  await cmdLine('G90');
+  await wizWaitState(['Idle', 'Alarm'], 5000);
+}
+
+function wizWaitState (wanted, timeout) {
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const t = setInterval(() => {
+      const st = S.state;
+      if (wanted.indexOf(st) >= 0 || Date.now() - t0 > (timeout || 20000)) { clearInterval(t); resolve(st); }
+    }, 250);
+  });
 }
 
 function wizFlattenStep () {
@@ -1938,7 +1962,7 @@ function wizRunStep () {
 
 function wizHome () { cmdLine('$H'); wizRender(); }
 
-async function wizZero (axis) {
+async function wizZero (axis, lift) {
   zero(axis);
   WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true;
   // Store the origin now, not only when the page is left: these are the
@@ -1948,6 +1972,7 @@ async function wizZero (axis) {
     if (axis === 'xy') await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
     else await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
   }
+  if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(5); }
   wizRender();
 }
 
