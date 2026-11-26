@@ -23,7 +23,7 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 .joggrp .muted{min-width:28px}
 .joggrp button{min-width:38px}
 .split{display:grid;grid-template-columns:290px 1fr;gap:12px;align-items:start}
-@media (max-width:760px){ .split{grid-template-columns:1fr} }
+@media (max-width:900px){ .split{grid-template-columns:1fr} }
 .tree{max-height:420px;overflow:auto}
 .tnode{cursor:pointer;padding:7px 4px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center}
 .tnode:hover,.tnode.sel{color:var(--acc)}
@@ -1594,16 +1594,31 @@ async function wizStep1 () {
       <div class="tree" id="wiztree">${tree || '<div class="small muted">No folders on the card.</div>'}</div>
       <div class="row" style="margin-top:10px"><button onclick="go('files')">Open Files</button></div></div>
     <div class="card"><h3>${WIZ.project ? 'Preview /' + WIZ.project : 'Preview'}</h3>
-      <canvas id="wizpreview" width="560" height="360" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+      <div style="position:relative">
+        <canvas id="wizpreview" width="560" height="360" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+        <div id="wizspin" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none">
+          <span class="spin big"></span></div>
+      </div>
       <div class="small muted" id="wizpreviewinfo"></div></div>
    </div>`;
 
   const top = files.find(n => n.toLowerCase().startsWith('top')) || files[0];
   if (top) wizPreview(WIZ.project, top);
+
+  if (WIZ.scrollToPreview) {
+    WIZ.scrollToPreview = false;
+    // On a tablet the folder list fills the screen; bring the next action into
+    // view instead of leaving the operator hunting for it.
+    const next = $('#wiznext');
+    if (next && next.getBoundingClientRect().bottom > window.innerHeight)
+      next.scrollIntoView({behavior:'smooth', block:'end'});
+  }
 }
 
 function wizTreePick (name) {
-  WIZ.project = (WIZ.project === name) ? null : name;   // click again to collapse
+  const opening = WIZ.project !== name;
+  WIZ.project = opening ? name : null;                  // click again to collapse
+  WIZ.scrollToPreview = opening;
   wizRender();
 }
 
@@ -1669,8 +1684,9 @@ function drawToolpath (canvas, text, label) {
 }
 
 async function wizPreview (folder, file) {
-  const canvas = $('#wizpreview'), label = $('#wizpreviewinfo');
+  const canvas = $('#wizpreview'), label = $('#wizpreviewinfo'), spin = $('#wizspin');
   if (!canvas) return;
+  if (spin) spin.style.display = '';
   if (label) label.textContent = 'Loading ' + file + '...';
   try {
     const r = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`, {cache:'no-store'});
@@ -1680,6 +1696,8 @@ async function wizPreview (folder, file) {
     drawToolpath(canvas, text, label);
   } catch (e) {
     if (label) label.textContent = 'Cannot read ' + file + ' (' + e.message + ').';
+  } finally {
+    if (spin) spin.style.display = 'none';
   }
 }
 
