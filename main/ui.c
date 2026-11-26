@@ -380,8 +380,9 @@ static esp_err_t ui_axes_handler (httpd_req_t *req)
         uint8_t mask = ui_axes_mask();
         char buf[64];
         for(idx = 0; idx < N_AXIS; idx++)
-            if(mask & (1u << idx)) letters[n++] = 'X' + (char)idx;
-        snprintf(buf, sizeof(buf), "{\"ok\":true,\"mask\":%u,\"letters\":\"%s\"}", (unsigned)mask, n ? letters : "");
+            if(mask & (1u << idx)) letters[n++] = idx < 3 ? (char)('X' + idx) : 'A';
+        letters[n] = '\0';                       // NUL-terminate before printing
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"mask\":%u,\"letters\":\"%s\"}", (unsigned)mask, letters);
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, buf);
     }
