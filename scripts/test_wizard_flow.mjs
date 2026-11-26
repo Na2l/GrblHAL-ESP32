@@ -284,6 +284,13 @@ check('WCS: then moves to the stored origin in machine coordinates',
 check('WCS: stops 10 mm above the stored surface',
   sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
 
+// ---- version lives on the settings page, not in the header ---------------
+await page.evaluate(() => go('settings'));
+await page.waitForTimeout(600);
+check('header no longer shows the firmware build', !(await page.evaluate(() => !!document.querySelector('#fwbuild'))));
+check('settings/about shows the firmware version and build date',
+  await page.evaluate(async () => { await aboutInfo(); const t = document.querySelector('#about').textContent; return /Firmware/.test(t) && /Built/.test(t); }));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -490,6 +497,13 @@ check('WCS: then moves to the stored origin in machine coordinates',
   sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
 check('WCS: stops 10 mm above the stored surface',
   sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
+
+// ---- version lives on the settings page, not in the header ---------------
+await page.evaluate(() => go('settings'));
+await page.waitForTimeout(600);
+check('header no longer shows the firmware build', !(await page.evaluate(() => !!document.querySelector('#fwbuild'))));
+check('settings/about shows the firmware version and build date',
+  await page.evaluate(async () => { await aboutInfo(); const t = document.querySelector('#about').textContent; return /Firmware/.test(t) && /Built/.test(t); }));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
