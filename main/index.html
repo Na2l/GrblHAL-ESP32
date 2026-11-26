@@ -1594,10 +1594,17 @@ async function wizNext () {
     const box = await designBox(WIZ.project);
     let query = '/api/heightmap?action=probe';
     if (box) {
-      // The grid is centred on where the operator put the tool: they jog to a
-      // spot with solid copper (a drill hole or the board edge would never make
-      // contact). Nothing is moved here.
-      query += `&x=${(+S.x).toFixed(3)}&y=${(+S.y).toFixed(3)}&size=${box.size.toFixed(1)}`;
+      // Move to the centre of the copper area ourselves - no need to ask the
+      // operator to jog there. Z is already 5 mm up from the probe step; only
+      // lift if it is lower.
+      if (S.z < 2) {
+        if (!(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+      }
+      if (!(await wosRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+        alert('Could not move to the centre of the design.');
+        return;
+      }
+      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
     }
     const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
@@ -2085,49 +2092,43 @@ function wizFlattenStep () {
 
 function wizHeightmapStep () {
   const skipped = WIZ.skipped[7] ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Probe the PCB surface?</h3>
-    <div class="small">Install the Z endmill and connect the probe clip. The grid is centred on the tool, so
-     <b>jog to a spot with solid copper</b> in the middle of the board first - a drilled hole or the board
-     edge will never make contact and the probe will fail.</div>
-    ${skipped}
-    <div class="small" style="margin-top:8px">Heightmap state: <span id="hmstate"><b>unknown</b></span>
-      · area: <span id="hmarea">…</span></div>
-    <div class="row" style="margin-top:10px"><button onclick="go('heightmap','wizard-pcb')">Open heightmap page</button></div></div>
-   ` + jogTemplateHTML('wizhm', 'xyz');
-  bindJogTemplate('wizhm');
+  $('#wizbody').innerHTML = wizStepCard('Probe the PCB surface?', false,
+    'Install the Z endmill and connect the probe clip. The grid is placed automatically over the copper ' +
+    'area of this project, centred on the design - the head is moved there for you when you continue.',
+    `<button onclick="go('heightmap','wizard-pcb')">${ico('grid')}Open heightmap page</button>`) +
+    `<div class="card"><h3>Probe area</h3>
+      <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="hmstate"><b>unknown</b></span></div>
+      <div class="small muted" style="margin-top:6px">Copper layers only - holes and the outline are excluded.</div>
+      ${skipped}</div>`;
   api('/api/heightmap').then(r => {
     const el = $('#hmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
   designBox(WIZ.project).then(box => {
     const el = $('#hmarea');
-    if (el) el.textContent = box ? box.size.toFixed(0) + ' mm square (copper layers)' : 'not available';
+    if (el) el.textContent = box
+      ? box.size.toFixed(0) + ' mm square at X' + box.cx.toFixed(1) + ' Y' + box.cy.toFixed(1)
+      : 'not available';
   }).catch(() => {});
 }
 
 function wizFlipStep () {
   const need = WIZ.hasBottom;
   const done = WIZ.flipped && WIZ.done.z;
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Flip the board</h3>
-    ${need ? '' : '<div class="small">This project has no <code>bottom.nc</code>, so there is nothing to flip - Continue.</div>'}
-    <div class="small" style="margin-top:6px">Unclamp the board, flip it, re-clamp it on the same corner and re-tighten.
-     The probed heightmap belongs to the top side, so it is discarded and Z must be zeroed again for the bottom.</div>
-    <div class="row" style="margin-top:10px">
-      <button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>
-    </div>
-    <div class="small" style="margin-top:8px">
-      Flipped: <b>${WIZ.flipped ? 'yes' : 'no'}</b> · Z re-zeroed: <b>${WIZ.done.z ? 'yes' : 'no'}</b>
-    </div></div>
-   <div class="card"><h3>After flipping</h3>
-    <div class="small">Home, zero X/Y on the same corner and probe Z again for this side.</div>
-    <div class="row" style="margin-top:10px">
-      <button onclick="WIZ.step=2;wizRender()">1. Home</button>
-      <button onclick="WIZ.step=3;wizRender()">2. Zero XY</button>
-      <button onclick="WIZ.step=5;wizRender()">3. Probe Z</button>
-    </div>
-    ${done ? '<div class="small" style="color:var(--ok);margin-top:8px">Ready - Continue runs the bottom side.</div>' : ''}</div>`;
+  $('#wizbody').innerHTML = wizStepCard('Flip the board', !!WIZ.flipped,
+    need ? 'Unclamp the board, flip it, re-clamp it on the same corner and re-tighten. The heightmap belongs to ' +
+           'the top side, so it is discarded and Z must be zeroed again for the bottom.'
+         : 'This project has no <code>bottom.nc</code>, so there is nothing to flip - continue.',
+    need ? `<button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>` : '') +
+    `<div class="card"><h3>After flipping</h3>
+      <div class="small">Home, zero X/Y on the same corner and probe Z again for this side.</div>
+      <div class="row" style="margin-top:10px">
+        <button onclick="WIZ.step=2;wizRender()">1. Home</button>
+        <button onclick="WIZ.step=3;wizRender()">2. Zero XY</button>
+        <button onclick="WIZ.step=5;wizRender()">3. Probe Z</button>
+      </div>
+      <div class="small" style="margin-top:8px">Flipped: <b>${WIZ.flipped ? 'yes' : 'no'}</b> · Z re-zeroed: <b>${WIZ.done.z ? 'yes' : 'no'}</b></div>
+      ${done ? '<div class="small" style="color:var(--ok);margin-top:8px">Ready - Continue runs the bottom side.</div>' : ''}</div>`;
 }
 
 async function wizConfirmFlip () {
@@ -2142,6 +2143,11 @@ function wizRunStep () {
    <div class="card"><h3>Run</h3>
     <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
      Flatten: ${WIZ.skipped[6] ? 'skipped' : 'run'} · Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}${WIZ.hasBottom ? (WIZ.flipped ? ' · flipped, bottom measured separately' : ' · flip pending') : ''}.</div>
+    <div class="card"><h3>Before drilling and profile</h3>
+     <div class="small">Those two phases use a different tool, so the probed surface no longer applies. The job stops
+      before each one and asks you to <b>jog to a spot with copper, probe and confirm</b> - the same prompt appears
+      after a tool change.</div>
+     <div class="small muted" style="margin-top:6px">Waiting for the operator: drilling · profile (not the copper phases).</div></div>
     <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
      streamer is in place.</div>
     <div class="row" style="margin-top:10px"><button onclick="go('console')">${ico('play')}Open console</button></div></div>`;
@@ -2720,10 +2726,17 @@ async function hmAction (a) {
     const box = await designBox(WIZ.project);
     let query = '/api/heightmap?action=probe';
     if (box) {
-      // The grid is centred on where the operator put the tool: they jog to a
-      // spot with solid copper (a drill hole or the board edge would never make
-      // contact). Nothing is moved here.
-      query += `&x=${(+S.x).toFixed(3)}&y=${(+S.y).toFixed(3)}&size=${box.size.toFixed(1)}`;
+      // Move to the centre of the copper area ourselves - no need to ask the
+      // operator to jog there. Z is already 5 mm up from the probe step; only
+      // lift if it is lower.
+      if (S.z < 2) {
+        if (!(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+      }
+      if (!(await wosRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+        alert('Could not move to the centre of the design.');
+        return;
+      }
+      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
     }
     const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }

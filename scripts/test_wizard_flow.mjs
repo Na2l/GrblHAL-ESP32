@@ -313,8 +313,8 @@ await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; wizRender(); });
 await page.waitForTimeout(300);
 await page.click('#wiznext');
 await waitHeading('Probe the PCB surface');
-check('heightmap: step offers jog to reach a copper spot',
-  (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 6);
+check('heightmap: no jog needed, the head is positioned automatically',
+  (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 0);
 probeQuery = '';
 sent.length = 0;
 
@@ -322,10 +322,12 @@ await page.click('#wiznext');                              // Continue = probe
 for (let i = 0; i < 30 && (await page.evaluate(() => WIZ.step)) !== 8; i++) await page.waitForTimeout(200);
 
 check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step)) === 8);
-check('heightmap: probes the design centre, not the tool position',
+check('heightmap: probe carries centre and size',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
-check('heightmap: probes where the operator put the tool',
-  /x=0\.000/.test(probeQuery) && /y=0\.000/.test(probeQuery), probeQuery);
+check('heightmap: probes the centre of the design',
+  /x=5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
+check('heightmap: the head is moved to that centre',
+  sent.some(c => /G90 G0 X5\.000 Y5\.000 F800/.test(c)), sent.join(' | '));
 check('heightmap: area comes from the copper layer',
   /size=16\.0/.test(probeQuery), probeQuery);
 
