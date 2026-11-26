@@ -1395,13 +1395,14 @@ function wosHomed () { return ((S.homed || 0) & 7) === 7; }
 function wosPaint () {
   const tile = $('#wostile'), info = $('#wosinfo');
   if (!tile) return;
-  const ready = wosValid() && wosHomed();
+  const ready = wosValid();
   tile.classList.toggle('off', !ready);
   if (info) {
     if (!wosValid())
       info.textContent = 'no origin saved yet';
     else if (!wosHomed())
-      info.textContent = 'home the machine first';
+      info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
+        + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '') + ' · will home first';
     else
       info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
         + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '');
@@ -1454,13 +1455,19 @@ function busyOverlay (on, label) {
 async function wosGo () {
   if (!wosValid()) await wosLoad();       // always re-read: another device may have moved it
   if (!wosValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
-  if (!wosHomed()) { alert('Home the machine first: the stored origin is in machine coordinates.'); return; }
   if (WOS_BUSY) return;
   WOS_BUSY = true;
-  busyOverlay(true, 'Homing Z...');
   try {
-    await cmdLine('$HZ');                       // Z to the top first
-    await wosWaitIdle();
+    if (!wosHomed()) {
+      // Machine coordinates are only valid after homing, so home first.
+      busyOverlay(true, 'Homing all axes...');
+      await cmdLine('$H');
+      await wosWaitIdle(60000);
+    } else {
+      busyOverlay(true, 'Homing Z...');
+      await cmdLine('$HZ');                     // Z to the top before moving XY
+      await wosWaitIdle();
+    }
     busyOverlay(true, 'Moving to X/Y...');
     await cmdLine(`G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`);
     await wosWaitIdle();
@@ -1491,7 +1498,6 @@ function wizHomed () {
 function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
-  if (WIZ.step === 3) return !WIZ.done.xy;         // XY must have been zeroed
   if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
   if (WIZ.step === 8) return true;                 // streaming is P2
   return false;
@@ -1503,6 +1509,10 @@ async function wizNext () {
   if (step === 1) {
     if (!WIZ.project) return;
     WIZ.step = 2;
+  } else if (step === 3 && !WIZ.done.xy) {
+    // Continuing *is* the confirmation: zero X/Y at the current position.
+    await wizZero('xy');
+    WIZ.step = 4;
   } else if (step >= 2 && step <= 6) {
     if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
       await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
@@ -2140,7 +2150,7 @@ function render() {
   }
 
   const wt = $('#wostile');
-  if (wt) { const ready = wosValid() && wosHomed(); wt.classList.toggle('off', !ready); }
+  if (wt) wt.classList.toggle('off', !wosValid());
 
   const ji = $('#jobinfo');
   if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';
