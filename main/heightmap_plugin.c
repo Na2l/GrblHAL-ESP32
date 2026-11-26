@@ -216,6 +216,55 @@ static bool hm_preconditions_ok (void)
     return true;
 }
 
+
+// ---- Z compensation -------------------------------------------------------
+// With CUTTER_COMP_ENABLE the core routes every G0/G1 through grbl.mc_line, so
+// chaining it here adds the probed surface offset to the Z of every move. The
+// hook is installed from a startup task: gc_init() (which assigns the default)
+// runs after driver init.
+#if CUTTER_COMP_ENABLE
+static mc_line_ptr hm_core_mc_line;
+
+static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
+{
+    float adjusted[N_AXIS];
+    float offset;
+
+    if(heightmap_get_state() == Heightmap_Ready && hm_core_mc_line &&
+       heightmap_offset(target[X_AXIS], target[Y_AXIS], gc_get_offset(Z_AXIS, false), &offset) &&
+       fabsf(offset) < 5.0f) {                 // never apply an implausible correction
+        memcpy(adjusted, target, sizeof(adjusted));
+        adjusted[Z_AXIS] += offset;
+        return hm_core_mc_line(adjusted, pl_data);
+    }
+
+    return hm_core_mc_line ? hm_core_mc_line(target, pl_data) : Status_Unhandled;
+}
+
+static void hm_install_hook (void *arg)
+{
+    if(grbl.mc_line != hm_mc_line) {
+        hm_core_mc_line = grbl.mc_line;
+        grbl.mc_line = hm_mc_line;
+        hm_report_msg("HM: Z compensation active (hook installed)", Message_Info);
+    }
+}
+#endif
+
+// Zeroing changes the Z reference, so the stored surface heights no longer
+// describe the current setup: drop the map rather than silently mis-correct.
+static on_wco_changed_ptr hm_wco_changed;
+
+static void hm_on_wco_changed (void)
+{
+    if(heightmap_get_state() == Heightmap_Ready) {
+        heightmap_reset();
+        hm_report_msg("HM: map invalidated (work zero changed)", Message_Warning);
+    }
+    if(hm_wco_changed)
+        hm_wco_changed();
+}
+
 static void hm_start_probe (void)
 {
     const char *why = "unknown";
@@ -417,6 +466,12 @@ void heightmap_plugin_init (void)
     heightmap_init();
 
     memcpy(&hm_user_mcode, &grbl.user_mcode, sizeof(user_mcode_ptrs_t));
+
+#if CUTTER_COMP_ENABLE
+    task_run_on_startup(hm_install_hook, NULL);
+#endif
+    hm_wco_changed = grbl.on_wco_changed;
+    grbl.on_wco_changed = hm_on_wco_changed;
 
     grbl.user_mcode.check = hm_mcode_check;
     grbl.user_mcode.validate = hm_mcode_validate;

@@ -118,12 +118,15 @@ verify Edge).
 
 ## Known issues / notes
 
-- **The heightmap is not applied to motion.** `heightmap_offset()` (bilinear
-  interpolation of the probed grid) exists and is correct, but it has no caller:
-  `M102` stores the map, `M103` reports it, the UI draws it, and no move is
-  corrected. Wiring it needs a plan-time hook plus invalidation on flip/re-zero,
-  and it must fail closed (refuse to run without a valid map) rather than cut at
-  the wrong depth.
+- **Heightmap compensation is applied, with limits.** The plugin chains
+  `grbl.mc_line` (enabled via `CUTTER_COMP_ENABLE`) and adds the interpolated
+  surface offset to the Z of every G0/G1; the interpolation lives in
+  `heightmap_math.c` and is host-tested (`tests/run_host_tests.sh`). Not
+  compensated: arcs (G2/G3) and anything that bypasses `mc_line`. The map is
+  discarded when the work zero changes (`on_wco_changed`) and must be re-probed
+  after a flip, so a stale map cannot be used against a new setup. A tool
+  change without re-zeroing Z invalidates the reference - the wizard's flip
+  step forces a re-zero for that reason.
 
 - `docs/screens/` screenshots are partly **stale** (some show old breadcrumbs,
   old diagram, old wizard buttons). Regenerate after flow validation.

@@ -40,7 +40,7 @@ let hmState = 'empty';
 const sent = [];
 let probeQuery = '';
 const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
-                  '/relay4': ['top.nc', 'drills.nc', 'profile.nc', 'project.json'] };
+                  '/relay4': ['top.nc', 'bottom.nc', 'drills.nc', 'profile.nc', 'project.json'] };
 const gcode = ['G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X10 Y0 F200', 'G1 X10 Y10'];
 
 const json = (res, o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -66,7 +66,12 @@ const server = http.createServer((req, res) => {
         limits: { invert: 15, hard: 1, soft: 0, homing: 1 } });
       case '/api/setup': return json(res, req.method === 'POST' ? { ok: true } : { ok: true, done: true });
       case '/api/heightmap':
-        if (req.method === 'POST') { probeQuery = url.search; hmState = q.get('action') === 'probe' ? 'ready' : 'empty'; return json(res, { ok: true }); }
+        if (req.method === 'POST') {
+          probeQuery = url.search;
+          sent.push('heightmap ' + (q.get('action') || ''));
+          hmState = q.get('action') === 'probe' ? 'ready' : 'empty';
+          return json(res, { ok: true });
+        }
         return json(res, { ok: true, state: hmState });
       case '/api/files':
         if (req.method === 'POST') { if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}'); return json(res, { ok: true }); }
@@ -187,13 +192,24 @@ check('page 7 is Heightmap', await waitHeading('Probe the PCB surface'), await h
 check('page 7: Skip offered', (await footer()).skipShown);
 await page.click('#wizskip');
 
-check('page 8 is Run', await waitHeading('Run'), await heading());
-check('page 8: Start job disabled (streaming is P2)', (await footer()).nextDisabled);
-check('page 8: label is Start job', (await footer()).nextLabel.includes('Start job'), (await footer()).nextLabel);
+check('page 8 is Flip', await waitHeading('Flip the board'), await heading());
+check('page 8: Continue blocked until the board is flipped', (await footer()).nextDisabled);
+sent.length = 0;
+await page.click('#wizbody button.p');                     // "Board is flipped"
+await page.waitForTimeout(600);
+check('page 8: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
+await page.evaluate(() => { WIZ.done.z = true; wizRender(); });   // re-zeroed on the flipped side
+check('page 8: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
+await page.click('#wiznext');
+check('page 9 is Run', await waitHeading('Run'), await heading());
+check('page 9: Start job disabled (streaming is P2)', (await footer()).nextDisabled);
+check('page 9: label is Start job', (await footer()).nextLabel.includes('Start job'), (await footer()).nextLabel);
 
 // -- walk back ------------------------------------------------------------
 await page.click('#wizback');
-check('Back from Run returns to Heightmap', await waitHeading('Probe the PCB surface'), await heading());
+check('Back from Run returns to Flip', await waitHeading('Flip the board'), await heading());
+await page.click('#wizback');
+check('Back from Flip returns to Heightmap', await waitHeading('Probe the PCB surface'), await heading());
 await page.click('#wizback');
 check('Back from Heightmap returns to Flatten', await waitHeading('Flatten the spoil board'), await heading());
 await page.click('#wizback');

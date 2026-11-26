@@ -1360,7 +1360,7 @@ async function machineSave () {
 // ---------------------------------------------------------------------------
 // PCB wizard: steps with Back / Skip / Continue- Next / Cancel
 // ---------------------------------------------------------------------------
-const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap', 'Run'];
+const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap', 'Flip', 'Run'];
 let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 
 function wizReset () {
@@ -1525,7 +1525,11 @@ function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
   if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
-  if (WIZ.step === 8) return true;                 // streaming is P2
+  if (WIZ.step === 8) {                            // flip: only for double sided
+    if (!WIZ.hasBottom) return false;
+    return !WIZ.flipped || !WIZ.done.z;            // must be flipped and re-zeroed
+  }
+  if (WIZ.step === 9) return true;                 // streaming is P2
   return false;
 }
 
@@ -1554,7 +1558,7 @@ async function wizNext () {
   } else if (step === 7) {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
     const hm = await api('/api/heightmap');
-    if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }
+    if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }   /* flip */
     const box = await designBox(WIZ.project);
     let query = '/api/heightmap?action=probe';
     if (box) {
@@ -1569,6 +1573,8 @@ async function wizNext () {
     wizWatchHeightmap();
     return;                       // wizRender() would clear the poll timer below
   } else if (step === 8) {
+    WIZ.step = 9;                      // flip confirmed: run the bottom side
+  } else if (step === 9) {
     alert('Job streaming arrives with P2 - the sequence is validated but cannot run yet.');
     return;
   }
@@ -1586,7 +1592,7 @@ function wizWatchHeightmap () {
       if (hm.state === 'ready' || hm.state === 'invalid') {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
         setBusy($('#wiznext'), false);
-        if (hm.state === 'ready') WIZ.step = 8;      // a good map: continue to Run
+        if (hm.state === 'ready') WIZ.step = 8;      // a good map: continue to Flip
         wizRender();
       }
     } catch (e) {}
@@ -1608,6 +1614,7 @@ async function wizStep1 () {
     try {
       const rf = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
       files = rf.files.filter(f => !f.d).map(f => f.n);
+      WIZ.hasBottom = files.some(n => /^bottom\b/i.test(n));
     } catch (e) {}
     if (WIZ.step !== 1) return;
   }
@@ -2066,11 +2073,42 @@ function wizHeightmapStep () {
   }).catch(() => {});
 }
 
+function wizFlipStep () {
+  const need = WIZ.hasBottom;
+  const done = WIZ.flipped && WIZ.done.z;
+  $('#wizbody').innerHTML = `
+   <div class="card"><h3>Flip the board</h3>
+    ${need ? '' : '<div class="small">This project has no <code>bottom.nc</code>, so there is nothing to flip - Continue.</div>'}
+    <div class="small" style="margin-top:6px">Unclamp the board, flip it, re-clamp it on the same corner and re-tighten.
+     The probed heightmap belongs to the top side, so it is discarded and Z must be zeroed again for the bottom.</div>
+    <div class="row" style="margin-top:10px">
+      <button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>
+    </div>
+    <div class="small" style="margin-top:8px">
+      Flipped: <b>${WIZ.flipped ? 'yes' : 'no'}</b> · Z re-zeroed: <b>${WIZ.done.z ? 'yes' : 'no'}</b>
+    </div></div>
+   <div class="card"><h3>After flipping</h3>
+    <div class="small">Home, zero X/Y on the same corner and probe Z again for this side.</div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="WIZ.step=2;wizRender()">1. Home</button>
+      <button onclick="WIZ.step=3;wizRender()">2. Zero XY</button>
+      <button onclick="WIZ.step=5;wizRender()">3. Probe Z</button>
+    </div>
+    ${done ? '<div class="small" style="color:var(--ok);margin-top:8px">Ready - Continue runs the bottom side.</div>' : ''}</div>`;
+}
+
+async function wizConfirmFlip () {
+  WIZ.flipped = true;
+  WIZ.done.z = false;               // the old zero referred to the other side
+  await api('/api/heightmap?action=clear', {method:'POST'});   // M104
+  wizRender();
+}
+
 function wizRunStep () {
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Run</h3>
     <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
-     Flatten: ${WIZ.skipped[6] ? 'skipped' : 'run'} · Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}.</div>
+     Flatten: ${WIZ.skipped[6] ? 'skipped' : 'run'} · Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}${WIZ.hasBottom ? (WIZ.flipped ? ' · flipped, bottom measured separately' : ' · flip pending') : ''}.</div>
     <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
      streamer is in place.</div>
     <div class="row" style="margin-top:10px"><button onclick="go('console')">${ico('play')}Open console</button></div></div>`;
@@ -2113,13 +2151,14 @@ function wizRender () {
   else if (WIZ.step === 5) wizProbeStep();
   else if (WIZ.step === 6) wizFlattenStep();
   else if (WIZ.step === 7) wizHeightmapStep();
+  else if (WIZ.step === 8) wizFlipStep();
   else wizRunStep();
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
   if (back) back.disabled = WIZ.step === 1;
   if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; }
   if (next) {
-    next.textContent = WIZ.step === 8 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
+    next.textContent = WIZ.step === 9 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
     next.disabled = wizNextBlocked();
   }
 }

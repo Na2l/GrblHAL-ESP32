@@ -6,6 +6,7 @@
 */
 
 #include "heightmap.h"
+#include "heightmap_math.h"
 
 #include <math.h>
 #include <string.h>
@@ -128,72 +129,26 @@ const heightmap_t *heightmap_get (void)
 
 bool heightmap_surface_z (float x, float y, float *machine_z)
 {
-    float fx, fy, z00, z10, z01, z11, dzx, dzy;
-    uint8_t ix, iy;
-
-    if(machine_z == NULL || heightmap.state != Heightmap_Ready)
+    if(heightmap.state != Heightmap_Ready)
         return false;
 
-    if(!is_finite_f(x) || !is_finite_f(y))
-        return false;
-
-    // Clamp to the probed area (edge hold).
-    if(x < heightmap.x0)
-        x = heightmap.x0;
-    else if(x > heightmap.x0 + heightmap.dx * (heightmap.n - 1))
-        x = heightmap.x0 + heightmap.dx * (heightmap.n - 1);
-
-    if(y < heightmap.y0)
-        y = heightmap.y0;
-    else if(y > heightmap.y0 + heightmap.dy * (heightmap.n - 1))
-        y = heightmap.y0 + heightmap.dy * (heightmap.n - 1);
-
-    fx = (x - heightmap.x0) / heightmap.dx;
-    fy = (y - heightmap.y0) / heightmap.dy;
-
-    ix = (uint8_t)floorf(fx);
-    iy = (uint8_t)floorf(fy);
-
-    if(ix > heightmap.n - 2)
-        ix = heightmap.n - 2;
-
-    if(iy > heightmap.n - 2)
-        iy = heightmap.n - 2;
-
-    dzx = fx - (float)ix;
-    dzy = fy - (float)iy;
-
-    z00 = heightmap.machine_z[ix][iy];
-    z10 = heightmap.machine_z[ix + 1][iy];
-    z01 = heightmap.machine_z[ix][iy + 1];
-    z11 = heightmap.machine_z[ix + 1][iy + 1];
-
-    if(!is_finite_f(z00) || !is_finite_f(z10) || !is_finite_f(z01) || !is_finite_f(z11))
-        return false;
-
-    *machine_z = z00 * (1.0f - dzx) * (1.0f - dzy) +
-                  z10 * dzx * (1.0f - dzy) +
-                  z01 * (1.0f - dzx) * dzy +
-                  z11 * dzx * dzy;
-
-    return is_finite_f(*machine_z);
+    // The interpolation itself lives in heightmap_math.c so it can be unit
+    // tested on the host (tests/test_heightmap_math.c).
+    return hm_interp(heightmap.n, heightmap.x0, heightmap.y0, heightmap.dx, heightmap.dy,
+                     &heightmap.machine_z[0][0], x, y, machine_z);
 }
 
 bool heightmap_offset (float x, float y, float wco_z, float *offset_mm)
 {
     float machine_z;
 
-    if(offset_mm == NULL || !is_finite_f(wco_z))
+    if(offset_mm == NULL)
         return false;
 
     if(!heightmap_surface_z(x, y, &machine_z))
         return false;
 
-    // Work position = machine position - work coordinate offset, so the
-    // surface height relative to the current work Z=0 is simply:
-    *offset_mm = machine_z - wco_z;
-
-    return is_finite_f(*offset_mm);
+    return hm_offset(machine_z, wco_z, offset_mm);
 }
 
 uint32_t heightmap_checksum (void)
