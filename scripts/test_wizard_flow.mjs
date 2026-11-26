@@ -204,6 +204,8 @@ await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; wizRender(); });
 await page.waitForTimeout(300);
 await page.click('#wiznext');
 await waitHeading('Probe the PCB surface');
+check('heightmap: step offers jog to reach a copper spot',
+  (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 6);
 probeQuery = '';
 sent.length = 0;
 
@@ -213,8 +215,10 @@ for (let i = 0; i < 30 && (await page.evaluate(() => WIZ.step)) !== 8; i++) awai
 check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step)) === 8);
 check('heightmap: probes the design centre, not the tool position',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
-check('heightmap: head moved to the centre at safe Z',
-  sent.some(c => /G90 G0 X-?[\d.]+ Y-?[\d.]+ F\d+/.test(c)), sent.join(' | '));
+check('heightmap: probes where the operator put the tool',
+  /x=0\.000/.test(probeQuery) && /y=0\.000/.test(probeQuery), probeQuery);
+check('heightmap: area comes from the copper layer',
+  /size=16\.0/.test(probeQuery), probeQuery);
 
 // -- cancel --------------------------------------------------------------
 page.once('dialog', d => d.accept());                      // Cancel asks first

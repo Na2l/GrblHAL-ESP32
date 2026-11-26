@@ -1558,14 +1558,10 @@ async function wizNext () {
     const box = await designBox(WIZ.project);
     let query = '/api/heightmap?action=probe';
     if (box) {
-      // Z is already 5 mm up from the probe step; only lift if it is lower.
-      if (S.z < 2) {
-        await cmdLine('G90 G0 Z5 F300');
-        await wizWaitState(['Idle', 'Alarm'], 15000);
-      }
-      await cmdLine(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`);
-      await wizWaitState(['Idle', 'Alarm'], 20000);
-      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+      // The grid is centred on where the operator put the tool: they jog to a
+      // spot with solid copper (a drill hole or the board edge would never make
+      // contact). Nothing is moved here.
+      query += `&x=${(+S.x).toFixed(3)}&y=${(+S.y).toFixed(3)}&size=${box.size.toFixed(1)}`;
     }
     const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
@@ -1709,7 +1705,11 @@ async function designBox (folder) {
   let box = null;
   try {
     const r = await api('/api/files?path=' + encodeURIComponent('/' + folder));
-    const phases = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n));
+    // Only copper is probe-able: drills are holes and the profile is outside
+    // the board, so they must not stretch the area (or the grid would probe
+    // where there is no copper and fail).
+    const phases = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n) &&
+                                      /^(top|bottom|flip)\b/i.test(f.n));
     for (const f of phases) {
       const fr = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(f.n)}`, {cache:'no-store'});
       if (!fr.ok) continue;
@@ -2044,19 +2044,26 @@ function wizFlattenStep () {
 }
 
 function wizHeightmapStep () {
-  let hm = { state: 'unknown' };
+  const skipped = WIZ.skipped[7] ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
+  $('#wizbody').innerHTML = `
+   <div class="card"><h3>Probe the PCB surface?</h3>
+    <div class="small">Install the Z endmill and connect the probe clip. The grid is centred on the tool, so
+     <b>jog to a spot with solid copper</b> in the middle of the board first - a drilled hole or the board
+     edge will never make contact and the probe will fail.</div>
+    ${skipped}
+    <div class="small" style="margin-top:8px">Heightmap state: <span id="hmstate"><b>unknown</b></span>
+      · area: <span id="hmarea">…</span></div>
+    <div class="row" style="margin-top:10px"><button onclick="go('heightmap','wizard-pcb')">Open heightmap page</button></div></div>
+   ` + jogTemplateHTML('wizhm', 'xyz');
+  bindJogTemplate('wizhm');
   api('/api/heightmap').then(r => {
     const el = $('#hmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
-  const skipped = WIZ.skipped[7] ? '<div class="small" style="color:var(--warn)">Skipped — the job will run without height compensation.</div>' : '';
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Probe the PCB surface?</h3>
-    <div class="small">Install the Z endmill and connect the probe wires to the controller and the PCB before continuing.
-     If the PCB surface is good enough you can skip this step (not recommended).</div>
-    ${skipped}
-    <div class="small" style="margin-top:8px">Heightmap state: <span id="hmstate"><b>${hm.state}</b></span></div>
-    <div class="row" style="margin-top:10px"><button onclick="go('heightmap','wizard-pcb')">${ico('grid')}Open heightmap page</button></div></div>`;
+  designBox(WIZ.project).then(box => {
+    const el = $('#hmarea');
+    if (el) el.textContent = box ? box.size.toFixed(0) + ' mm square (copper layers)' : 'not available';
+  }).catch(() => {});
 }
 
 function wizRunStep () {
@@ -2590,14 +2597,10 @@ async function hmAction (a) {
     const box = await designBox(WIZ.project);
     let query = '/api/heightmap?action=probe';
     if (box) {
-      // Z is already 5 mm up from the probe step; only lift if it is lower.
-      if (S.z < 2) {
-        await cmdLine('G90 G0 Z5 F300');
-        await wizWaitState(['Idle', 'Alarm'], 15000);
-      }
-      await cmdLine(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`);
-      await wizWaitState(['Idle', 'Alarm'], 20000);
-      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+      // The grid is centred on where the operator put the tool: they jog to a
+      // spot with solid copper (a drill hole or the board edge would never make
+      // contact). Nothing is moved here.
+      query += `&x=${(+S.x).toFixed(3)}&y=${(+S.y).toFixed(3)}&size=${box.size.toFixed(1)}`;
     }
     const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
