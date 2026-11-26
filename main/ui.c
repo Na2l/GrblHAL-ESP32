@@ -351,6 +351,60 @@ static bool ui_setup_done (void)
     return done != 0;
 }
 
+// Which axes this machine actually has. Steppers give no feedback, so the
+// operator declares it; everything else respects the mask (DRO, jog, wizard).
+#define UI_AXES_KEY   "axes_mask"
+#define UI_AXES_DEFAULT 0x07      // X | Y | Z
+
+static uint8_t ui_axes_mask (void)
+{
+    nvs_handle_t h;
+    uint8_t mask = UI_AXES_DEFAULT;
+
+    if(nvs_open(UI_SETUP_NS, NVS_READONLY, &h) == ESP_OK) {
+        if(nvs_get_u8(h, UI_AXES_KEY, &mask) != ESP_OK)
+            mask = UI_AXES_DEFAULT;
+        nvs_close(h);
+    }
+
+    return mask & ((1u << N_AXIS) - 1u);
+}
+
+static esp_err_t ui_axes_handler (httpd_req_t *req)
+{
+    char value[8];
+    char letters[N_AXIS + 1];
+    uint_fast8_t idx = 0, n = 0;
+
+    if(req->method == HTTP_GET) {
+        uint8_t mask = ui_axes_mask();
+        char buf[64];
+        for(idx = 0; idx < N_AXIS; idx++)
+            if(mask & (1u << idx)) letters[n++] = 'X' + (char)idx;
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"mask\":%u,\"letters\":\"%s\"}", (unsigned)mask, n ? letters : "");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, buf);
+    }
+
+    if(!ui_query_str(req, "mask", value, sizeof(value)))
+        return ui_ok(req, false, "missing mask");
+
+    uint8_t mask = (uint8_t)strtoul(value, NULL, 10) & ((1u << N_AXIS) - 1u);
+    if(mask == 0)
+        return ui_ok(req, false, "no axes selected");
+
+    nvs_handle_t h;
+    if(nvs_open(UI_SETUP_NS, NVS_READWRITE, &h) != ESP_OK)
+        return ui_ok(req, false, "nvs open failed");
+
+    esp_err_t err = nvs_set_u8(h, UI_AXES_KEY, mask);
+    if(err == ESP_OK)
+        err = nvs_commit(h);
+    nvs_close(h);
+
+    return ui_ok(req, err == ESP_OK, "nvs write failed");
+}
+
 static esp_err_t ui_setup_handler (httpd_req_t *req)
 {
     char value[8];
@@ -1028,6 +1082,8 @@ static void ui_start (void *arg)
         { .uri = "/api/settings",   .method = HTTP_GET,     .handler = ui_settings_handler },
         { .uri = "/api/setup",      .method = HTTP_GET,     .handler = ui_setup_handler },
         { .uri = "/api/setup",      .method = HTTP_POST,    .handler = ui_setup_handler },
+        { .uri = "/api/axes",       .method = HTTP_GET,     .handler = ui_axes_handler },
+        { .uri = "/api/axes",       .method = HTTP_POST,    .handler = ui_axes_handler },
         { .uri = "/api/limits/clear", .method = HTTP_POST,   .handler = ui_limits_clear_handler },
         { .uri = "/api/alarm/clear", .method = HTTP_POST,   .handler = ui_alarm_clear_handler },
         { .uri = "/api/diag",      .method = HTTP_GET,     .handler = ui_diag_handler },

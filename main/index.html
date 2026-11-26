@@ -161,10 +161,10 @@ canvas{width:100%;height:220px;display:block}
  <span class="pill" id="fwbuild" style="font-size:10px;font-weight:600" title="firmware build">built __BUILD__</span>
  <span class="pill" id="pn" style="display:none"></span>
  <div class="dro">
-  <div><b>X</b><span id="x">0.000</span></div>
-  <div><b>Y</b><span id="y">0.000</span></div>
-  <div><b>Z</b><span id="z">0.000</span></div>
-  <div><b>A</b><span id="a">0.000</span></div>
+  <div id="dro-x"><b>X</b><span id="x">0.000</span></div>
+  <div id="dro-y"><b>Y</b><span id="y">0.000</span></div>
+  <div id="dro-z"><b>Z</b><span id="z">0.000</span></div>
+  <div id="dro-a"><b>A</b><span id="a">0.000</span></div>
  </div>
 </header>
 <main>
@@ -277,8 +277,25 @@ canvas{width:100%;height:220px;display:block}
  </section>
 
  <!-- MACHINE (Settings) -->
+ <section class="page" id="p-motors">
+  <h2>Motors</h2>
+  <div class="card"><h3>Which stepper motors does this machine have?</h3>
+   <div class="small">The controller cannot detect steppers, so tell it once here. Axes that are
+    not selected are hidden from the DRO and the jog pad, and are not expected to home.</div>
+   <div class="motorsbox row" style="margin-top:10px"></div>
+   <div class="row" style="margin-top:10px">
+    <button class="p" onclick="motorsSave('#p-motors')">Save motors</button>
+    <button onclick="go('settings')">Done</button>
+   </div>
+   <div class="small muted" id="motorstat" style="margin-top:8px"></div></div>
+ </section>
+
  <section class="page" id="p-settings-machine">
   <h2>Machine</h2>
+  <div class="card"><h3>Motors</h3>
+   <div class="small">Axes the controller should expect. Not selected = hidden from the DRO and jog pad.</div>
+   <div class="motorsbox row" style="margin-top:10px"></div>
+   <div class="row" style="margin-top:10px"><button class="p" onclick="motorsSave('#p-settings-machine')">Save motors</button></div></div>
   <div class="card"><h3>Parameters <button class="iBtn" onclick="showHelp('params')" title="What do these mean?">ⓘ</button></h3>
    <div id="mtables" class="small">loading…</div>
    <div class="row" style="margin-top:10px;align-items:center">
@@ -877,14 +894,22 @@ async function setupHomeTest () {
   await cmdLine('$H');
 }
 
+function setupWStep_1_motors () {
+  return `<div class="card"><h3>Motors</h3>
+    <div class="small">Tell the controller which steppers exist; the rest of the UI and the wizard follow that.</div>
+    <div class="row" style="margin-top:8px"><button onclick="go(\'motors\')">Open motors page</button></div></div>`;
+}
+
 function setupWRender () {
+  // the motors choice is a page of its own, reachable from the first step
+
   const st = $('#setupsteps');
   if (st) st.innerHTML = SETUPW_STEPS.map((t, i) =>
     `<div class="${i + 1 === SETUPW.step ? 'on' : (i + 1 < SETUPW.step ? 'done' : '')}">${i + 1} ${t}</div>`).join('');
   const b = $('#setupbody');
   const step = SETUPW.step;
   if (step === 1) {
-    b.innerHTML = `<div class="card"><h3>1 · Limit switches <button class="iBtn" onclick="showHelp('noswitches')">i</button></h3>${SETUP.limits[1]}
+    b.innerHTML = setupWStep_1_motors() + `<div class="card"><h3>1 · Limit switches <button class="iBtn" onclick="showHelp('noswitches')">i</button></h3>${SETUP.limits[1]}
       <div class="small" style="margin-top:6px;color:var(--warn)">No limit switches? Press <b>Skip</b> — homing and soft limits
       will be unavailable and Travel must be entered manually.</div></div>
       <div id="wiz-slot-limits"></div>`;
@@ -1836,7 +1861,8 @@ const ICO = {
 // step selects), so every page that jogs uses the same control and the same
 // hold-to-repeat behaviour. `which` is 'xy', 'z' or 'xyz'.
 function jogTemplateHTML (pfx, which) {
-  const xy = which !== 'z', z = which !== 'xy';
+  const xy = which !== 'z' && (axisOn(0) || axisOn(1));
+  const z = which !== 'xy' && axisOn(2);
   let html = '<div class="mover"' + (which === 'xyz' ? '' : ' style="justify-content:flex-start"') + '>';
   if (xy) {
     html += `<div><div class="muted" style="text-align:center;margin-bottom:6px">XY</div>
@@ -2169,6 +2195,7 @@ function parentRoute (name, from) {
   if (name === 'heightmap') return from === 'wizard-pcb' ? 'wizard-pcb' : 'wizards';
   if (name === 'wizards') return 'main';
   if (name === 'settings-machine') return 'settings';
+  if (name === 'motors') return 'settings';
   if (name === 'machine-setup' || name === 'calibration' || name === 'settings-view') return 'settings-machine';
   if (name === 'firmware') return 'settings';
   if (name === 'job') return 'main';
@@ -2179,6 +2206,51 @@ function parentRoute (name, from) {
 // In-app navigation stack: Back returns to wherever you came from, in order,
 // falling back to the breadcrumb parent when there is no history (e.g. after
 // a page reload or when opening a deep link).
+// Declared axes (from /api/axes): steppers give no feedback, so the operator
+// says which exist and everything else respects it.
+let AXES = { mask: 7, letters: 'XYZ' };
+function axisOn (i) { return (AXES.mask & (1 << i)) !== 0; }
+
+async function axesLoad () {
+  try {
+    const r = await api('/api/axes');
+    if (r && r.ok) AXES = { mask: r.mask, letters: r.letters || '' };
+  } catch (e) {}
+  axesPaint();
+}
+
+function axesPaint () {
+  ['x','y','z','a'].forEach((ax, i) => {
+    const el = document.getElementById('dro-' + ax);
+    if (el) el.style.display = axisOn(i) ? '' : 'none';
+  });
+}
+
+async function axesSave (mask) {
+  const r = await api('/api/axes?mask=' + mask, {method:'POST'});
+  if (r && r.ok) { AXES.mask = mask; AXES.letters = ['X','Y','Z','A'].filter((_, i) => (mask >> i) & 1).join(''); }
+  axesPaint();
+  return r && r.ok;
+}
+
+function motorsHTML () {
+  return [0,1,2,3].map(i => `<label class="small" style="margin-right:14px">
+      <input type="checkbox" class="axchk" data-ax="${i}" ${axisOn(i) ? 'checked' : ''}> ${'XYZA'[i]}</label>`).join('');
+}
+
+async function motorsSave (scope) {
+  let mask = 0;
+  document.querySelectorAll(scope + ' .axchk').forEach(c => { if (c.checked) mask |= 1 << (+c.dataset.ax); });
+  if (!mask) { alert('Select at least one axis.'); return; }
+  if (await axesSave(mask)) { motorsPaint(); }
+}
+
+function motorsPaint () {
+  document.querySelectorAll('.motorsbox').forEach(box => {
+    box.querySelectorAll('.axchk').forEach(c => { c.checked = axisOn(+c.dataset.ax); });
+  });
+}
+
 let NAV_STACK = [];
 let CURRENT_ROUTE = null;
 let NAV_SUPPRESS = false;
@@ -2252,6 +2324,9 @@ function showPage(name, from) {
   if (name === 'wizard-pcb') wizRender();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
   if (name === 'settings-machine') { mountMachineCards(); machineLoad(); }
+  if (name === 'motors') { const box = document.querySelector('#p-motors .motorsbox'); if (box) box.innerHTML = motorsHTML(); axesPaint(); }
+  const mb = document.querySelector('#p-settings-machine .motorsbox');
+  if (mb && !mb.childElementCount) mb.innerHTML = motorsHTML();
   if (name === 'machine-setup' || name === 'calibration' || name === 'settings-view') { /* no extra load */ }
   if (name === 'machine-setup') setupWRender();
   if (name === 'calibration') calRender();
@@ -2712,6 +2787,7 @@ async function fwUpload() {
 { const r = parseRoute(); CURRENT_ROUTE = routeKey(r.name, r.from); showPage(r.name, r.from); }
 loadInfo();
 checkSetup();
+axesLoad();
 $('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
 bindJogTemplate('mv');
 setTimeout(wosLoad, 5000);

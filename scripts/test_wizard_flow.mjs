@@ -32,6 +32,7 @@ const LIVE = liveArg > 0 ? (process.argv[liveArg + 1] || 'http://192.168.1.66').
 
 // A machine that is homed and idle, so every page can be walked without
 // stubbing internals: the UI only reads state from /api/poll.
+let axesMask = 7;
 const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my: -120, mz: -90.958,
                   limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
                   estop: false, spindle: false, wco_z: 0, uptime: 1 };
@@ -64,6 +65,9 @@ const server = http.createServer((req, res) => {
         { letter: 'Y', steps: 798.45, rate: 800, accel: 360000, travel: -180, dir_inv: 1 },
         { letter: 'Z', steps: 641.03, rate: 800, accel: 720000, travel: -200, dir_inv: 1 } ],
         limits: { invert: 15, hard: 1, soft: 0, homing: 1 } });
+      case '/api/axes':
+        if (req.method === 'POST') { axesMask = parseInt(q.get('mask') || '7', 10); return json(res, { ok: true }); }
+        return json(res, { ok: true, mask: axesMask, letters: ['X','Y','Z','A'].filter((_, i) => (axesMask >> i) & 1).join('') });
       case '/api/setup': return json(res, req.method === 'POST' ? { ok: true } : { ok: true, done: true });
       case '/api/heightmap':
         if (req.method === 'POST') {
@@ -159,7 +163,25 @@ if (LIVE) {
   check('live: wizard reports the machine position state', typeof st.homed === 'number', 'homed=' + st.homed);
   check('live: Continue is blocked while unhomed (UI guard)', st.homed !== 0 || (await footer()).nextDisabled,
     'homed=' + st.homed);
-  check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
+  // ---- motors page --------------------------------------------------------
+await page.evaluate(() => go('motors'));
+await page.waitForTimeout(800);
+check('motors: page opens with one checkbox per axis',
+  (await page.evaluate(() => document.querySelectorAll('#p-motors .axchk').length)) === 4);
+check('motors: A is not selected by default (machine has no A)',
+  await page.evaluate(() => !document.querySelector('#p-motors .axchk[data-ax="3"]').checked));
+await page.evaluate(() => { document.querySelector('#p-motors .axchk[data-ax="3"]').checked = true; motorsSave('#p-motors'); });
+await page.waitForTimeout(800);
+check('motors: saving A persists the mask', (await page.evaluate(() => AXES.mask)) === 15,
+  'mask ' + await page.evaluate(() => AXES.mask));
+check('motors: the A read-out appears once A is declared',
+  (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) !== 'none');
+await page.evaluate(() => { document.querySelector('#p-motors .axchk[data-ax="3"]').checked = false; motorsSave('#p-motors'); });
+await page.waitForTimeout(800);
+check('motors: un-declaring A hides the read-out',
+  (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) === 'none');
+
+check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
   console.log(`\n${results.length - failedLive.length}/${results.length} page checks passed (live, stopped before any motion)`);
@@ -243,6 +265,24 @@ await page.waitForTimeout(600);
 check('Cancel leaves the wizard for the wizards page',
   (await page.evaluate(() => location.hash)).includes('wizards'),
   await page.evaluate(() => location.hash));
+
+// ---- motors page --------------------------------------------------------
+await page.evaluate(() => go('motors'));
+await page.waitForTimeout(800);
+check('motors: page opens with one checkbox per axis',
+  (await page.evaluate(() => document.querySelectorAll('#p-motors .axchk').length)) === 4);
+check('motors: A is not selected by default (machine has no A)',
+  await page.evaluate(() => !document.querySelector('#p-motors .axchk[data-ax="3"]').checked));
+await page.evaluate(() => { document.querySelector('#p-motors .axchk[data-ax="3"]').checked = true; motorsSave('#p-motors'); });
+await page.waitForTimeout(800);
+check('motors: saving A persists the mask', (await page.evaluate(() => AXES.mask)) === 15,
+  'mask ' + await page.evaluate(() => AXES.mask));
+check('motors: the A read-out appears once A is declared',
+  (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) !== 'none');
+await page.evaluate(() => { document.querySelector('#p-motors .axchk[data-ax="3"]').checked = false; motorsSave('#p-motors'); });
+await page.waitForTimeout(800);
+check('motors: un-declaring A hides the read-out',
+  (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) === 'none');
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
