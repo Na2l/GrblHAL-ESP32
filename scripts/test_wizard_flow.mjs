@@ -181,6 +181,19 @@ await page.waitForTimeout(800);
 check('motors: un-declaring A hides the read-out',
   (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) === 'none');
 
+// ---- first-time setup: Motors is step 1 of that wizard ------------------
+await page.evaluate(() => go('machine-setup'));
+await page.waitForTimeout(800);
+check('setup wizard: Motors is the first step',
+  (await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()))?.includes('Motors'),
+  await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()));
+check('setup wizard: Motors page shows one checkbox per axis',
+  (await page.evaluate(() => document.querySelectorAll('#setupbody .axchk').length)) === 4);
+check('setup wizard: no link out to a separate page',
+  !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
+check('machine settings no longer carries a Motors card',
+  !(await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox'))));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -283,6 +296,19 @@ await page.evaluate(() => { document.querySelector('#p-motors .axchk[data-ax="3"
 await page.waitForTimeout(800);
 check('motors: un-declaring A hides the read-out',
   (await page.evaluate(() => getComputedStyle(document.getElementById('dro-a')).display)) === 'none');
+
+// ---- first-time setup: Motors is step 1 of that wizard ------------------
+await page.evaluate(() => go('machine-setup'));
+await page.waitForTimeout(800);
+check('setup wizard: Motors is the first step',
+  (await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()))?.includes('Motors'),
+  await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()));
+check('setup wizard: Motors page shows one checkbox per axis',
+  (await page.evaluate(() => document.querySelectorAll('#setupbody .axchk').length)) === 4);
+check('setup wizard: no link out to a separate page',
+  !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
+check('machine settings no longer carries a Motors card',
+  !(await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox'))));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
