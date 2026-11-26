@@ -47,6 +47,13 @@
 #define BEEP_FREQ_MAX       8000.0f
 #define BEEP_MS_MAX         5000.0f
 
+// Volume is the PWM duty on a passive buzzer: 1023 = full, 512 = 50 %, etc.
+#define BEEP_VOL_ALARM      700     // alarms: loud
+#define BEEP_VOL_TEST       620     // $A1..$A4 test tones
+#define BEEP_VOL_ERROR      420     // error blips: less intrusive
+#define BEEP_VOL_NOTE       512     // M300, explicit notes
+#define BEEP_VOL_STARTUP    200     // startup jingle: quiet
+
 typedef struct {
     uint16_t freq;          //!< Hz, 0 = pause
     uint16_t ms;            //!< duration
@@ -72,6 +79,7 @@ static const beep_note_t tune_startup[] = {
 
 static const beep_note_t *tune_now = NULL;
 static uint8_t tune_idx = 0, tune_len = 0;
+static uint16_t tune_vol = BEEP_VOL_NOTE;
 static bool tune_running = false;
 static bool beeps_muted = false;
 static uint32_t last_blip_ms = 0;
@@ -89,7 +97,7 @@ static void beep_silence (void)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL);
 }
 
-static bool beep_tone (uint16_t freq)
+static bool beep_tone (uint16_t freq, uint16_t volume)
 {
     ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -111,7 +119,7 @@ static bool beep_tone (uint16_t freq)
     if(ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK)
         return false;
 
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, 512);   // 50 %
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, volume > 1023 ? 1023 : volume);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL);
 
     return true;
@@ -132,15 +140,17 @@ static void beep_step (void *data)
     const beep_note_t *note = &tune_now[tune_idx++];
 
     if(note->freq)
-        beep_tone(note->freq);
+        beep_tone(note->freq, tune_vol);
 
     task_add_delayed(beep_step, NULL, note->ms);
 }
 
-static void beep_play (const beep_note_t *tune, uint8_t len)
+static void beep_play (const beep_note_t *tune, uint8_t len, uint16_t volume)
 {
     if(tune == NULL || len == 0)
         return;
+
+    tune_vol = volume ? volume : BEEP_VOL_NOTE;
 
     tune_now = tune;
     tune_idx = 0;
@@ -196,7 +206,7 @@ static void beep_execute (sys_state_t state, parser_block_t *gc_block)
     float ms = gc_block->words.p ? gc_block->values.p : BEEP_MS_DEFAULT;
 
     // A note asked for explicitly plays even when alarm beeps are muted.
-    if(beep_tone((uint16_t)freq)) {
+    if(beep_tone((uint16_t)freq, BEEP_VOL_NOTE)) {
         mc_dwell(ms / 1000.0f);
         beep_silence();
     }
@@ -209,18 +219,18 @@ static alarm_code_t beep_alarm (alarm_code_t code)
     if(!beeps_muted) {
         switch(code) {
             case Alarm_HardLimit:
-                beep_play(tune_hard_limit, TUNE_LEN(tune_hard_limit));
+                beep_play(tune_hard_limit, TUNE_LEN(tune_hard_limit), BEEP_VOL_ALARM);
                 break;
             case Alarm_SoftLimit:
-                beep_play(tune_soft_limit, TUNE_LEN(tune_soft_limit));
+                beep_play(tune_soft_limit, TUNE_LEN(tune_soft_limit), BEEP_VOL_ALARM);
                 break;
             case Alarm_HomingFailReset:
             case Alarm_HomingFailDoor:
             case Alarm_HomingFailApproach:
-                beep_play(tune_homing, TUNE_LEN(tune_homing));
+                beep_play(tune_homing, TUNE_LEN(tune_homing), BEEP_VOL_ALARM);
                 break;
             default:
-                beep_play(tune_error, TUNE_LEN(tune_error));
+                beep_play(tune_error, TUNE_LEN(tune_error), BEEP_VOL_ERROR);
                 break;
         }
     }
@@ -236,7 +246,7 @@ static status_code_t beep_status (status_code_t code)
         // many errors in a row and must not become a siren.
         if((uint32_t)(now - last_blip_ms) > 400 && !beep_busy()) {
             last_blip_ms = now;
-            beep_play(tune_error, TUNE_LEN(tune_error));
+            beep_play(tune_error, TUNE_LEN(tune_error), BEEP_VOL_ERROR);
         }
     }
 
@@ -277,7 +287,7 @@ static status_code_t beep_sys_command (sys_state_t state, char *line)
             return beep_prev_sys ? beep_prev_sys(state, line) : Status_Unhandled;
     }
 
-    beep_play(tune, len);
+    beep_play(tune, len, BEEP_VOL_TEST);
     snprintf(msg, sizeof(msg), "tune A%c (%u notes)", line[1], (unsigned)len);
     report_message(msg, Message_Info);
 
@@ -289,7 +299,7 @@ static status_code_t beep_sys_command (sys_state_t state, char *line)
 static void beep_startup_play (void *data)
 {
     if(!beeps_muted && !beep_busy())
-        beep_play(tune_startup, TUNE_LEN(tune_startup));
+        beep_play(tune_startup, TUNE_LEN(tune_startup), BEEP_VOL_STARTUP);
 }
 
 // ---- init ----------------------------------------------------------------
