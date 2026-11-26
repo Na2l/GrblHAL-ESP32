@@ -112,6 +112,11 @@ static status_code_t beep_validate (parser_block_t *gc_block)
     if(freq < BEEP_FREQ_MIN || freq > BEEP_FREQ_MAX || ms <= 0.0f || ms > BEEP_MS_MAX)
         return Status_GcodeValueOutOfRange;
 
+    // Consume the words we read: otherwise the parser reports them as unused
+    // (error:36) even though the command is valid.
+    gc_block->words.s = Off;
+    gc_block->words.p = Off;
+
     return Status_OK;
 }
 
@@ -125,6 +130,12 @@ static void beep_execute (sys_state_t state, parser_block_t *gc_block)
 
     float freq = gc_block->words.s ? gc_block->values.s : BEEP_FREQ_DEFAULT;
     float ms = gc_block->words.p ? gc_block->values.p : BEEP_MS_DEFAULT;
+
+    {
+        char info[48];
+        snprintf(info, sizeof(info), "beep %.0f Hz for %.0f ms", (double)freq, (double)ms);
+        report_message(info, Message_Info);
+    }
 
     if(!beep_start(freq, ms)) {
         char msg[48];

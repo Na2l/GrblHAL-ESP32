@@ -388,7 +388,7 @@ canvas{width:100%;height:220px;display:block}
  <section class="page" id="p-console">
   <h2>Console</h2>
   <pre class="term" id="term"></pre>
-  <div class="row"><input type="text" id="cmd" placeholder="$ command or G-code" style="flex:1" onkeydown="if(event.key==='Enter')sendCmd()"><button class="p" onclick="sendCmd()">Send</button></div>
+  <div class="row"><input type="text" id="cmd" placeholder="$ command or G-code" style="flex:1" onkeydown="cmdKey(event)" autocomplete="off" spellcheck="false"><button class="p" onclick="sendCmd()">Send</button></div>
   <div class="row" style="margin-top:8px"><button onclick="rt('21')">Hold</button><button onclick="rt('7e')">Resume</button><button onclick="rt('18')">Reset</button><button onclick="cmdLine('$X')">Unlock</button></div>
  </section>
 
@@ -2745,13 +2745,88 @@ async function hmAction (a) {
   setTimeout(hmLoad, 500);
 }
 
+// ---- console history (bash style: Up/Down) -------------------------------
+let CMD_HISTORY = [], CMD_HIDX = 0, CMD_DRAFT = '';
+
+function cmdHistoryLoad () {
+  try { CMD_HISTORY = JSON.parse(localStorage.getItem('cmdhist') || '[]'); } catch (e) { CMD_HISTORY = []; }
+  CMD_HIDX = CMD_HISTORY.length;
+}
+
+function cmdHistorySave () {
+  try { localStorage.setItem('cmdhist', JSON.stringify(CMD_HISTORY.slice(-100))); } catch (e) {}
+}
+
+function cmdKey (e) {
+  const el = e.target;
+
+  if (e.key === 'Enter') { sendCmd(); return; }
+
+  // Typing starts a new line: leave history navigation (like bash).
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+    CMD_HIDX = CMD_HISTORY.length;
+    CMD_DRAFT = '';
+    return;
+  }
+
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (CMD_HIDX === CMD_HISTORY.length) CMD_DRAFT = el.value;   // remember what was being typed
+    if (CMD_HIDX > 0) { CMD_HIDX--; el.value = CMD_HISTORY[CMD_HIDX]; }
+    el.setSelectionRange(el.value.length, el.value.length);
+    return;
+  }
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (CMD_HIDX < CMD_HISTORY.length) {
+      CMD_HIDX++;
+      el.value = CMD_HIDX === CMD_HISTORY.length ? CMD_DRAFT : CMD_HISTORY[CMD_HIDX];
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    return;
+  }
+}
+
+// Split a typed line into individual G-code blocks: one G/M word starts each
+// command, everything after it belongs to that command. The controller accepts
+// exactly one block at a time, so a line like
+//   M300 S700 P150 M300 S1400 P150
+// becomes two commands, sent in order.
+function splitCommands (line) {
+  const out = [];
+  for (const tok of line.trim().split(/\s+/)) {
+    if (!tok) continue;
+    const startsCommand = /^[GM]\d/i.test(tok) && out.length && out[out.length - 1].words > 0;
+    if (!out.length || startsCommand) out.push({ text: tok, words: /^[GM]\d/i.test(tok) ? 1 : 0 });
+    else { out[out.length - 1].text += ' ' + tok; if (/^[GM]\d/i.test(tok)) out[out.length - 1].words++; }
+  }
+  return out.map(c => c.text);
+}
+
 async function sendCmd() {
   const el = $('#cmd'), line = el.value.trim();
   if (!line) return;
   el.value = '';
+  if (CMD_HISTORY[CMD_HISTORY.length - 1] !== line) CMD_HISTORY.push(line);
+  CMD_HIDX = CMD_HISTORY.length;
+  CMD_DRAFT = '';
+  cmdHistorySave();
+
+  const cmds = splitCommands(line);
   TERM += '> ' + line + '\n';
   const t = $('#term'); t.textContent = TERM; t.scrollTop = t.scrollHeight;
-  await cmdLine(line);
+
+  for (const cmd of cmds) {
+    if (cmds.length > 1) { TERM += '. ' + cmd + '\n'; t.textContent = TERM; t.scrollTop = t.scrollHeight; }
+    // One block at a time: retry while the controller still holds the previous.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const r = await cmdLine(cmd);
+      if (r && r.ok) break;
+      await new Promise(res => setTimeout(res, 120));
+    }
+    await new Promise(res => setTimeout(res, 60));
+  }
 }
 
 async function aboutInfo () {
@@ -2797,6 +2872,7 @@ async function fwUpload() {
 loadInfo();
 checkSetup();
 axesLoad();
+cmdHistoryLoad();
 $('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
 bindJogTemplate('mv');
 setTimeout(wosLoad, 5000);

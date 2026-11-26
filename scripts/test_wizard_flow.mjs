@@ -202,6 +202,56 @@ await page.evaluate(() => { SETUPW.step = 1; setupWRender(); });
 check('machine setup menu has a Motors tile',
   await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
 
+// ---- console: bash-like history ----------------------------------------
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(600);
+await page.click('#cmd');
+await page.keyboard.type('M5');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(300);
+await page.keyboard.type('G4 P0');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(300);
+await page.keyboard.press('ArrowUp');
+check('console: Up recalls the last command', (await page.inputValue('#cmd')) === 'G4 P0',
+  await page.inputValue('#cmd'));
+await page.keyboard.press('ArrowUp');
+check('console: Up again recalls the one before', (await page.inputValue('#cmd')) === 'M5',
+  await page.inputValue('#cmd'));
+await page.keyboard.press('ArrowDown');
+check('console: Down goes forward again', (await page.inputValue('#cmd')) === 'G4 P0',
+  await page.inputValue('#cmd'));
+await page.keyboard.type('XY');
+await page.keyboard.press('ArrowUp');
+await page.keyboard.press('ArrowDown');
+check('console: Down restores the half-typed line', (await page.inputValue('#cmd')) === 'G4 P0XY',
+  await page.inputValue('#cmd'));
+check('console: history survives a reload',
+  await page.evaluate(() => { const h = JSON.parse(localStorage.getItem('cmdhist') || '[]'); return h.includes('M5') && h.includes('G4 P0'); }));
+
+// ---- console: one typed line, several commands --------------------------
+const posted = [];
+await page.evaluate(() => {
+  window.__posted = [];
+  const of = window.fetch;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/command') && o && o.body) window.__posted.push(String(o.body));
+    return of.apply(this, arguments);
+  };
+});
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(400);
+await page.click('#cmd');
+await page.fill('#cmd', '');          // clear whatever a previous check left behind
+await page.keyboard.type('M300 S700 P150 G4 P0.15 M300 S1400 P150');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(1500);
+posted.push(...await page.evaluate(() => window.__posted));
+check('console: one line is split into its commands',
+  JSON.stringify(posted) === JSON.stringify(['M300 S700 P150', 'G4 P0.15', 'M300 S1400 P150']),
+  JSON.stringify(posted));
+check('console: split output shows the commands', (await page.evaluate(() => document.querySelector('#term').textContent)).includes('. G4 P0.15'));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -325,6 +375,56 @@ check('setup wizard: Next on the Motors step saves and advances',
 await page.evaluate(() => { SETUPW.step = 1; setupWRender(); });
 check('machine setup menu has a Motors tile',
   await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
+
+// ---- console: bash-like history ----------------------------------------
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(600);
+await page.click('#cmd');
+await page.keyboard.type('M5');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(300);
+await page.keyboard.type('G4 P0');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(300);
+await page.keyboard.press('ArrowUp');
+check('console: Up recalls the last command', (await page.inputValue('#cmd')) === 'G4 P0',
+  await page.inputValue('#cmd'));
+await page.keyboard.press('ArrowUp');
+check('console: Up again recalls the one before', (await page.inputValue('#cmd')) === 'M5',
+  await page.inputValue('#cmd'));
+await page.keyboard.press('ArrowDown');
+check('console: Down goes forward again', (await page.inputValue('#cmd')) === 'G4 P0',
+  await page.inputValue('#cmd'));
+await page.keyboard.type('XY');
+await page.keyboard.press('ArrowUp');
+await page.keyboard.press('ArrowDown');
+check('console: Down restores the half-typed line', (await page.inputValue('#cmd')) === 'G4 P0XY',
+  await page.inputValue('#cmd'));
+check('console: history survives a reload',
+  await page.evaluate(() => { const h = JSON.parse(localStorage.getItem('cmdhist') || '[]'); return h.includes('M5') && h.includes('G4 P0'); }));
+
+// ---- console: one typed line, several commands --------------------------
+const posted = [];
+await page.evaluate(() => {
+  window.__posted = [];
+  const of = window.fetch;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/command') && o && o.body) window.__posted.push(String(o.body));
+    return of.apply(this, arguments);
+  };
+});
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(400);
+await page.click('#cmd');
+await page.fill('#cmd', '');          // clear whatever a previous check left behind
+await page.keyboard.type('M300 S700 P150 G4 P0.15 M300 S1400 P150');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(1500);
+posted.push(...await page.evaluate(() => window.__posted));
+check('console: one line is split into its commands',
+  JSON.stringify(posted) === JSON.stringify(['M300 S700 P150', 'G4 P0.15', 'M300 S1400 P150']),
+  JSON.stringify(posted));
+check('console: split output shows the commands', (await page.evaluate(() => document.querySelector('#term').textContent)).includes('. G4 P0.15'));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
