@@ -1370,7 +1370,7 @@ async function machineSave () {
 // ---------------------------------------------------------------------------
 // PCB wizard: steps with Back / Skip / Continue- Next / Cancel
 // ---------------------------------------------------------------------------
-const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Zero Z', 'Flatten', 'Heightmap', 'Run'];
+const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap', 'Run'];
 let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 
 function wizReset () {
@@ -1470,7 +1470,7 @@ async function wosGo () {
   }
 }
 
-function wizCanSkip () { return WIZ.step === 6; }   // only the heightmap is optional
+function wizCanSkip () { return WIZ.step === 7; }   // only the heightmap is optional
 
 // Which axes must be homed before the wizard continues past the Home step.
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
@@ -1485,8 +1485,8 @@ function wizHomed () {
 function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
-  if (WIZ.step === 4) return !WIZ.done.z;          // Z zero must be established
-  if (WIZ.step === 7) return true;                 // streaming is P2
+  if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
+  if (WIZ.step === 8) return true;                 // streaming is P2
   return false;
 }
 
@@ -1496,21 +1496,21 @@ async function wizNext () {
   if (step === 1) {
     if (!WIZ.project) return;
     WIZ.step = 2;
-  } else if (step >= 2 && step <= 5) {
+  } else if (step >= 2 && step <= 6) {
     if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
       await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
-    if (step === 4 && WIZ.done.z && typeof S.mz === 'number')
+    if (step === 5 && WIZ.done.z && typeof S.mz === 'number')
       await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
-    WIZ.step++;                        // home, zero XY, zero Z, flatten
-  } else if (step === 6) {
-    if (WIZ.skipped[6]) { WIZ.step = 7; wizRender(); return; }
+    WIZ.step++;                        // home, zero XY, jog Z, probe, flatten
+  } else if (step === 7) {
+    if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
     const hm = await api('/api/heightmap');
-    if (hm.state === 'ready') { WIZ.step = 7; wizRender(); return; }
+    if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }
     const r = await api('/api/heightmap?action=probe', {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
     setBusy($('#wiznext'), true, 'Probing...');
     wizWatchHeightmap();
-  } else if (step === 7) {
+  } else if (step === 8) {
     alert('Job streaming arrives with P2 - the sequence is validated but cannot run yet.');
     return;
   }
@@ -1730,10 +1730,17 @@ function wizXYStep () {
   bindJogPad('wizxy');
 }
 
-function wizZStep () {
-  $('#wizbody').innerHTML = wizStepCard('Zero Z on the PCB surface', WIZ.done.z,
-    'Jog Z down until the tool is a few millimetres above the copper, then press <b>Probe Z</b>: ' +
-    'the machine moves down slowly until the probe touches, and Z is zeroed at that point.',
+function wizJogZStep () {
+  $('#wizbody').innerHTML = wizStepCard('Jog Z near the surface', false,
+    'Move the tool down until it is a few millimetres above the copper. Do not touch the board yet - ' +
+    'the next step probes it slowly.',
+    '') + jogPadHTML('wizzjog');
+  bindJogPad('wizzjog');
+}
+
+function wizProbeStep () {
+  $('#wizbody').innerHTML = wizStepCard('Probe Z', WIZ.done.z,
+    'Press <b>Probe Z</b>: the machine moves down slowly until the probe touches, and Z is zeroed at that point.',
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z</button>
      <button data-need-idle onclick="wizZero('z')" title="No probe? Zero at the current Z">Zero at current Z</button>`) +
     `<div class="card"><h3>Probe settings</h3>
@@ -1741,9 +1748,7 @@ function wizZStep () {
         <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
         <div class="joggrp"><span class="muted">feed</span><input id="wizprobe-feed" value="50" size="4"><span class="muted">mm/min</span></div>
       </div>
-      <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>` +
-    jogPadHTML('wizz');
-  bindJogPad('wizz');
+      <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>`;
 }
 
 async function wizProbeZ () {
@@ -1788,7 +1793,7 @@ function wizHeightmapStep () {
     const el = $('#hmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
-  const skipped = WIZ.skipped[6] ? '<div class="small" style="color:var(--warn)">Skipped — the job will run without height compensation.</div>' : '';
+  const skipped = WIZ.skipped[7] ? '<div class="small" style="color:var(--warn)">Skipped — the job will run without height compensation.</div>' : '';
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Probe the PCB surface?</h3>
     <div class="small">Install the Z endmill and connect the probe wires to the controller and the PCB before continuing.
@@ -1802,7 +1807,7 @@ function wizRunStep () {
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Run</h3>
     <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
-     Heightmap: ${WIZ.skipped[6] ? 'skipped' : 'applied if probed'}.</div>
+     Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}.</div>
     <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
      streamer is in place.</div>
     <div class="row" style="margin-top:10px"><button onclick="go('console')">${ico('play')}Open console</button></div></div>`;
@@ -1828,16 +1833,17 @@ function wizRender () {
   if (WIZ.step === 1) wizStep1();
   else if (WIZ.step === 2) wizHomeStep();
   else if (WIZ.step === 3) wizXYStep();
-  else if (WIZ.step === 4) wizZStep();
-  else if (WIZ.step === 5) wizFlattenStep();
-  else if (WIZ.step === 6) wizHeightmapStep();
+  else if (WIZ.step === 4) wizJogZStep();
+  else if (WIZ.step === 5) wizProbeStep();
+  else if (WIZ.step === 6) wizFlattenStep();
+  else if (WIZ.step === 7) wizHeightmapStep();
   else wizRunStep();
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
   if (back) back.disabled = WIZ.step === 1;
   if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; }
   if (next) {
-    next.textContent = WIZ.step === 7 ? 'Start job' : (WIZ.step === 6 && !WIZ.skipped[6] ? 'Probe →' : 'Continue →');
+    next.textContent = WIZ.step === 8 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
     next.disabled = wizNextBlocked();
   }
 }
