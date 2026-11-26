@@ -1379,7 +1379,7 @@ function wizBack () { if (WIZ.step > 1) { WIZ.step--; wizRender(); } }
 function wizSkip () {
   if (!wizCanSkip()) return;
   WIZ.skipped[WIZ.step] = true;
-  WIZ.step = Math.min(5, WIZ.step + 1);
+  WIZ.step = Math.min(PCB_STEPS.length, WIZ.step + 1);
   wizRender();
 }
 
