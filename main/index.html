@@ -1429,6 +1429,15 @@ async function wosLoad (attempt) {
 }
 
 async function wosSave (patch) {
+  // Merge with what is on the card, not just with memory: a Z-only update must
+  // never wipe the X/Y saved earlier (the in-memory copy can be missing if the
+  // read has not completed yet).
+  if (!wosValid()) {
+    try {
+      const r = await fetch('/api/file?path=/wos.json', {cache:'no-store'});
+      if (r.ok) WOS = Object.assign({}, await r.json(), WOS || {});
+    } catch (e) {}
+  }
   WOS = Object.assign({}, WOS || {}, patch, {saved: new Date().toISOString()});
   try {
     await fetch('/api/files?path=/wos.json', {method:'POST', body: JSON.stringify(WOS)});
