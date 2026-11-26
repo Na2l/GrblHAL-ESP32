@@ -1814,7 +1814,7 @@ function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>` + haltHTML())
-    + jogTemplateHTML('wizxy', 'xy');
+    + jogTemplateHTML('wizxy', 'xyz');   // Z too: lower the tool to aim at the corner
   bindJogTemplate('wizxy');
 }
 
