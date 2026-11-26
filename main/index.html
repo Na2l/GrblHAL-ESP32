@@ -1485,7 +1485,7 @@ async function wosGo () {
   }
 }
 
-function wizCanSkip () { return WIZ.step === 7; }   // only the heightmap is optional
+function wizCanSkip () { return WIZ.step === 6 || WIZ.step === 7; }   // flatten and heightmap are optional
 
 // Which axes must be homed before the wizard continues past the Home step.
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
@@ -1927,10 +1927,13 @@ function wizWaitState (wanted, timeout) {
 }
 
 function wizFlattenStep () {
+  const skipped = WIZ.skipped[6]
+    ? '<div class="small" style="color:var(--warn)">Skipped - the board is assumed flat.</div>' : '';
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Flatten the spoil board (optional)</h3>
     <div class="small">Flattening mills the spoil board flat so the PCB sits level. Not recommended to skip.<br>
-     <b>Not available yet:</b> the flatten routine is part of the P2 backend.</div>
+     <b>Not available yet:</b> the flatten routine is part of the P2 backend - use Skip for now.</div>
+    ${skipped}
     <div class="row" style="margin-top:10px"><button disabled title="P2">${ico('layers')}Run flatten</button></div></div>`;
 }
 
@@ -1954,7 +1957,7 @@ function wizRunStep () {
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Run</h3>
     <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
-     Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}.</div>
+     Flatten: ${WIZ.skipped[6] ? 'skipped' : 'run'} · Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}.</div>
     <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
      streamer is in place.</div>
     <div class="row" style="margin-top:10px"><button onclick="go('console')">${ico('play')}Open console</button></div></div>`;
