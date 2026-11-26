@@ -272,6 +272,18 @@ check('trace: the square is the design box (-10,-10)-(0,0)',
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
 
+// ---- return to WCS: Z homed first, then the stored origin -----------------
+check('the origin tile is called "Return to WCS"',
+  (await page.evaluate(() => document.querySelector('#wcstile')?.textContent || '')).includes('Return to WCS'));
+sent.length = 0;
+await page.evaluate(() => { WCS = {x: -10, y: -20, z: -30, saved: 'x'}; S.homed = 7; S.state = 'Idle'; wcsGo(); });
+await page.waitForTimeout(5000);
+check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
+check('WCS: then moves to the stored origin in machine coordinates',
+  sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
+check('WCS: stops 10 mm above the stored surface',
+  sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -466,6 +478,18 @@ check('trace: the square is the design box (-10,-10)-(0,0)',
     const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
+
+// ---- return to WCS: Z homed first, then the stored origin -----------------
+check('the origin tile is called "Return to WCS"',
+  (await page.evaluate(() => document.querySelector('#wcstile')?.textContent || '')).includes('Return to WCS'));
+sent.length = 0;
+await page.evaluate(() => { WCS = {x: -10, y: -20, z: -30, saved: 'x'}; S.homed = 7; S.state = 'Idle'; wcsGo(); });
+await page.waitForTimeout(5000);
+check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
+check('WCS: then moves to the stored origin in machine coordinates',
+  sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
+check('WCS: stops 10 mm above the stored surface',
+  sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

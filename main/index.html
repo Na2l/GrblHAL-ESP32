@@ -182,9 +182,9 @@ canvas{width:100%;height:220px;display:block}
    <div class="tile" onclick="go('files')"><div class="g">▤</div><b>Files</b><small>SD projects</small></div>
    <div class="tile" onclick="go('console')"><div class="g">≡</div><b>Console</b><small>terminal</small></div>
    <div class="tile" onclick="go('settings')"><div class="g">⚙</div><b>Settings</b><small>machine · WiFi · OTA</small></div>
-   <div class="tile" id="wostile" onclick="wosGo()" title="Home Z, move to the stored origin, then stop 10 mm above it">
+   <div class="tile" id="wcstile" onclick="wcsGo()" title="Home Z, move to the stored origin, then stop 10 mm above it">
     <div class="g"><svg viewBox="0 0 24 24" style="width:26px;height:26px;vertical-align:-4px"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
-    <b>Return to WOS</b><small id="wosinfo">no origin saved</small></div>
+    <b>Return to WCS</b><small id="wcsinfo">no origin saved</small></div>
    <div class="tile wide" onclick="go('job')"><div><b>Job</b><br><small id="jobline">no job running</small></div><div class="muted">›</div></div>
   </div>
  </section>
@@ -1416,68 +1416,70 @@ function wizSkip () {
 }
 
 
-// ---- last work origin (WOS), stored on the SD card -------------------------
+// ---- last work origin (WCS), stored on the SD card -------------------------
 // Machine coordinates of the origin the wizard was zeroed at, so the operator
 // can go back to the same spot without hunting: home Z, move XY, stop 10 mm
 // above the surface.
-let WOS = null;
-let WOS_BUSY = false;
+let WCS = null;
+let WCS_BUSY = false;
 
-function wosValid () { return !!(WOS && typeof WOS.x === 'number' && typeof WOS.y === 'number'); }
-function wosHomed () { return wizHomed(); }   // same rule as the wizard gate
+function wcsValid () { return !!(WCS && typeof WCS.x === 'number' && typeof WCS.y === 'number'); }
+function wcsHomed () { return wizHomed(); }   // same rule as the wizard gate
 
-function wosPaint () {
-  const tile = $('#wostile'), info = $('#wosinfo');
+function wcsPaint () {
+  const tile = $('#wcstile'), info = $('#wcsinfo');
   if (!tile) return;
-  const ready = wosValid();
+  const ready = wcsValid();
   tile.classList.toggle('off', !ready);
   if (info) {
-    if (!wosValid())
-      info.textContent = (WOS && typeof WOS.z === 'number')
+    if (!wcsValid())
+      info.textContent = (WCS && typeof WCS.z === 'number')
         ? 'origin incomplete - X/Y were not zeroed'
         : 'no origin saved yet';
-    else if (!wosHomed())
-      info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
-        + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '') + ' · will home first';
+    else if (!wcsHomed())
+      info.textContent = `X ${WCS.x.toFixed(1)} · Y ${WCS.y.toFixed(1)}`
+        + (typeof WCS.z === 'number' ? ` · Z ${WCS.z.toFixed(1)}` : '') + ' · will home first';
     else
-      info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
-        + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '');
+      info.textContent = `X ${WCS.x.toFixed(1)} · Y ${WCS.y.toFixed(1)}`
+        + (typeof WCS.z === 'number' ? ` · Z ${WCS.z.toFixed(1)}` : '');
   }
 }
 
-async function wosLoad (attempt) {
+async function wcsLoad (attempt) {
   attempt = attempt || 0;
   try {
     // A file read that lands while the SD card is still mounting blocks in the
     // VFS until the mount finishes - bound it, then retry.
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetch('/api/file?path=/wos.json', {cache:'no-store', signal: ctl.signal});
+    let r = await fetch('/api/file?path=/wcs.json', {cache:'no-store', signal: ctl.signal});
+    if (!r.ok)   // written before the rename: read it once, it is saved as wcs.json
+      r = await fetch('/api/file?path=/wos.json', {cache:'no-store', signal: ctl.signal});
     clearTimeout(timer);
-    if (r.ok) WOS = await r.json();
+    if (r.ok) WCS = await r.json();
   } catch (e) {}
-  wosPaint();
-  if (!WOS && attempt < 4) setTimeout(() => wosLoad(attempt + 1), 1500 * (attempt + 1));
+  wcsPaint();
+  if (!WCS && attempt < 4) setTimeout(() => wcsLoad(attempt + 1), 1500 * (attempt + 1));
 }
 
-async function wosSave (patch) {
+async function wcsSave (patch) {
   // Merge with what is on the card, not just with memory: a Z-only update must
   // never wipe the X/Y saved earlier (the in-memory copy can be missing if the
   // read has not completed yet).
-  if (!wosValid()) {
+  if (!wcsValid()) {
     try {
-      const r = await fetch('/api/file?path=/wos.json', {cache:'no-store'});
-      if (r.ok) WOS = Object.assign({}, await r.json(), WOS || {});
+      const r = await fetch('/api/file?path=/wcs.json', {cache:'no-store'});
+      if (r.ok) WCS = Object.assign({}, await r.json(), WCS || {});
     } catch (e) {}
   }
-  WOS = Object.assign({}, WOS || {}, patch, {saved: new Date().toISOString()});
+  WCS = Object.assign({}, WCS || {}, patch, {saved: new Date().toISOString()});
   try {
-    await fetch('/api/files?path=/wos.json', {method:'POST', body: JSON.stringify(WOS)});
+    await fetch('/api/files?path=/wcs.json', {method:'POST', body: JSON.stringify(WCS)});
   } catch (e) {}
-  wosPaint();
+  wcsPaint();
 }
 
-function wosWaitIdle (timeout) {
+function wcsWaitIdle (timeout) {
   return new Promise(resolve => {
     const t0 = Date.now();
     // Give the command a moment to leave Idle before trusting "Idle" again,
@@ -1502,42 +1504,46 @@ function busyOverlay (on, label) {
 }
 
 // Send a move, retrying while the controller reports busy, and wait for it.
-async function wosRun (line) {
+async function wcsRun (line) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const r = await cmdLine(line);
-    if (r && r.ok) { await wosWaitIdle(); return true; }
-    await wosWaitIdle(8000);
+    if (r && r.ok) { await wcsWaitIdle(); return true; }
+    await wcsWaitIdle(8000);
     await new Promise(x => setTimeout(x, 300));
   }
   return false;
 }
 
-async function wosGo () {
-  if (!wosValid()) await wosLoad();       // always re-read: another device may have moved it
-  if (!wosValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
-  if (WOS_BUSY) return;
-  WOS_BUSY = true;
+async function wcsGo () {
+  if (!wcsValid()) await wcsLoad();       // always re-read: another device may have moved it
+  if (!wcsValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
+  if (WCS_BUSY) return;
+  WCS_BUSY = true;
   try {
-    if (!wosHomed()) {
-      // Machine coordinates are only valid after homing, so home first.
+    // Z first, always: machine coordinates are only meaningful after homing and
+    // the head must be at a known height before any XY travel.
+    if (!wcsHomed()) {
       busyOverlay(true, 'Homing all axes...');
-      await wosRun('$H');
+      if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
     } else {
       busyOverlay(true, 'Homing Z...');
-      await wosRun('$HZ');                      // Z to the top before moving XY
+      if (!(await wcsRun('$HZ'))) {             // needs single-axis homing enabled
+        busyOverlay(true, 'Z homing unavailable - homing all axes...');
+        if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
+      }
     }
     busyOverlay(true, 'Moving to X/Y...');
-    if (!(await wosRun(`G90 G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`)))
+    if (!(await wcsRun(`G90 G53 G0 X${WCS.x.toFixed(3)} Y${WCS.y.toFixed(3)}`)))
       throw new Error('XY move rejected');
-    if (typeof WOS.z === 'number') {
+    if (typeof WCS.z === 'number') {
       busyOverlay(true, 'Lowering Z 10 mm above the surface...');
-      if (!(await wosRun(`G90 G53 G0 Z${(WOS.z + 10).toFixed(3)}`)))   // 10 mm above the surface
+      if (!(await wcsRun(`G90 G53 G0 Z${(WCS.z + 10).toFixed(3)}`)))   // 10 mm above the surface
         throw new Error('Z move rejected');
     }
   } finally {
-    WOS_BUSY = false;
+    WCS_BUSY = false;
     busyOverlay(false);
-    wosPaint();
+    wcsPaint();
   }
 }
 
@@ -1579,13 +1585,13 @@ async function wizNext () {
     // Continuing is the confirmation here too: probe, zero, lift, then advance.
     if (!(await wizProbeZ())) return;
     if (typeof (WIZ.wosZ ?? S.mz) === 'number')
-      await wosSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
+      await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
     WIZ.step = 6;
   } else if (step >= 2 && step <= 6) {
     if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
-      await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
+      await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
     if (step === 5 && WIZ.done.z && typeof (WIZ.wosZ ?? S.mz) === 'number')
-      await wosSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
+      await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
     WIZ.step++;                        // home, zero XY, jog Z, probe, flatten
   } else if (step === 7) {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
@@ -1598,9 +1604,9 @@ async function wizNext () {
       // operator to jog there. Z is already 5 mm up from the probe step; only
       // lift if it is lower.
       if (S.z < 2) {
-        if (!(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+        if (!(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
       }
-      if (!(await wosRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
         alert('Could not move to the centre of the design.');
         return;
       }
@@ -1982,10 +1988,10 @@ function wizHomeStep () {
 }
 
 function wizNotHomedNote () {
-  return wosHomed() ? ''
+  return wcsHomed() ? ''
     : `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">
         Position unknown: the controller was reset, so machine coordinates are not valid and the origin
-        will not be saved for "return to WOS". Home the machine (step 2) first.</div></div>`;
+        will not be saved for "return to WCS". Home the machine (step 2) first.</div></div>`;
 }
 
 
@@ -2028,10 +2034,10 @@ async function wizTraceBoundary () {
 
   busyOverlay(true, `Tracing the ${label} boundary...`);
   try {
-    if (S.z < 2 && !(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+    if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
     const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
     for (const [x, y] of pts) {
-      if (!(await wosRun(`G90 G1 X${x.toFixed(3)} Y${y.toFixed(3)} F1500`))) {
+      if (!(await wcsRun(`G90 G1 X${x.toFixed(3)} Y${y.toFixed(3)} F1500`))) {
         alert('Boundary move rejected - check the machine state.');
         return;
       }
@@ -2214,11 +2220,11 @@ async function wizZero (axis, lift) {
   zero(axis);
   WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true;
   // Store the origin now, not only when the page is left: these are the
-  // machine coordinates the "return to WOS" runs to.
-  if (wosHomed()) {
+  // machine coordinates the "return to WCS" runs to.
+  if (wcsHomed()) {
     await new Promise(r => setTimeout(r, 600));       // let the offsets settle
-    if (axis === 'xy') await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
-    else await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
+    if (axis === 'xy') await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
+    else await wcsSave({z:+S.mz.toFixed(3), project:WIZ.project});
   }
   if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(5); }
   wizRender();
@@ -2509,8 +2515,8 @@ function render() {
     if (nextBtn) nextBtn.disabled = wizNextBlocked();
   }
 
-  const wt = $('#wostile');
-  if (wt) wt.classList.toggle('off', !wosValid());
+  const wt = $('#wcstile');
+  if (wt) wt.classList.toggle('off', !wcsValid());
 
   const ji = $('#jobinfo');
   if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';
@@ -2785,9 +2791,9 @@ async function hmAction (a) {
       // operator to jog there. Z is already 5 mm up from the probe step; only
       // lift if it is lower.
       if (S.z < 2) {
-        if (!(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+        if (!(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
       }
-      if (!(await wosRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
         alert('Could not move to the centre of the design.');
         return;
       }
@@ -2943,7 +2949,7 @@ axesLoad();
 cmdHistoryLoad();
 $('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
 bindJogTemplate('mv');
-setTimeout(wosLoad, 5000);
+setTimeout(wcsLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
 <div id="busyoverlay">

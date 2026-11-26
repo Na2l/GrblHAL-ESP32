@@ -89,6 +89,8 @@
 #define CUTTER_COMP_ENABLE      0
 #define BUZZER_ENABLE           1 // M300 beep on the onboard buzzer (GPIO 42)
 #define BUZZER_PIN              42          // MKS DLC32 MAX beeper (AUXOUTPUT3 / MIST header)
+// Enables $HX/$HY/$HZ: "return to WCS" homes Z (and only Z) before moving.
+#define DEFAULT_HOMING_SINGLE_AXIS_COMMANDS 1
 #define BUZZER_STARTUP_TUNE     1           // play the two-tone jingle ~2 s after boot
 #define OTA_HTTP_PORT           8080
 // OTA password is NOT stored in the repo. Provide it in main/ota_secret.h
