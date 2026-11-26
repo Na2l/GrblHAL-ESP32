@@ -1491,6 +1491,7 @@ function wizHomed () {
 function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
+  if (WIZ.step === 3) return !WIZ.done.xy;         // XY must have been zeroed
   if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
   if (WIZ.step === 8) return true;                 // streaming is P2
   return false;
@@ -1792,8 +1793,15 @@ function wizHomeStep () {
        update, so it must home first. Continue unlocks when all axes report homed.</div></div>`;
 }
 
+function wizNotHomedNote () {
+  return wosHomed() ? ''
+    : `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">
+        Position unknown: the controller was reset, so machine coordinates are not valid and the origin
+        will not be saved for "return to WOS". Home the machine (step 2) first.</div></div>`;
+}
+
 function wizXYStep () {
-  $('#wizbody').innerHTML = wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
+  $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>` + haltHTML())
     + jogTemplateHTML('wizxy', 'xy');
@@ -1801,7 +1809,7 @@ function wizXYStep () {
 }
 
 function wizJogZStep () {
-  $('#wizbody').innerHTML = wizStepCard('Jog Z near the surface', false,
+  $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Jog Z near the surface', false,
     'Move the tool down until it is a few millimetres above the copper. Do not touch the board yet - ' +
     'the next step probes it slowly.', haltHTML())
     + jogTemplateHTML('wizz', 'z');
@@ -1884,7 +1892,19 @@ function wizRunStep () {
 }
 
 function wizHome () { cmdLine('$H'); wizRender(); }
-function wizZero (axis) { zero(axis); WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true; wizRender(); }
+
+async function wizZero (axis) {
+  zero(axis);
+  WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true;
+  // Store the origin now, not only when the page is left: these are the
+  // machine coordinates the "return to WOS" runs to.
+  if (wosHomed()) {
+    await new Promise(r => setTimeout(r, 600));       // let the offsets settle
+    if (axis === 'xy') await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
+    else await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
+  }
+  wizRender();
+}
 
 function wizRender () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
