@@ -32,6 +32,7 @@
 #include "grbl/messages.h"
 #include "grbl/report.h"
 #include "grbl/task.h"
+#include "grbl/motion_control.h"
 
 #define BUZZER_LEDC_TIMER   LEDC_TIMER_2
 #define BUZZER_LEDC_CHANNEL LEDC_CHANNEL_2
@@ -84,7 +85,11 @@ static bool beep_start (float freq, float ms)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL);
 
     beep_active = true;
-    task_add_delayed(beep_off, NULL, (uint32_t)ms);
+
+    // Block for the note's duration, like Marlin's M300: a melody is then just a
+    // sequence of M300 lines, with no G4 (whose P word is in SECONDS here).
+    mc_dwell(ms / 1000.0f);
+    beep_off(NULL);
 
     return true;
 }
