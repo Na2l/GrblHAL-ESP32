@@ -22,6 +22,8 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 .joggrp{display:flex;gap:6px;align-items:center}
 .joggrp .muted{min-width:28px}
 .joggrp button{min-width:38px}
+.filelnk{cursor:pointer}
+.filelnk:hover{color:var(--acc)}
 .btnico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:6px}
 .pill{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid var(--line);background:var(--panel2)}
 .pill.ok{color:var(--ok);border-color:rgba(63,185,80,.4);background:rgba(63,185,80,.12)}
@@ -1550,7 +1552,7 @@ async function wizStep1 () {
   });
   html += '<div class="row" style="margin-top:10px"><button onclick="go(\'files\')">Open Files</button></div></div>';
   if (WIZ.project) {
-    html += `<div class="card"><h3>Files in /${WIZ.project}</h3><div class="small" id="wizfiles">loading…</div></div>`;
+    html += `<div class="card"><h3>Files in /${WIZ.project}</h3><div class="small" id="wizfiles">loading…</div><canvas id="wizpreview" width="760" height="240" style="width:100%;height:auto;margin-top:10px;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas><div class="small muted" id="wizpreviewinfo"></div></div>`;
   }
   b.innerHTML = html;
   if (WIZ.project) wizLoadFiles(WIZ.project);
@@ -1565,9 +1567,90 @@ async function wizLoadFiles (folder) {
     const want = ['top', 'bottom', 'drills', 'profile'];
     el.innerHTML = want.map(w => {
       const f = names.find(n => n.toLowerCase().startsWith(w));
-      return `<div>${f ? '✓' : '·'} ${w}.nc ${f ? '' : '<span class="muted">(missing)</span>'}</div>`;
+      return f
+        ? `<div class="filelnk" onclick="wizPreview('${folder}','${f}')">✓ ${w}.nc</div>`
+        : `<div>· ${w}.nc <span class="muted">(missing)</span></div>`;
     }).join('');
+    const firstTop = names.find(n => n.toLowerCase().startsWith('top'));
+    if (firstTop) wizPreview(folder, firstTop);
   } catch (e) {}
+}
+
+
+// ---- toolpath preview ------------------------------------------------------
+// Minimal G-code reader: enough to show what a phase file will cut (modal
+// G0/G1, G90/G91). Rapids are dim, cutting moves are drawn in the accent.
+function drawToolpath (canvas, text, label) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117';
+  ctx.fillRect(0, 0, W, H);
+
+  let x = 0, y = 0, absolute = true, motion = 1;
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  const cuts = [], rapids = [];
+
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line[0] === '(' || line[0] === ';' || line[0] === '%') continue;
+    if (line.indexOf('G90') >= 0) absolute = true;
+    if (line.indexOf('G91') >= 0) absolute = false;
+    const g = line.match(/G0*([01])\b/);
+    if (g) motion = +g[1];
+    if (!/[XY]/.test(line)) continue;
+    const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/);
+    if (!mx && !my) continue;
+    const nx = absolute ? (mx ? parseFloat(mx[1]) : x) : x + (mx ? parseFloat(mx[1]) : 0);
+    const ny = absolute ? (my ? parseFloat(my[1]) : y) : y + (my ? parseFloat(my[1]) : 0);
+    if (isFinite(nx) && isFinite(ny)) {
+      (motion === 0 ? rapids : cuts).push([x, y, nx, ny]);
+      minx = Math.min(minx, nx); maxx = Math.max(maxx, nx);
+      miny = Math.min(miny, ny); maxy = Math.max(maxy, ny);
+      x = nx; y = ny;
+    }
+  }
+
+  if (!isFinite(minx) || maxx === minx || maxy === miny) {
+    if (label) label.textContent = 'No XY moves found in this file.';
+    return;
+  }
+
+  const pad = 12;
+  const sx = (W - 2 * pad) / (maxx - minx), sy = (H - 2 * pad) / (maxy - miny);
+  const k = Math.min(sx, sy);
+  const px = v => pad + (v - minx) * k;
+  const py = v => H - pad - (v - miny) * k;          // G-code Y is up, canvas Y is down
+
+  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = 'rgba(139,152,165,0.35)';
+  ctx.beginPath();
+  for (const [x0, y0, x1, y1] of rapids) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+  ctx.stroke();
+
+  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = '#4f9cf9';
+  ctx.beginPath();
+  for (const [x0, y0, x1, y1] of cuts) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+  ctx.stroke();
+
+  if (label) label.textContent = `${(maxx - minx).toFixed(1)} × ${(maxy - miny).toFixed(1)} mm · `
+    + `${cuts.length} cutting moves, ${rapids.length} rapids · blue = cut`;
+}
+
+async function wizPreview (folder, file) {
+  const canvas = $('#wizpreview'), label = $('#wizpreviewinfo');
+  if (!canvas) return;
+  if (label) label.textContent = 'Loading ' + file + '...';
+  try {
+    const r = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`, {cache:'no-store'});
+    if (!r.ok) throw new Error('http ' + r.status);
+    const text = await r.text();
+    if (label) label.textContent = '';
+    drawToolpath(canvas, text, label);
+  } catch (e) {
+    if (label) label.textContent = 'Cannot read ' + file + ' (' + e.message + ').';
+  }
 }
 
 function wizSelect (name) { WIZ.project = name; wizRender(); }
