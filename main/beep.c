@@ -1,22 +1,22 @@
 /*
-  beep.c - M300 beep/tone on the MKS DLC32 MAX buzzer (GPIO 42)
+  beep.c - buzzer: M300 notes, $A<n> test tones and alarm/error tunes
 
-  Marlin-style command, handled entirely as a user M-code - no core change:
-  the parser's M-switch default branch calls grbl.user_mcode.check() for any M
-  number, so claiming 300 here is enough.
+  The MKS DLC32 MAX buzzer is on GPIO42 (AUXOUTPUT3, the header that is also
+  mapped as the MIST output - using M7 while a tone plays fights over the pin).
 
-      M300 S<frequency Hz> P<duration ms>      (defaults: S=1000 P=200)
+  Commands / hooks:
+    M300 S<Hz> P<ms>     play one note, blocking for its duration (Marlin-like)
+    $A1 .. $A4           play alarm tune 1..4 (test, no machine state needed)
+    $A0                  mute beeps            $A9  unmute  (reports the state)
 
-  The buzzer on the MAX is on AUXOUTPUT3 (GPIO42). It is driven as a passive
-  buzzer through the LEDC peripheral: a timer at the requested frequency and a
-  50 % duty channel. The tone is switched off after P milliseconds by a delayed
-  task, so the command itself does not block the parser.
+  The alarm and status hooks run in the grbl task where blocking is not allowed,
+  so tunes are played asynchronously: a delayed task starts the next note after
+  the previous one's duration. Alarms are announced by default; error messages
+  give one short blip, rate limited so a burst of errors cannot flood the
+  parser. `$A0` silences both (not persisted - a reboot re-enables them).
 
-  Cost: no buffers, no task (the existing delayed-task pool is used), ~60 bytes
-  of stack during setup and one LEDC timer/channel (hardware), ~0.5 kB flash.
-
-  Note: the same pin is the coolant MIST output (M7/M9) on this board map;
-  M7 while a tone is playing will fight over the pin.
+  Cost: no buffers, no heap, no task of its own; one LEDC timer/channel, a few
+  bytes of state and one delayed-task node while a tune plays.
 */
 #include "driver.h"
 
@@ -27,40 +27,64 @@
 
 #include "driver/ledc.h"
 
+#include "grbl/alarms.h"
 #include "grbl/gcode.h"
 #include "grbl/hal.h"
 #include "grbl/messages.h"
+#include "grbl/motion_control.h"
+#include "grbl/protocol.h"
 #include "grbl/report.h"
 #include "grbl/task.h"
-#include "grbl/motion_control.h"
 
 #define BUZZER_LEDC_TIMER   LEDC_TIMER_2
 #define BUZZER_LEDC_CHANNEL LEDC_CHANNEL_2
 
 #define BEEP_FREQ_DEFAULT   1000.0f
 #define BEEP_MS_DEFAULT     200.0f
-#define BEEP_FREQ_MIN       20.0f
-#define BEEP_FREQ_MAX       20000.0f
+#define BEEP_FREQ_MIN       40.0f
+#define BEEP_FREQ_MAX       8000.0f
 #define BEEP_MS_MAX         5000.0f
 
-static user_mcode_ptrs_t beep_prev_mcode;
-static bool beep_active = false;
+typedef struct {
+    uint16_t freq;          //!< Hz, 0 = pause
+    uint16_t ms;            //!< duration
+} beep_note_t;
 
-static void beep_off (void *data)
+// Alarm tunes: 1 = hard limit (urgent), 2 = soft limit, 3 = homing/probe,
+// 4 = generic error blip. 4 bytes per note, all of it in flash.
+static const beep_note_t tune_hard_limit[] = { { 2200, 70 }, { 0, 45 }, { 2200, 70 }, { 0, 45 }, { 2200, 110 } };
+static const beep_note_t tune_soft_limit[] = { {  600, 160 }, { 0, 80 }, {  600, 160 } };
+static const beep_note_t tune_homing[]     = { { 1200, 110 }, { 900, 110 }, { 600, 180 } };
+static const beep_note_t tune_error[]      = { { 1600, 70 } };
+
+#define TUNE_LEN(t) (sizeof(t) / sizeof(beep_note_t))
+
+static const beep_note_t *tune_now = NULL;
+static uint8_t tune_idx = 0, tune_len = 0;
+static bool tune_running = false;
+static bool beeps_muted = false;
+static uint32_t last_blip_ms = 0;
+
+static user_mcode_ptrs_t beep_prev_mcode;
+static alarm_message_ptr beep_prev_alarm;
+static status_message_ptr beep_prev_status;
+static on_unknown_sys_command_ptr beep_prev_sys;
+
+// ---- LEDC ----------------------------------------------------------------
+
+static void beep_silence (void)
 {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, 0);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL);
-    ledc_stop(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, 0);
-    beep_active = false;
 }
 
-static bool beep_start (float freq, float ms)
+static bool beep_tone (uint16_t freq)
 {
     ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .duty_resolution = LEDC_TIMER_10_BIT,
         .timer_num = BUZZER_LEDC_TIMER,
-        .freq_hz = 0,
+        .freq_hz = freq,
         .clk_cfg = LEDC_AUTO_CLK
     };
     ledc_channel_config_t channel = {
@@ -73,28 +97,53 @@ static bool beep_start (float freq, float ms)
         .hpoint = 0
     };
 
-    timer.freq_hz = (uint32_t)freq;
-
-    if(ledc_timer_config(&timer) != ESP_OK)
-        return false;
-    if(ledc_channel_config(&channel) != ESP_OK)
+    if(ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK)
         return false;
 
-    // 50 % duty at 10 bits
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, 512);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL, 512);   // 50 %
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_LEDC_CHANNEL);
-
-    beep_active = true;
-
-    // Block for the note's duration, like Marlin's M300: a melody is then just a
-    // sequence of M300 lines, with no G4 (whose P word is in SECONDS here).
-    mc_dwell(ms / 1000.0f);
-    beep_off(NULL);
 
     return true;
 }
 
-// ---- user M-code plumbing --------------------------------------------------
+// ---- asynchronous tune player -------------------------------------------
+
+static void beep_step (void *data)
+{
+    beep_silence();
+
+    if(tune_now == NULL || tune_idx >= tune_len) {
+        tune_running = false;
+        tune_now = NULL;
+        return;
+    }
+
+    const beep_note_t *note = &tune_now[tune_idx++];
+
+    if(note->freq)
+        beep_tone(note->freq);
+
+    task_add_delayed(beep_step, NULL, note->ms);
+}
+
+static void beep_play (const beep_note_t *tune, uint8_t len)
+{
+    if(tune == NULL || len == 0)
+        return;
+
+    tune_now = tune;
+    tune_idx = 0;
+    tune_len = len;
+    tune_running = true;
+    beep_step(NULL);                  // start now; duration scheduling follows
+}
+
+static bool beep_busy (void)
+{
+    return tune_running;
+}
+
+// ---- M300 (blocking note) -----------------------------------------------
 
 static user_mcode_type_t beep_check (user_mcode_t mcode)
 {
@@ -117,8 +166,7 @@ static status_code_t beep_validate (parser_block_t *gc_block)
     if(freq < BEEP_FREQ_MIN || freq > BEEP_FREQ_MAX || ms <= 0.0f || ms > BEEP_MS_MAX)
         return Status_GcodeValueOutOfRange;
 
-    // Consume the words we read: otherwise the parser reports them as unused
-    // (error:36) even though the command is valid.
+    // Consume the words we read, else the parser flags them as unused (error:36).
     gc_block->words.s = Off;
     gc_block->words.p = Off;
 
@@ -136,18 +184,95 @@ static void beep_execute (sys_state_t state, parser_block_t *gc_block)
     float freq = gc_block->words.s ? gc_block->values.s : BEEP_FREQ_DEFAULT;
     float ms = gc_block->words.p ? gc_block->values.p : BEEP_MS_DEFAULT;
 
-    {
-        char info[48];
-        snprintf(info, sizeof(info), "beep %.0f Hz for %.0f ms", (double)freq, (double)ms);
-        report_message(info, Message_Info);
-    }
-
-    if(!beep_start(freq, ms)) {
-        char msg[48];
-        snprintf(msg, sizeof(msg), "beep failed (%u Hz)", (unsigned)freq);
-        report_message(msg, Message_Warning);
+    // A note asked for explicitly plays even when alarm beeps are muted.
+    if(beep_tone((uint16_t)freq)) {
+        mc_dwell(ms / 1000.0f);
+        beep_silence();
     }
 }
+
+// ---- alarm / status tunes ------------------------------------------------
+
+static alarm_code_t beep_alarm (alarm_code_t code)
+{
+    if(!beeps_muted) {
+        switch(code) {
+            case Alarm_HardLimit:
+                beep_play(tune_hard_limit, TUNE_LEN(tune_hard_limit));
+                break;
+            case Alarm_SoftLimit:
+                beep_play(tune_soft_limit, TUNE_LEN(tune_soft_limit));
+                break;
+            case Alarm_HomingFailReset:
+            case Alarm_HomingFailDoor:
+            case Alarm_HomingFailApproach:
+                beep_play(tune_homing, TUNE_LEN(tune_homing));
+                break;
+            default:
+                beep_play(tune_error, TUNE_LEN(tune_error));
+                break;
+        }
+    }
+
+    return beep_prev_alarm ? beep_prev_alarm(code) : code;
+}
+
+static status_code_t beep_status (status_code_t code)
+{
+    if(code != Status_OK && !beeps_muted) {
+        uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        // One short blip, at most every 400 ms: a failing stream can report
+        // many errors in a row and must not become a siren.
+        if((uint32_t)(now - last_blip_ms) > 400 && !beep_busy()) {
+            last_blip_ms = now;
+            beep_play(tune_error, TUNE_LEN(tune_error));
+        }
+    }
+
+    return beep_prev_status ? beep_prev_status(code) : code;
+}
+
+// ---- $A0 / $A1..$A4 ------------------------------------------------------
+
+static status_code_t beep_sys_command (sys_state_t state, char *line)
+{
+    if(line == NULL || line[0] != 'A' || line[2] != '\0')
+        return beep_prev_sys ? beep_prev_sys(state, line) : Status_Unhandled;
+
+    char msg[48];
+
+    if(line[1] == '0') {
+        beeps_muted = true;
+        report_message("beeps muted ($A9 to re-enable)", Message_Info);
+        return Status_OK;
+    }
+
+    if(line[1] == '9') {
+        beeps_muted = false;
+        report_message("beeps enabled", Message_Info);
+        return Status_OK;
+    }
+
+    const beep_note_t *tune = NULL;
+    uint8_t len = 0;
+
+    switch(line[1]) {
+        case '1': tune = tune_hard_limit; len = TUNE_LEN(tune_hard_limit); break;
+        case '2': tune = tune_soft_limit; len = TUNE_LEN(tune_soft_limit); break;
+        case '3': tune = tune_homing;     len = TUNE_LEN(tune_homing); break;
+        case '4': tune = tune_error;      len = TUNE_LEN(tune_error); break;
+        default:
+            return beep_prev_sys ? beep_prev_sys(state, line) : Status_Unhandled;
+    }
+
+    beep_play(tune, len);
+    snprintf(msg, sizeof(msg), "tune A%c (%u notes)", line[1], (unsigned)len);
+    report_message(msg, Message_Info);
+
+    return Status_OK;
+}
+
+// ---- init ----------------------------------------------------------------
 
 void beep_init (void)
 {
@@ -156,6 +281,15 @@ void beep_init (void)
     grbl.user_mcode.check = beep_check;
     grbl.user_mcode.validate = beep_validate;
     grbl.user_mcode.execute = beep_execute;
+
+    beep_prev_alarm = grbl.report.alarm_message;
+    grbl.report.alarm_message = beep_alarm;
+
+    beep_prev_status = grbl.report.status_message;
+    grbl.report.status_message = beep_status;
+
+    beep_prev_sys = grbl.on_unknown_sys_command;
+    grbl.on_unknown_sys_command = beep_sys_command;
 }
 
 #endif // BUZZER_ENABLE
