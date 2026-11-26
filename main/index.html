@@ -52,6 +52,7 @@ h2{font-size:15px;margin:0 0 10px}
 .tile img{height:34px;image-rendering:pixelated}
 .tile .g{font-size:22px}
 .tile b{font-size:12px}.tile small{color:var(--dim);font-size:10px}
+.tile.off{opacity:.45;cursor:default}
 .wide{grid-column:span 3;flex-direction:row;justify-content:space-between;text-align:left;padding:12px 14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
 .card h3{margin:0 0 8px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
@@ -68,6 +69,10 @@ button:disabled{opacity:.4}
 .jogpad{display:grid;grid-template-columns:repeat(3,66px);grid-template-rows:repeat(3,66px);gap:7px}
 .jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1}
 .jogpad button span{transform:translateY(-1px)}
+#busyoverlay{position:fixed;inset:0;background:rgba(8,12,17,.78);display:none;align-items:center;justify-content:center;z-index:30}
+#busyoverlay.on{display:flex}
+.busybox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 22px;font-weight:600;display:flex;align-items:center;gap:4px}
+.spin.big{width:20px;height:20px;border-width:3px;margin-right:8px}
 .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
 button[disabled]{opacity:.45;cursor:not-allowed}
@@ -169,18 +174,15 @@ canvas{width:100%;height:220px;display:block}
    <div class="row" style="margin-top:8px"><button class="p" onclick="go('machine-setup')">Open setup wizard</button>
     <button onclick="dismissSetup()">Dismiss</button></div>
   </div>
-  <div class="row" id="wosrow" style="display:none;margin-bottom:10px">
-   <button class="p" id="wosbtn" onclick="wosGo()" title="Home Z, move to the stored origin, then stop 10 mm above it">
-    <svg class="btnico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>Return to last WOS</button>
-   <span class="small muted" id="wosinfo"></span>
-  </div>
-
   <div class="grid">
    <div class="tile" onclick="go('move')"><div class="g">✥</div><b>Move</b><small>jog · home · zero</small></div>
    <div class="tile" onclick="go('wizards')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAABVklEQVR4nO2ZwRLDIAhEl0z//5ftpc4YaxAVA7TZqzazL7hiLOBIKaU0+9tD04ilHhBt5WU1u7xcgNTmZ2BIz864JIaJqOkxpZTKMdOKXJnsjbeWoWlFSp1MMYCtKhIRucjIiGrIXlVNNBLylea5Xa7NPfpXmSW+zoNk96mbYCmT7bcV6tWg314RznCvk3Nzb61I761fjUuaoKvOzuUkj5lmJL9piVFO3JzbKsLBaJyXTDJSGtc69G3btWrTM31jRFsqUpqW5END6g+XbqHaUq0I1yd2H9HVQKy/JVRAVm5DtLQM4gECWATxAgEsgHiCACZBvEEAEyAeIYBBEK8QgHJDtLz1e0kmWTc7idQqYn0H2wXxnItSLEgUCIA5xvcgvABkNSsSIdy1vkAiLadSJ5CoEEABEhkC+IBEhwCA4xcgAEFDjAABdECiQAAMSCQIwNnfCit6A88zyEydVwbtAAAAAElFTkSuQmCC"><b>Wizards</b><small>PCB · flat · simple</small></div>
    <div class="tile" onclick="go('files')"><div class="g">▤</div><b>Files</b><small>SD projects</small></div>
    <div class="tile" onclick="go('console')"><div class="g">≡</div><b>Console</b><small>terminal</small></div>
    <div class="tile" onclick="go('settings')"><div class="g">⚙</div><b>Settings</b><small>machine · WiFi · OTA</small></div>
+   <div class="tile" id="wostile" onclick="wosGo()" title="Home Z, move to the stored origin, then stop 10 mm above it">
+    <div class="g"><svg viewBox="0 0 24 24" style="width:26px;height:26px;vertical-align:-4px"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+    <b>Return to WOS</b><small id="wosinfo">no origin saved</small></div>
    <div class="tile wide" onclick="go('job')"><div><b>Job</b><br><small id="jobline">no job running</small></div><div class="muted">›</div></div>
   </div>
  </section>
@@ -1408,21 +1410,24 @@ function wizSkip () {
 // can go back to the same spot without hunting: home Z, move XY, stop 10 mm
 // above the surface.
 let WOS = null;
+let WOS_BUSY = false;
 
 function wosValid () { return !!(WOS && typeof WOS.x === 'number' && typeof WOS.y === 'number'); }
 function wosHomed () { return ((S.homed || 0) & 7) === 7; }
 
 function wosPaint () {
-  const row = $('#wosrow'), info = $('#wosinfo'), btn = $('#wosbtn');
-  if (!row) return;
-  row.style.display = '';
-  if (btn) btn.disabled = !wosValid() || !wosHomed();
-  if (info && !wosValid()) {
-    info.textContent = 'no origin saved yet - finish the Zero XY and Probe Z steps of a wizard';
-  } else if (info && wosValid()) {
-    info.textContent = `X ${WOS.x.toFixed(2)} · Y ${WOS.y.toFixed(2)}`
-      + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(2)}` : '')
-      + (WOS.project ? ` · /${WOS.project}` : '');
+  const tile = $('#wostile'), info = $('#wosinfo');
+  if (!tile) return;
+  const ready = wosValid() && wosHomed();
+  tile.classList.toggle('off', !ready);
+  if (info) {
+    if (!wosValid())
+      info.textContent = 'no origin saved yet';
+    else if (!wosHomed())
+      info.textContent = 'home the machine first';
+    else
+      info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
+        + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '');
   }
 }
 
@@ -1460,23 +1465,36 @@ function wosWaitIdle (timeout) {
   });
 }
 
+// Block the whole page while a multi-step motion sequence runs: the operator
+// must not jog, change pages or fire another command mid-sequence.
+function busyOverlay (on, label) {
+  const el = document.getElementById('busyoverlay'), lbl = document.getElementById('busylbl');
+  if (!el) return;
+  if (label && lbl) lbl.textContent = label;
+  el.classList.toggle('on', !!on);
+}
+
 async function wosGo () {
   if (!wosValid()) await wosLoad();       // always re-read: another device may have moved it
   if (!wosValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
   if (!wosHomed()) { alert('Home the machine first: the stored origin is in machine coordinates.'); return; }
-  const btn = $('#wosbtn');
-  setBusy(btn, true, 'Going to WOS...');
+  if (WOS_BUSY) return;
+  WOS_BUSY = true;
+  busyOverlay(true, 'Homing Z...');
   try {
     await cmdLine('$HZ');                       // Z to the top first
     await wosWaitIdle();
+    busyOverlay(true, 'Moving to X/Y...');
     await cmdLine(`G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`);
     await wosWaitIdle();
     if (typeof WOS.z === 'number') {
+      busyOverlay(true, 'Lowering Z 10 mm above the surface...');
       await cmdLine(`G53 G0 Z${(WOS.z + 10).toFixed(3)}`);   // 10 mm above the surface
       await wosWaitIdle();
     }
   } finally {
-    setBusy(btn, false);
+    WOS_BUSY = false;
+    busyOverlay(false);
     wosPaint();
   }
 }
@@ -2070,8 +2088,8 @@ function render() {
     if (nextBtn) nextBtn.disabled = wizNextBlocked();
   }
 
-  const wb = $('#wosbtn');
-  if (wb) wb.disabled = !wosHomed();
+  const wt = $('#wostile');
+  if (wt) { const ready = wosValid() && wosHomed(); wt.classList.toggle('off', !ready); }
 
   const ji = $('#jobinfo');
   if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';
@@ -2412,4 +2430,6 @@ checkSetup();
 setTimeout(wosLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
+<div id="busyoverlay">
+  <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span></div></div>
 </body></html>
