@@ -875,7 +875,7 @@ function setupWCancel () { if (confirm('Exit the setup wizard?')) { SETUPW.step 
 function setupWBack () { if (SETUPW.step > 1) { SETUPW.step--; setupWRender(); } }
 async function setupWNext () {
   if (SETUPW.step === 1) {                       // motors: save before leaving the page
-    if (!(await motorsSave('#setupbody'))) { alert('Select at least one axis.'); return; }
+    if (!(await motorsSave('#setupbody'))) return;   // motorsSave() reports its own failure
   }
   delete SETUPW.skipped[SETUPW.step];
   if (SETUPW.step === 2) delete SETUPW.skipped[4];
@@ -2248,8 +2248,10 @@ function motorsHTML () {
 async function motorsSave (scope) {
   let mask = 0;
   document.querySelectorAll(scope + ' .axchk').forEach(c => { if (c.checked) mask |= 1 << (+c.dataset.ax); });
-  if (!mask) { alert('Select at least one axis.'); return; }
-  if (await axesSave(mask)) { motorsPaint(); }
+  if (!mask) { alert('Select at least one axis.'); return false; }
+  const ok = await axesSave(mask);        // returns true/false: the wizard checks it
+  if (ok) motorsPaint();
+  return ok;
 }
 
 function motorsPaint () {

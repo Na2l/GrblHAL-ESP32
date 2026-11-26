@@ -193,6 +193,12 @@ check('setup wizard: no link out to a separate page',
   !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
 check('machine settings carries a Motors card (change it later)',
   await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox')));
+await page.click('#setupwnext');                            // Next must save and advance
+await page.waitForTimeout(900);
+check('setup wizard: Next on the Motors step saves and advances',
+  (await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()))?.includes('Limit switches'),
+  await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()));
+await page.evaluate(() => { SETUPW.step = 1; setupWRender(); });
 check('machine setup menu has a Motors tile',
   await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
 
@@ -311,6 +317,12 @@ check('setup wizard: no link out to a separate page',
   !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
 check('machine settings carries a Motors card (change it later)',
   await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox')));
+await page.click('#setupwnext');                            // Next must save and advance
+await page.waitForTimeout(900);
+check('setup wizard: Next on the Motors step saves and advances',
+  (await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()))?.includes('Limit switches'),
+  await page.evaluate(() => document.querySelector('#setupsteps div.on')?.textContent.trim()));
+await page.evaluate(() => { SETUPW.step = 1; setupWRender(); });
 check('machine setup menu has a Motors tile',
   await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
 
