@@ -54,6 +54,7 @@ typedef struct {
     volatile uint8_t state;
     volatile float pos[N_AXIS];
     volatile uint8_t limits;
+    volatile uint8_t homed;              // axes_signals_t: which axes homed since reset
     volatile bool probe;
     volatile bool door;
     volatile bool estop;
@@ -121,6 +122,7 @@ static void ui_snapshot_task (void *arg)
         probe = hal.probe.get_state();
 
     ui_status.limits = lim.mask;
+    ui_status.homed = sys.homed.mask;
     ui_limits_seen |= (uint8_t)(lim.mask & ~ui_limits_prev);
     ui_limits_prev = lim.mask;
     ui_status.probe = probe.triggered;
@@ -377,7 +379,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
 #if N_AXIS > 3
              "\"a\":%.3f,"
 #endif
-             "\"limits\":%u,\"limits_seen\":%u,\"alarm\":%u,\"last_alarm\":%u,"
+             "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu}",
              ui_state_name(ui_status.state),
@@ -387,6 +389,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
 #endif
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
+             (unsigned)ui_status.homed,
              (unsigned)ui_status.alarm,
              (unsigned)ui_status.last_alarm,
              ui_status.probe ? "true" : "false",
@@ -810,7 +813,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
 #if N_AXIS > 3
              "\"a\":%.3f,"
 #endif
-             "\"limits\":%u,\"limits_seen\":%u,\"alarm\":%u,\"last_alarm\":%u,"
+             "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,"
              "\"out\":\"%s\"}",
@@ -821,6 +824,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
 #endif
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
+             (unsigned)ui_status.homed,
              (unsigned)ui_status.alarm,
              (unsigned)ui_status.last_alarm,
              ui_status.probe ? "true" : "false",
