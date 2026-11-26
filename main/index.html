@@ -1415,9 +1415,11 @@ function wosHomed () { return ((S.homed || 0) & 7) === 7; }
 function wosPaint () {
   const row = $('#wosrow'), info = $('#wosinfo'), btn = $('#wosbtn');
   if (!row) return;
-  row.style.display = wosValid() ? '' : 'none';
-  if (btn) btn.disabled = !wosHomed();
-  if (info && wosValid()) {
+  row.style.display = '';
+  if (btn) btn.disabled = !wosValid() || !wosHomed();
+  if (info && !wosValid()) {
+    info.textContent = 'no origin saved yet - finish the Zero XY and Probe Z steps of a wizard';
+  } else if (info && wosValid()) {
     info.textContent = `X ${WOS.x.toFixed(2)} · Y ${WOS.y.toFixed(2)}`
       + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(2)}` : '')
       + (WOS.project ? ` · /${WOS.project}` : '');
