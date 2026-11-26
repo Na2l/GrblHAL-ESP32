@@ -10,6 +10,9 @@ Patches:
 1. main/grbl/config.h        -> N_AXIS 4 (the driver map exposes X/Y/Z/A)
 2. main/networking/ftpd.c    -> do not mount the SD card from ftpd_init()
                                 (race with the startup mount crashes the board)
+3. main/grbl/protocol.c      -> report the status of commands injected through
+                                grbl.enqueue_gcode() (otherwise a bad command
+                                from the web console fails silently)
 """
 import os
 import sys
@@ -57,6 +60,14 @@ def main():
         '        // or when the card is detected; FTP picks mounts up via vfs.on_mount.\n'
         '#endif',
         "main/networking ftpd.c SD mount race",
+    )
+    ok &= patch(
+        "main/grbl/protocol.c",
+        "            else // Parse and execute g-code block.\n"
+        "                gc_execute_block(xcommand);",
+        "            else if((gc_state.last_error = gc_execute_block(xcommand)) != Status_OK)\n"
+        "                grbl.report.status_message(gc_state.last_error); // report to the calling stream",
+        "main/grbl protocol.c report injected command errors",
     )
     return 0 if ok else 1
 

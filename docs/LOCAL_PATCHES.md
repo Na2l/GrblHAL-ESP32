@@ -35,6 +35,19 @@ called `sdcard_getfs()` → `sdcard_mount()` → `f_mount()` → `ff_diskio_regi
 concurrently with the startup mount, which crashed (LoadProhibited) and put the
 board into a boot loop — the A/B rollback then reverted the new firmware.
 
+## 3. `main/grbl/protocol.c` — report the status of injected commands
+
+```diff
+-            else // Parse and execute g-code block.
+-                gc_execute_block(xcommand);
++            else if((gc_state.last_error = gc_execute_block(xcommand)) != Status_OK)
++                grbl.report.status_message(gc_state.last_error); // report to the calling stream
+```
+
+Commands pushed in by the web UI (`grbl.enqueue_gcode()`) had their status thrown
+away, so a bad command from the console produced no output at all — while `$`
+commands did report. Now `error:N` is sent to the stream that asked.
+
 ## Patch files
 
 Ready-to-apply diffs are kept in `patches/`:

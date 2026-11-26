@@ -1,0 +1,15 @@
+diff --git a/protocol.c b/protocol.c
+index 87a6c29..a38ee9d 100644
+--- a/protocol.c
++++ b/protocol.c
+@@ -335,8 +335,8 @@ bool protocol_main_loop (void)
+                 system_execute_line(xcommand, hal.stream.write);
+             else if(state_get() & (STATE_ALARM|STATE_ESTOP|STATE_JOG)) // Everything else is gcode. Block if in alarm, eStop or jog state.
+                 grbl.report.status_message(Status_SystemGClock);
+-            else // Parse and execute g-code block.
+-                gc_execute_block(xcommand);
++            else if((gc_state.last_error = gc_execute_block(xcommand)) != Status_OK)
++                grbl.report.status_message(gc_state.last_error); // report to the calling stream
+ 
+             *xcommand = '\0';
+         }
