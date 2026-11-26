@@ -1715,6 +1715,8 @@ function jogTemplateHTML (pfx, which) {
   return html;
 }
 
+const JOG_STOPS = [];
+
 function bindJogTemplate (pfx) {
   document.querySelectorAll(`[data-jogp^="${pfx}|"]`).forEach(btn => {
     if (btn.dataset.boundp) return;
@@ -1739,6 +1741,7 @@ function bindJogTemplate (pfx) {
       if (step <= 1) timer = setInterval(fire, 200);     // continuous for fine steps
     };
     const stop = () => { active = false; if (timer) { clearInterval(timer); timer = null; } };
+    JOG_STOPS.push(stop);
 
     btn.addEventListener('pointerdown', start);
     ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, stop));
@@ -1752,9 +1755,17 @@ function bindJogTemplate (pfx) {
   });
 }
 
-// Emergency stop: soft reset. Stops motion immediately; the machine loses its
-// position, so it must be homed again afterwards.
-function haltNow () { rt('18'); }
+// Emergency stop. Clears any hold-to-repeat jog timers in the browser first (so
+// no further jog requests are queued), then sends 0x18 (CAN) - a soft reset,
+// which the controller executes in the realtime path even mid-move: steppers
+// stop, spindle/coolant are switched off and the planner buffer is flushed.
+// It is not a power cut: the machine loses its position and must be homed
+// again, and Z can drop once the motors are disabled.
+function haltNow () {
+  JOG_STOPS.forEach(stop => { try { stop(); } catch (e) {} });
+  JOG_STOPS.length = 0;
+  rt('18');
+}
 
 function haltHTML () {
   return `<button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>`;
@@ -2177,6 +2188,7 @@ function bindJog () {
       if (step <= 1) timer = setInterval(fire, 200);   // continuous for fine steps
     };
     const stop = () => { active = false; if (timer) { clearInterval(timer); timer = null; } };
+    JOG_STOPS.push(stop);
 
     btn.addEventListener('pointerdown', start);
     ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach(ev =>
