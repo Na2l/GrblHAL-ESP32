@@ -1390,7 +1390,12 @@ function wizCanSkip () { return WIZ.step === 6; }   // only the heightmap is opt
 // Which axes must be homed before the wizard continues past the Home step.
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
 
-function wizHomed () { return ((S.homed || 0) & WIZ_HOMED_MASK) === WIZ_HOMED_MASK; }
+function wizHomed () {
+  // Primary: the controller's own axes bitmask. Fallback: a homing cycle this
+  // page watched finish without an alarm (covers builds where sys.homed is
+  // cleared or not reported).
+  return ((S.homed || 0) & WIZ_HOMED_MASK) === WIZ_HOMED_MASK || !!WIZ.homedLatch;
+}
 
 function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
@@ -1540,9 +1545,12 @@ function wizStepCard (title, done, text, buttons) {
 function wizHomeStep () {
   $('#wizbody').innerHTML = wizStepCard('Home the machine', wizHomed(),
     'Nothing must be on the spoil board and the tool must clear the switches. Z homes first, then X and Y.',
-    `<button class="p" onclick="wizHome()">${ico('home')}Home ($H)</button>`) +
+    `<button class="p" data-need-idle onclick="wizHome()">${ico('home')}Home ($H)</button>`) +
     `<div class="card" id="wizhomehint" style="${wizHomed() ? 'display:none' : ''}">
-      <div class="small">Continue unlocks when the controller reports all axes homed.</div></div>`;
+      <div class="small">The controller does not know where the machine is after a reset or firmware
+       update, so it must home first. Continue unlocks when all axes report homed.</div></div>` +
+    jogPadHTML('wizhome');
+  bindJogPad('wizhome');
 }
 
 function wizXYStep () {
@@ -1853,6 +1861,10 @@ function render() {
 
   // Wizard: keep the live state line and the Continue gate in step with the
   // machine (homing finishes asynchronously, so this cannot be decided on click).
+  if (S.state === 'Homing') WIZ.sawHoming = true;
+  else if (WIZ.sawHoming && (S.state === 'Idle' || S.state === 'Jog')) { WIZ.sawHoming = false; WIZ.homedLatch = true; }
+  else if (S.state === 'Alarm') { WIZ.sawHoming = false; WIZ.homedLatch = false; }
+
   if (parseRoute().name === 'wizard-pcb') {
     const ws = $('#wizstate');
     if (ws) ws.textContent = S.state || '—';
