@@ -14,6 +14,7 @@
 
 #if UI_ENABLE
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -375,6 +376,11 @@ static esp_err_t ui_setup_handler (httpd_req_t *req)
     return ui_ok(req, err == ESP_OK, "nvs write failed");
 }
 
+static double ui_num (float v)
+{
+    return isfinite(v) ? (double)v : 0.0;      // an unwired axis must not emit NaN
+}
+
 static esp_err_t ui_status_handler (httpd_req_t *req)
 {
     char buf[768];
@@ -389,11 +395,11 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu}",
              ui_state_name(ui_status.state),
-             (double)ui_status.pos[X_AXIS], (double)ui_status.pos[Y_AXIS], (double)ui_status.pos[Z_AXIS],
+             ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
-             (double)ui_status.pos[3],
+             ui_num(ui_status.pos[3]),
 #endif
-             (double)ui_status.mpos[X_AXIS], (double)ui_status.mpos[Y_AXIS], (double)ui_status.mpos[Z_AXIS],
+             ui_num(ui_status.mpos[X_AXIS]), ui_num(ui_status.mpos[Y_AXIS]), ui_num(ui_status.mpos[Z_AXIS]),
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
              (unsigned)ui_status.homed,
@@ -403,7 +409,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              ui_status.door ? "true" : "false",
              ui_status.estop ? "true" : "false",
              ui_status.spindle ? "true" : "false",
-             (double)ui_status.wco_z,
+             ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms);
 
     return ui_send_json(req, buf);
@@ -452,9 +458,15 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
     return ui_send_json(req, buf);
 }
 
+static size_t ui_sys_write (const char *s)
+{
+    ui_write(s);                    // same ring the console page drains
+    return s ? strlen(s) : 0;
+}
+
 static void ui_run_system_command (char *line)
 {
-    system_execute_line(line, NULL);
+    system_execute_line(line, ui_sys_write);
 }
 
 static esp_err_t ui_command_handler (httpd_req_t *req)
@@ -894,11 +906,11 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,"
              "\"out\":\"%s\"}",
              ui_state_name(ui_status.state),
-             (double)ui_status.pos[X_AXIS], (double)ui_status.pos[Y_AXIS], (double)ui_status.pos[Z_AXIS],
+             ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
-             (double)ui_status.pos[3],
+             ui_num(ui_status.pos[3]),
 #endif
-             (double)ui_status.mpos[X_AXIS], (double)ui_status.mpos[Y_AXIS], (double)ui_status.mpos[Z_AXIS],
+             ui_num(ui_status.mpos[X_AXIS]), ui_num(ui_status.mpos[Y_AXIS]), ui_num(ui_status.mpos[Z_AXIS]),
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
              (unsigned)ui_status.homed,
@@ -908,7 +920,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_status.door ? "true" : "false",
              ui_status.estop ? "true" : "false",
              ui_status.spindle ? "true" : "false",
-             (double)ui_status.wco_z,
+             ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
              esc);
 
