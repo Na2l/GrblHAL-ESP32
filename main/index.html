@@ -54,7 +54,7 @@ h2{font-size:15px;margin:0 0 10px}
 .tile img{height:34px;image-rendering:pixelated}
 .tile .g{font-size:22px}
 .tile b{font-size:12px}.tile small{color:var(--dim);font-size:10px}
-.tile.off{opacity:.45;cursor:default}
+.tile.off{opacity:.45;cursor:default;pointer-events:none}
 .wide{grid-column:span 3;flex-direction:row;justify-content:space-between;text-align:left;padding:12px 14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
 .card h3{margin:0 0 8px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
@@ -1401,7 +1401,9 @@ function wosPaint () {
   tile.classList.toggle('off', !ready);
   if (info) {
     if (!wosValid())
-      info.textContent = 'no origin saved yet';
+      info.textContent = (WOS && typeof WOS.z === 'number')
+        ? 'origin incomplete - X/Y were not zeroed'
+        : 'no origin saved yet';
     else if (!wosHomed())
       info.textContent = `X ${WOS.x.toFixed(1)} · Y ${WOS.y.toFixed(1)}`
         + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(1)}` : '') + ' · will home first';
