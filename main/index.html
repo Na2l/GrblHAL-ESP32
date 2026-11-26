@@ -1719,9 +1719,7 @@ function wizHomeStep () {
     `<button class="p" data-need-idle onclick="wizHome()">${ico('home')}Home ($H)</button>`) +
     `<div class="card" id="wizhomehint" style="${wizHomed() ? 'display:none' : ''}">
       <div class="small">The controller does not know where the machine is after a reset or firmware
-       update, so it must home first. Continue unlocks when all axes report homed.</div></div>` +
-    jogPadHTML('wizhome');
-  bindJogPad('wizhome');
+       update, so it must home first. Continue unlocks when all axes report homed.</div></div>`;
 }
 
 function wizXYStep () {
