@@ -42,7 +42,8 @@ const sent = [];
 let probeQuery = '';
 const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
                   '/relay4': ['top.nc', 'bottom.nc', 'drills.nc', 'profile.nc', 'project.json'] };
-const gcode = ['G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X10 Y0 F200', 'G1 X10 Y10'];
+// the machine homes at the max end, so work coordinates run negative
+const gcode = ['G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X-10 Y0 F200', 'G1 X-10 Y-10', 'G1 X0 Y-10', 'G1 X0 Y0'];
 
 const json = (res, o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 
@@ -252,6 +253,25 @@ check('console: one line is split into its commands',
   JSON.stringify(posted));
 check('console: split output shows the commands', (await page.evaluate(() => document.querySelector('#term').textContent)).includes('. G4 P0.15'));
 
+// ---- trace boundary -----------------------------------------------------
+await page.evaluate(() => go('wizard-pcb'));
+await page.waitForTimeout(500);
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
+await page.waitForTimeout(400);
+check('XY step offers "Trace boundary"',
+  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Trace boundary/.test(b.textContent))));
+sent.length = 0;
+await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+await page.waitForTimeout(1200);
+const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
+check('trace: lifts Z first, then draws four sides + closes',
+  traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+check('trace: the square is the design box (-10,-10)-(0,0)',
+  traceCmds.slice(1).every((c, i) => {
+    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
+    return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
+  }), JSON.stringify(traceCmds.slice(1)));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -325,9 +345,9 @@ check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step
 check('heightmap: probe carries centre and size',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
 check('heightmap: probes the centre of the design',
-  /x=5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
+  /x=-5\.000/.test(probeQuery) && /y=-5\.000/.test(probeQuery), probeQuery);
 check('heightmap: the head is moved to that centre',
-  sent.some(c => /G90 G0 X5\.000 Y5\.000 F800/.test(c)), sent.join(' | '));
+  sent.some(c => /G90 G0 X-5\.000 Y-5\.000 F800/.test(c)), sent.join(' | '));
 check('heightmap: area comes from the copper layer',
   /size=16\.0/.test(probeQuery), probeQuery);
 
@@ -427,6 +447,25 @@ check('console: one line is split into its commands',
   JSON.stringify(posted) === JSON.stringify(['M300 S700 P150', 'G4 P0.15', 'M300 S1400 P150']),
   JSON.stringify(posted));
 check('console: split output shows the commands', (await page.evaluate(() => document.querySelector('#term').textContent)).includes('. G4 P0.15'));
+
+// ---- trace boundary -----------------------------------------------------
+await page.evaluate(() => go('wizard-pcb'));
+await page.waitForTimeout(500);
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
+await page.waitForTimeout(400);
+check('XY step offers "Trace boundary"',
+  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Trace boundary/.test(b.textContent))));
+sent.length = 0;
+await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+await page.waitForTimeout(1200);
+const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
+check('trace: lifts Z first, then draws four sides + closes',
+  traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+check('trace: the square is the design box (-10,-10)-(0,0)',
+  traceCmds.slice(1).every((c, i) => {
+    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
+    return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
+  }), JSON.stringify(traceCmds.slice(1)));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

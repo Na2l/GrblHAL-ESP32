@@ -1988,10 +1988,64 @@ function wizNotHomedNote () {
         will not be saved for "return to WOS". Home the machine (step 2) first.</div></div>`;
 }
 
+
+// ---- trace the boundary ---------------------------------------------------
+// Move the head around the work area so the operator can see where the design
+// sits: the copper box of the project (or the travel limits when no project is
+// selected). Requires a homed machine; Z is raised clear first.
+async function wizTraceBoundary () {
+  if (!wizHomed()) { alert('Home the machine first - the boundary is drawn in machine coordinates.'); return; }
+  if (S.state !== 'Idle') { alert('Machine must be idle.'); return; }
+
+  const box = await designBox(WIZ.project);
+  let x0, y0, x1, y1, label;
+
+  if (box) {
+    x0 = box.minx; y0 = box.miny; x1 = box.maxx; y1 = box.maxy; label = 'design';
+  } else {
+    try {
+      const st = await api('/api/settings');
+      const t = {};
+      st.axes.forEach(a => { t[a.letter] = a.travel; });
+      x0 = Math.min(t.X || 0, 0); x1 = Math.max(t.X || 0, 0);
+      y0 = Math.min(t.Y || 0, 0); y1 = Math.max(t.Y || 0, 0);
+      label = 'travel';
+    } catch (e) { alert('No design selected and travel limits unavailable.'); return; }
+  }
+
+  // Never leave the travel envelope (soft limits are off on this machine).
+  try {
+    const st = await api('/api/settings');
+    const t = {};
+    st.axes.forEach(a => { t[a.letter] = a.travel; });
+    const minX = Math.min(t.X || 0, 0), maxX = Math.max(t.X || 0, 0);
+    const minY = Math.min(t.Y || 0, 0), maxY = Math.max(t.Y || 0, 0);
+    if (x0 < minX || x1 > maxX || y0 < minY || y1 > maxY) {
+      alert(`The ${label} boundary (X ${x0}..${x1}, Y ${y0}..${y1}) is outside the travel limits.`);
+      return;
+    }
+  } catch (e) {}
+
+  busyOverlay(true, `Tracing the ${label} boundary...`);
+  try {
+    if (S.z < 2 && !(await wosRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
+    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+    for (const [x, y] of pts) {
+      if (!(await wosRun(`G90 G1 X${x.toFixed(3)} Y${y.toFixed(3)} F1500`))) {
+        alert('Boundary move rejected - check the machine state.');
+        return;
+      }
+    }
+  } finally {
+    busyOverlay(false);
+  }
+}
+
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
-    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>` + haltHTML())
+    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
+     <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
     + jogTemplateHTML('wizxy', 'xyz');   // Z too: lower the tool to aim at the corner
   bindJogTemplate('wizxy');
 }
@@ -2126,6 +2180,7 @@ function wizFlipStep () {
         <button onclick="WIZ.step=2;wizRender()">1. Home</button>
         <button onclick="WIZ.step=3;wizRender()">2. Zero XY</button>
         <button onclick="WIZ.step=5;wizRender()">3. Probe Z</button>
+        <button data-need-idle onclick="wizTraceBoundary()">Trace boundary</button>
       </div>
       <div class="small" style="margin-top:8px">Flipped: <b>${WIZ.flipped ? 'yes' : 'no'}</b> · Z re-zeroed: <b>${WIZ.done.z ? 'yes' : 'no'}</b></div>
       ${done ? '<div class="small" style="color:var(--ok);margin-top:8px">Ready - Continue runs the bottom side.</div>' : ''}</div>`;
