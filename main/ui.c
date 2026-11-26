@@ -530,7 +530,7 @@ static esp_err_t ui_file_read_handler (httpd_req_t *req)
     size_t len;
     esp_err_t res = ESP_OK;
 
-    if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/')
+    if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/' || strstr(path, ".."))
         return ui_ok(req, false, "bad path");
 
     if((file = vfs_open(path, "r")) == NULL) {

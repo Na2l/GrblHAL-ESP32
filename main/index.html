@@ -1448,21 +1448,36 @@ async function wosSave (patch) {
 function wosWaitIdle (timeout) {
   return new Promise(resolve => {
     const t0 = Date.now();
-    const t = setInterval(() => {
-      if (Date.now() - t0 > (timeout || 25000) || S.state === 'Idle' || S.state === 'Alarm') {
-        clearInterval(t); resolve(S.state);
-      }
-    }, 250);
+    // Give the command a moment to leave Idle before trusting "Idle" again,
+    // otherwise the next command is sent while the previous one is queued and
+    // the controller answers "busy".
+    setTimeout(() => {
+      const t = setInterval(() => {
+        if (S.state === 'Idle' || S.state === 'Alarm' || Date.now() - t0 > (timeout || 30000)) {
+          clearInterval(t); resolve(S.state);
+        }
+      }, 250);
+    }, 500);
   });
 }
 
-// Block the whole page while a multi-step motion sequence runs: the operator
-// must not jog, change pages or fire another command mid-sequence.
+// Block the whole page while a multi-step motion sequence runs.
 function busyOverlay (on, label) {
   const el = document.getElementById('busyoverlay'), lbl = document.getElementById('busylbl');
   if (!el) return;
   if (label && lbl) lbl.textContent = label;
   el.classList.toggle('on', !!on);
+}
+
+// Send a move, retrying while the controller reports busy, and wait for it.
+async function wosRun (line) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await cmdLine(line);
+    if (r && r.ok) { await wosWaitIdle(); return true; }
+    await wosWaitIdle(8000);
+    await new Promise(x => setTimeout(x, 300));
+  }
+  return false;
 }
 
 async function wosGo () {
@@ -1474,20 +1489,18 @@ async function wosGo () {
     if (!wosHomed()) {
       // Machine coordinates are only valid after homing, so home first.
       busyOverlay(true, 'Homing all axes...');
-      await cmdLine('$H');
-      await wosWaitIdle(60000);
+      await wosRun('$H');
     } else {
       busyOverlay(true, 'Homing Z...');
-      await cmdLine('$HZ');                     // Z to the top before moving XY
-      await wosWaitIdle();
+      await wosRun('$HZ');                      // Z to the top before moving XY
     }
     busyOverlay(true, 'Moving to X/Y...');
-    await cmdLine(`G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`);
-    await wosWaitIdle();
+    if (!(await wosRun(`G90 G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`)))
+      throw new Error('XY move rejected');
     if (typeof WOS.z === 'number') {
       busyOverlay(true, 'Lowering Z 10 mm above the surface...');
-      await cmdLine(`G53 G0 Z${(WOS.z + 10).toFixed(3)}`);   // 10 mm above the surface
-      await wosWaitIdle();
+      if (!(await wosRun(`G90 G53 G0 Z${(WOS.z + 10).toFixed(3)}`)))   // 10 mm above the surface
+        throw new Error('Z move rejected');
     }
   } finally {
     WOS_BUSY = false;
@@ -1901,10 +1914,17 @@ async function wizProbeZ () {
   if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return false; }
   if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
 
-  const r = await cmdLine(`G38.2 Z-${Math.abs(dist)} F${Math.abs(feed)}`);
-  if (!r || !r.ok) { if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.ok === false) ? (r.msg || 'machine not idle?') : 'machine not idle?'); return false; }
+  // G91: the probe target is relative to where Z is now. In G90 the same words
+  // would mean "move to absolute Z-10", i.e. upwards from any negative Z.
+  const r = await cmdLine(`G91 G38.2 Z-${Math.abs(dist)} F${Math.abs(feed)}`);
+  if (!r || !r.ok) {
+    await cmdLine('G90');
+    if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.msg) || 'machine not idle?');
+    return false;
+  }
 
   const state = await wizWaitState(['Idle', 'Alarm'], 30000);
+  await cmdLine('G90');                       // always restore absolute mode
   if (state === 'Alarm') {
     if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
     return false;
@@ -1921,10 +1941,13 @@ async function wizProbeZ () {
 
 // Clear the work: raise Z 5 mm above the zero just set (G91 then back to G90).
 async function wizLiftZ (mm) {
-  await cmdLine(`G91 G0 Z${Math.abs(mm)} F300`);
-  await wizWaitState(['Idle', 'Alarm'], 15000);
-  await cmdLine('G90');
-  await wizWaitState(['Idle', 'Alarm'], 5000);
+  try {
+    await cmdLine(`G91 G0 Z${Math.abs(mm)} F300`);
+    await wizWaitState(['Idle', 'Alarm'], 15000);
+  } finally {
+    await cmdLine('G90');                     // never leave the parser in G91
+    await wizWaitState(['Idle', 'Alarm'], 5000);
+  }
 }
 
 function wizWaitState (wanted, timeout) {

@@ -54,7 +54,7 @@
 #endif
 
 static user_mcode_ptrs_t hm_user_mcode;
-static char hm_msg_buf[96];
+static char hm_msg_buf[160];
 
 static void hm_report_msg (const char *text, message_type_t type)
 {
@@ -82,6 +82,9 @@ static void hm_plan_data (plan_line_data_t *plan, float feed, bool rapid)
     }
 }
 
+static status_code_t hm_move_status = Status_OK;
+static bool hm_move_sync_failed = false;
+
 // Absolute move to (x, y[, z]) in work coordinates; z == NAN keeps Z.
 static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
 {
@@ -97,12 +100,27 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
 
     hm_plan_data(&plan, feed, rapid);
 
-    if((status = mc_line(target, &plan)) != Status_OK)
+    hm_move_sync_failed = false;
+
+    // mc_line() returns Status_Handled (254) on success, Status_Aborted (0) on
+    // abort - NOT Status_OK. Comparing against Status_OK made every successful
+    // move look like a failure.
+    if((status = mc_line(target, &plan)) != Status_Handled && status != Status_OK) {
+        hm_move_status = status;
         return false;
+    }
 
     memcpy(gc_state.position, target, sizeof(target));
 
-    return protocol_buffer_synchronize();
+    if(!protocol_buffer_synchronize()) {
+        hm_move_status = Status_OK;
+        hm_move_sync_failed = true;
+        return false;
+    }
+
+    hm_move_status = Status_OK;
+
+    return true;
 }
 
 // Probe toward -Z by HEIGHTMAP_PROBE_TRAVEL_MM from the current position.
@@ -152,6 +170,15 @@ static bool hm_preconditions_ok (void)
         return false;
     }
 
+    // Position must be known: without homing the plugin would probe from a bogus
+    // origin and drive the machine into its limits (which is exactly what
+    // happened on 2026-11-25: unhomed, grid taken as (0,0), traverses ran into
+    // the switches and Z probed into the stock).
+    if(settings.homing.flags.enabled && (sys.homed.mask & sys.homing.mask) != sys.homing.mask) {
+        hm_report_msg("HM: position unknown - home the machine first", Message_Error);
+        return false;
+    }
+
     if(hal.probe.get_state == NULL) {
         hm_report_msg("HM: no probe input", Message_Error);
         return false;
@@ -185,6 +212,26 @@ static void hm_start_probe (void)
 
     if(!hm_preconditions_ok())
         return;
+
+    // The grid must lie inside the homed work envelope (machine coordinates).
+    {
+        float ox = gc_get_offset(X_AXIS, false), oy = gc_get_offset(Y_AXIS, false);
+        float xs[2] = { x0 + ox, x0 + ox + step * (float)(n - 1) };
+        float ys[2] = { y0 + oy, y0 + oy + step * (float)(n - 1) };
+
+        for(uint_fast8_t i = 0; i < 2; i++) {
+            if((sys.homed.mask & bit(X_AXIS)) &&
+               (xs[i] < sys.work_envelope.min.values[X_AXIS] || xs[i] > sys.work_envelope.max.values[X_AXIS])) {
+                hm_report_msg("HM: probe area outside the travel envelope (X)", Message_Error);
+                return;
+            }
+            if((sys.homed.mask & bit(Y_AXIS)) &&
+               (ys[i] < sys.work_envelope.min.values[Y_AXIS] || ys[i] > sys.work_envelope.max.values[Y_AXIS])) {
+                hm_report_msg("HM: probe area outside the travel envelope (Y)", Message_Error);
+                return;
+            }
+        }
+    }
 
     if(!heightmap_begin(n, x0, y0, step, step)) {
         hm_report_msg("HM: cannot start probing", Message_Error);
@@ -249,8 +296,9 @@ static void hm_start_probe (void)
 
 failed:
     heightmap_reset();
-    snprintf(hm_msg_buf, sizeof(hm_msg_buf), "HM: probing failed at %s (probe result %d), map cleared",
-             why, (int)hm_last_probe);
+    snprintf(hm_msg_buf, sizeof(hm_msg_buf),
+             "HM: probing failed at %s (mc_line %d, sync %s, probe %d), map cleared",
+             why, (int)hm_move_status, hm_move_sync_failed ? "failed" : "ok", (int)hm_last_probe);
     hm_report_msg(hm_msg_buf, Message_Error);
 }
 
