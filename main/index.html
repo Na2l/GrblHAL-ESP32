@@ -292,6 +292,11 @@ canvas{width:100%;height:220px;display:block}
 
  <section class="page" id="p-settings-machine">
   <h2>Machine</h2>
+  <div class="card"><h3>Motors</h3>
+   <div class="small">Which steppers this machine has - change it here if you add or remove an axis later.
+    Unselected axes are hidden from the DRO and the jog pad.</div>
+   <div class="motorsbox row" style="margin-top:10px"></div>
+   <div class="row" style="margin-top:10px"><button class="p" onclick="motorsSave('#p-settings-machine')">Save motors</button></div></div>
   <div class="card"><h3>Parameters <button class="iBtn" onclick="showHelp('params')" title="What do these mean?">ⓘ</button></h3>
    <div id="mtables" class="small">loading…</div>
    <div class="row" style="margin-top:10px;align-items:center">
@@ -427,6 +432,7 @@ canvas{width:100%;height:220px;display:block}
   <h2>Machine setup</h2>
   <div class="small" style="margin-bottom:10px">Pick an area — each opens an explanation with a diagram and a link to the full settings page.</div>
   <div class="setup-grid">
+   <div class="setup-tile" onclick="go('motors')"><div class="ic">⚙</div><b>Motors</b><small>which axes exist</small></div>
    <div class="setup-tile" onclick="setupShow('limits')"><div class="ic">⏹</div><b>Limit switches</b><small>wiring · $5 · test</small></div>
    <div class="setup-tile" onclick="setupShow('probe')"><div class="ic">◎</div><b>Probe</b><small>touch plate · $6</small></div>
    <div class="setup-tile" onclick="setupShow('homing')"><div class="ic">⌂</div><b>Homing</b><small>Z first · $23/$27</small></div>
@@ -2326,6 +2332,8 @@ function showPage(name, from) {
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
   if (name === 'settings-machine') { mountMachineCards(); machineLoad(); }
   if (name === 'motors') { const box = document.querySelector('#p-motors .motorsbox'); if (box) box.innerHTML = motorsHTML(); axesPaint(); }
+  const mb = document.querySelector('#p-settings-machine .motorsbox');
+  if (mb && !mb.childElementCount) mb.innerHTML = motorsHTML();
   if (name === 'machine-setup' || name === 'calibration' || name === 'settings-view') { /* no extra load */ }
   if (name === 'machine-setup') setupWRender();
   if (name === 'calibration') calRender();

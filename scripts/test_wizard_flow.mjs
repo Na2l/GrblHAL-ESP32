@@ -191,8 +191,10 @@ check('setup wizard: Motors page shows one checkbox per axis',
   (await page.evaluate(() => document.querySelectorAll('#setupbody .axchk').length)) === 4);
 check('setup wizard: no link out to a separate page',
   !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
-check('machine settings no longer carries a Motors card',
-  !(await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox'))));
+check('machine settings carries a Motors card (change it later)',
+  await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox')));
+check('machine setup menu has a Motors tile',
+  await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
@@ -307,8 +309,10 @@ check('setup wizard: Motors page shows one checkbox per axis',
   (await page.evaluate(() => document.querySelectorAll('#setupbody .axchk').length)) === 4);
 check('setup wizard: no link out to a separate page',
   !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
-check('machine settings no longer carries a Motors card',
-  !(await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox'))));
+check('machine settings carries a Motors card (change it later)',
+  await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox')));
+check('machine setup menu has a Motors tile',
+  await page.evaluate(() => [...document.querySelectorAll('#p-machine-menu .setup-tile b')].some(b => b.textContent.trim() === 'Motors')));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
