@@ -107,6 +107,8 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
 
 // Probe toward -Z by HEIGHTMAP_PROBE_TRAVEL_MM from the current position.
 // On success stores the machine Z of the touched surface in *machine_z.
+static gc_probe_t hm_last_probe = GCProbe_Found;
+
 static bool hm_probe_z (float *machine_z)
 {
     float target[N_AXIS];
@@ -120,6 +122,7 @@ static bool hm_probe_z (float *machine_z)
     hm_plan_data(&plan, HEIGHTMAP_PROBE_FEED_MMPM, false);
 
     result = mc_probe_cycle(target, &plan, flags);
+    hm_last_probe = result;
 
     if(result != GCProbe_Found)
         return false;
@@ -171,6 +174,7 @@ static bool hm_preconditions_ok (void)
 
 static void hm_start_probe (void)
 {
+    const char *why = "unknown";
     uint8_t ix, iy;
     uint8_t n = HEIGHTMAP_GRID_N;
     float x0 = gc_state.position[X_AXIS];
@@ -190,21 +194,28 @@ static void hm_start_probe (void)
     hm_report_msg("HM: probing started", Message_Info);
 
     // Lift to a safe height before traversing to the first point.
-    if(!hm_move_to(x0, y0, gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f))
+    if(!hm_move_to(x0, y0, gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
+        why = "retract move rejected";
         goto failed;
+    }
 
     for(ix = 0; ix < n; ix++) {
 
         for(iy = 0; iy < n; iy++) {
 
-            if(!hm_move_to(x0 + step * (float)ix, y0 + step * (float)iy, NAN, true, 0.0f))
+            if(!hm_move_to(x0 + step * (float)ix, y0 + step * (float)iy, NAN, true, 0.0f)) {
+                why = "traverse move rejected";
                 goto failed;
+            }
 
-            if(!hm_probe_z(&machine_z))
+            if(!hm_probe_z(&machine_z)) {
+                why = hm_last_probe == GCProbe_FailEnd ? "no contact within probe travel"
+                                                     : "probe cycle aborted";
                 goto failed;
+            }
 
             if(!heightmap_add_point(ix, iy, machine_z)) {
-                hm_report_msg("HM: invalid probe value", Message_Error);
+                why = "invalid probe value";
                 goto failed;
             }
 
@@ -216,13 +227,15 @@ static void hm_start_probe (void)
 
             // Retract after each point so the next traverse is above the surface.
             if(!hm_move_to(gc_state.position[X_AXIS], gc_state.position[Y_AXIS],
-                           gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f))
+                           gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
+                why = "retract after point rejected";
                 goto failed;
+            }
         }
     }
 
     if(!heightmap_complete()) {
-        hm_report_msg("HM: incomplete map", Message_Error);
+        why = "incomplete map";
         goto failed;
     }
 
@@ -236,7 +249,9 @@ static void hm_start_probe (void)
 
 failed:
     heightmap_reset();
-    hm_report_msg("HM: probing failed, map cleared", Message_Error);
+    snprintf(hm_msg_buf, sizeof(hm_msg_buf), "HM: probing failed at %s (probe result %d), map cleared",
+             why, (int)hm_last_probe);
+    hm_report_msg(hm_msg_buf, Message_Error);
 }
 
 static void hm_report_status (void)
