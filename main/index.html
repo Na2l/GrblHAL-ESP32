@@ -18,6 +18,10 @@
 body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:62px}
 header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .brand{font-weight:700}.brand span{color:var(--acc)}
+.jogrow{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.joggrp{display:flex;gap:6px;align-items:center}
+.joggrp .muted{min-width:28px}
+.joggrp button{min-width:38px}
 .btnico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:6px}
 .pill{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid var(--line);background:var(--panel2)}
 .pill.ok{color:var(--ok);border-color:rgba(63,185,80,.4);background:rgba(63,185,80,.12)}
@@ -1391,6 +1395,7 @@ function wizHomed () { return ((S.homed || 0) & WIZ_HOMED_MASK) === WIZ_HOMED_MA
 function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
+  if (WIZ.step === 4) return !WIZ.done.z;          // Z zero must be established
   if (WIZ.step === 7) return true;                 // streaming is P2
   return false;
 }
@@ -1490,6 +1495,41 @@ function ico (name) {
   return '<svg class="btnico" viewBox="0 0 24 24" aria-hidden="true">' + (ICO[name] || '') + '</svg>';
 }
 
+
+// Shared jog pad (wizard steps, and reusable by any page): hold-to-repeat,
+// own step/feed, disabled while the machine is not idle.
+function jogPadHTML (pfx) {
+  const axis = a => `<div class="joggrp"><span class="muted">${a.toUpperCase()}</span>
+     <button data-jog2="${pfx}|${a}|-1" data-need-idle>−</button>
+     <button data-jog2="${pfx}|${a}|1" data-need-idle>+</button></div>`;
+  return `<div class="card"><h3>Jog</h3>
+    <div class="jogrow">${axis('x')}${axis('y')}${axis('z')}
+      <div class="joggrp"><span class="muted">step</span>
+        <select id="${pfx}-step"><option>0.1</option><option selected>1</option><option>10</option></select></div>
+      <div class="joggrp"><span class="muted">feed</span>
+        <input id="${pfx}-feed" value="300" size="4"></div>
+    </div>
+    <div class="small muted" style="margin-top:8px">Hold a button to keep moving.</div></div>`;
+}
+
+function bindJogPad (pfx) {
+  document.querySelectorAll(`[data-jog2^="${pfx}|"]`).forEach(btn => {
+    if (btn.dataset.bound2) return;
+    btn.dataset.bound2 = '1';
+    const parts = btn.dataset.jog2.split('|');
+    const axis = parts[1], dir = parseFloat(parts[2]);
+    const fire = () => {
+      const step = parseFloat($('#' + pfx + '-step').value) || 1;
+      const feed = parseFloat($('#' + pfx + '-feed').value) || 300;
+      api(`/api/jog?axis=${axis}&d=${(dir * step).toFixed(3)}&feed=${feed}`);
+    };
+    let timer = null;
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); fire(); timer = setInterval(fire, 150); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
+  });
+}
+
 function wizStepCard (title, done, text, buttons) {
   return `<div class="card"><h3>${title}${done ? ' ✓' : ''}</h3>
     <div class="small">${text}</div>
@@ -1508,15 +1548,53 @@ function wizHomeStep () {
 function wizXYStep () {
   $('#wizbody').innerHTML = wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
-    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
-     <button onclick="go('move')">${ico('cross')}Jog…</button>`);
+    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>`) +
+    jogPadHTML('wizxy');
+  bindJogPad('wizxy');
 }
 
 function wizZStep () {
   $('#wizbody').innerHTML = wizStepCard('Zero Z on the PCB surface', WIZ.done.z,
-    'Touch the tool to the copper surface (or use the probe plate) and zero Z. The heightmap, if you run it next, is measured from here.',
-    `<button class="p" onclick="wizZero('z')">${ico('zdown')}Zero Z</button>
-     <button onclick="go('move')">${ico('zdown')}Jog…</button>`);
+    'Jog Z down until the tool is a few millimetres above the copper, then press <b>Probe Z</b>: ' +
+    'the machine moves down slowly until the probe touches, and Z is zeroed at that point.',
+    `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z</button>
+     <button data-need-idle onclick="wizZero('z')" title="No probe? Zero at the current Z">Zero at current Z</button>`) +
+    `<div class="card"><h3>Probe settings</h3>
+      <div class="jogrow">
+        <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
+        <div class="joggrp"><span class="muted">feed</span><input id="wizprobe-feed" value="50" size="4"><span class="muted">mm/min</span></div>
+      </div>
+      <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>` +
+    jogPadHTML('wizz');
+  bindJogPad('wizz');
+}
+
+async function wizProbeZ () {
+  const msg = $('#wizprobemsg');
+  const dist = parseFloat($('#wizprobe-dist').value) || 10;
+  const feed = parseFloat($('#wizprobe-feed').value) || 50;
+  if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return; }
+  if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
+  const r = await cmdLine(`G38.2 Z-${Math.abs(dist)} F${Math.abs(feed)}`);
+  if (!r || !r.ok) { if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.msg) || 'machine not idle?'); return; }
+  wizWatchProbe();
+}
+
+function wizWatchProbe () {
+  const t = setInterval(async () => {
+    const msg = $('#wizprobemsg');
+    const st = S.state;
+    if (st === 'Run' || st === 'Jog' || st === 'Homing') return;
+    clearInterval(t);
+    if (st === 'Alarm') {
+      if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
+      return;
+    }
+    const z = await cmdLine('G10 L20 P1 Z0');
+    WIZ.done.z = !!z.ok;
+    if (msg) msg.textContent = z.ok ? 'Z zeroed at the surface.' : 'Could not zero Z.';
+    wizRender();
+  }, 400);
 }
 
 function wizFlattenStep () {
