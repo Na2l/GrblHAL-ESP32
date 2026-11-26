@@ -158,6 +158,12 @@ canvas{width:100%;height:220px;display:block}
    <div class="row" style="margin-top:8px"><button class="p" onclick="go('machine-setup')">Open setup wizard</button>
     <button onclick="dismissSetup()">Dismiss</button></div>
   </div>
+  <div class="row" id="wosrow" style="display:none;margin-bottom:10px">
+   <button class="p" id="wosbtn" onclick="wosGo()" title="Home Z, move to the stored origin, then stop 10 mm above it">
+    <svg class="btnico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg>Return to last WOS</button>
+   <span class="small muted" id="wosinfo"></span>
+  </div>
+
   <div class="grid">
    <div class="tile" onclick="go('move')"><div class="g">✥</div><b>Move</b><small>jog · home · zero</small></div>
    <div class="tile" onclick="go('wizards')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAABVklEQVR4nO2ZwRLDIAhEl0z//5ftpc4YaxAVA7TZqzazL7hiLOBIKaU0+9tD04ilHhBt5WU1u7xcgNTmZ2BIz864JIaJqOkxpZTKMdOKXJnsjbeWoWlFSp1MMYCtKhIRucjIiGrIXlVNNBLylea5Xa7NPfpXmSW+zoNk96mbYCmT7bcV6tWg314RznCvk3Nzb61I761fjUuaoKvOzuUkj5lmJL9piVFO3JzbKsLBaJyXTDJSGtc69G3btWrTM31jRFsqUpqW5END6g+XbqHaUq0I1yd2H9HVQKy/JVRAVm5DtLQM4gECWATxAgEsgHiCACZBvEEAEyAeIYBBEK8QgHJDtLz1e0kmWTc7idQqYn0H2wXxnItSLEgUCIA5xvcgvABkNSsSIdy1vkAiLadSJ5CoEEABEhkC+IBEhwCA4xcgAEFDjAABdECiQAAMSCQIwNnfCit6A88zyEydVwbtAAAAAElFTkSuQmCC"><b>Wizards</b><small>PCB · flat · simple</small></div>
@@ -1385,6 +1391,83 @@ function wizSkip () {
   wizRender();
 }
 
+
+// ---- last work origin (WOS), stored on the SD card -------------------------
+// Machine coordinates of the origin the wizard was zeroed at, so the operator
+// can go back to the same spot without hunting: home Z, move XY, stop 10 mm
+// above the surface.
+let WOS = null;
+
+function wosValid () { return !!(WOS && typeof WOS.x === 'number' && typeof WOS.y === 'number'); }
+function wosHomed () { return ((S.homed || 0) & 7) === 7; }
+
+function wosPaint () {
+  const row = $('#wosrow'), info = $('#wosinfo'), btn = $('#wosbtn');
+  if (!row) return;
+  row.style.display = wosValid() ? '' : 'none';
+  if (btn) btn.disabled = !wosHomed();
+  if (info && wosValid()) {
+    info.textContent = `X ${WOS.x.toFixed(2)} · Y ${WOS.y.toFixed(2)}`
+      + (typeof WOS.z === 'number' ? ` · Z ${WOS.z.toFixed(2)}` : '')
+      + (WOS.project ? ` · /${WOS.project}` : '');
+  }
+}
+
+async function wosLoad (attempt) {
+  attempt = attempt || 0;
+  try {
+    // A file read that lands while the SD card is still mounting blocks in the
+    // VFS until the mount finishes - bound it, then retry.
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch('/api/file?path=/wos.json', {cache:'no-store', signal: ctl.signal});
+    clearTimeout(timer);
+    if (r.ok) WOS = await r.json();
+  } catch (e) {}
+  wosPaint();
+  if (!WOS && attempt < 4) setTimeout(() => wosLoad(attempt + 1), 1500 * (attempt + 1));
+}
+
+async function wosSave (patch) {
+  WOS = Object.assign({}, WOS || {}, patch, {saved: new Date().toISOString()});
+  try {
+    await fetch('/api/files?path=/wos.json', {method:'POST', body: JSON.stringify(WOS)});
+  } catch (e) {}
+  wosPaint();
+}
+
+function wosWaitIdle (timeout) {
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    const t = setInterval(() => {
+      if (Date.now() - t0 > (timeout || 25000) || S.state === 'Idle' || S.state === 'Alarm') {
+        clearInterval(t); resolve(S.state);
+      }
+    }, 250);
+  });
+}
+
+async function wosGo () {
+  if (!wosValid()) await wosLoad();       // always re-read: another device may have moved it
+  if (!wosValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
+  if (!wosHomed()) { alert('Home the machine first: the stored origin is in machine coordinates.'); return; }
+  const btn = $('#wosbtn');
+  setBusy(btn, true, 'Going to WOS...');
+  try {
+    await cmdLine('$HZ');                       // Z to the top first
+    await wosWaitIdle();
+    await cmdLine(`G53 G0 X${WOS.x.toFixed(3)} Y${WOS.y.toFixed(3)}`);
+    await wosWaitIdle();
+    if (typeof WOS.z === 'number') {
+      await cmdLine(`G53 G0 Z${(WOS.z + 10).toFixed(3)}`);   // 10 mm above the surface
+      await wosWaitIdle();
+    }
+  } finally {
+    setBusy(btn, false);
+    wosPaint();
+  }
+}
+
 function wizCanSkip () { return WIZ.step === 6; }   // only the heightmap is optional
 
 // Which axes must be homed before the wizard continues past the Home step.
@@ -1412,6 +1495,10 @@ async function wizNext () {
     if (!WIZ.project) return;
     WIZ.step = 2;
   } else if (step >= 2 && step <= 5) {
+    if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
+      await wosSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
+    if (step === 4 && WIZ.done.z && typeof S.mz === 'number')
+      await wosSave({z:+S.mz.toFixed(3), project:WIZ.project});
     WIZ.step++;                        // home, zero XY, zero Z, flatten
   } else if (step === 6) {
     if (WIZ.skipped[6]) { WIZ.step = 7; wizRender(); return; }
@@ -1494,7 +1581,8 @@ const ICO = {
   zdown:  '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/>',
   layers: '<path d="M3 8h18"/><path d="M3 13h18"/><path d="M3 18h18"/>',
   grid:   '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 10h16M4 15h16M10 4v16M15 4v16"/>',
-  play:   '<path d="M8 5l11 7-11 7z"/>'
+  play:   '<path d="M8 5l11 7-11 7z"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>'
 };
 function ico (name) {
   return '<svg class="btnico" viewBox="0 0 24 24" aria-hidden="true">' + (ICO[name] || '') + '</svg>';
@@ -1874,6 +1962,9 @@ function render() {
     if (nextBtn) nextBtn.disabled = wizNextBlocked();
   }
 
+  const wb = $('#wosbtn');
+  if (wb) wb.disabled = !wosHomed();
+
   const ji = $('#jobinfo');
   if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';
 
@@ -2210,6 +2301,7 @@ async function fwUpload() {
 { const r = parseRoute(); CURRENT_ROUTE = routeKey(r.name, r.from); showPage(r.name, r.from); }
 loadInfo();
 checkSetup();
+setTimeout(wosLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
 </body></html>

@@ -53,6 +53,7 @@
 typedef struct {
     volatile uint8_t state;
     volatile float pos[N_AXIS];
+    volatile float mpos[N_AXIS];         // machine coords: pos + work offset
     volatile uint8_t limits;
     volatile uint8_t homed;              // axes_signals_t: which axes homed since reset
     volatile bool probe;
@@ -113,6 +114,10 @@ static void ui_snapshot_task (void *arg)
     if(ui_status.alarm != 0)
         ui_status.last_alarm = ui_status.alarm;
     memcpy((void *)ui_status.pos, gc_state.position, sizeof(float) * N_AXIS);
+    // grbl's own machine position - exactly what the realtime status report
+    // prints as MPos: steps/step_per_mm, so every offset (G54.., G92, tool) is
+    // already accounted for. Do not derive it from WPos + WCO.
+    system_convert_array_steps_to_mpos((float *)ui_status.mpos, sys.position);
 
     if(hal.limits.get_state)
         lim = limit_signals_merge(hal.limits.get_state());
@@ -379,6 +384,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
 #if N_AXIS > 3
              "\"a\":%.3f,"
 #endif
+             "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu}",
@@ -387,6 +393,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
 #if N_AXIS > 3
              (double)ui_status.pos[3],
 #endif
+             (double)ui_status.mpos[X_AXIS], (double)ui_status.mpos[Y_AXIS], (double)ui_status.mpos[Z_AXIS],
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
              (unsigned)ui_status.homed,
@@ -511,6 +518,37 @@ static esp_err_t ui_zero_handler (httpd_req_t *req)
 static esp_err_t ui_home_handler (httpd_req_t *req)
 {
     return ui_ok(req, grbl.enqueue_gcode("$H"), "busy");
+}
+
+// GET /api/file?path=/wos.json - raw file contents (the UI stores the last
+// work origin on the SD card and needs to read it back).
+static esp_err_t ui_file_read_handler (httpd_req_t *req)
+{
+    char path[64] = "";
+    char buf[256];
+    vfs_file_t *file;
+    size_t len;
+    esp_err_t res = ESP_OK;
+
+    if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/')
+        return ui_ok(req, false, "bad path");
+
+    if((file = vfs_open(path, "r")) == NULL) {
+        httpd_resp_set_status(req, "404 Not Found");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"not found\"}");
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    while((len = vfs_read(buf, 1, sizeof(buf), file)) > 0) {
+        if((res = httpd_resp_send_chunk(req, buf, (ssize_t)len)) != ESP_OK)
+            break;
+    }
+
+    vfs_close(file);
+
+    return res == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : res;
 }
 
 static esp_err_t ui_files_handler (httpd_req_t *req)
@@ -813,6 +851,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
 #if N_AXIS > 3
              "\"a\":%.3f,"
 #endif
+             "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,"
@@ -822,6 +861,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
 #if N_AXIS > 3
              (double)ui_status.pos[3],
 #endif
+             (double)ui_status.mpos[X_AXIS], (double)ui_status.mpos[Y_AXIS], (double)ui_status.mpos[Z_AXIS],
              (unsigned)ui_status.limits,
              (unsigned)ui_limits_seen,
              (unsigned)ui_status.homed,
@@ -933,6 +973,7 @@ static void ui_start (void *arg)
         { .uri = "/api/zero",      .method = HTTP_GET,    .handler = ui_zero_handler },
         { .uri = "/api/home",      .method = HTTP_GET,    .handler = ui_home_handler },
         { .uri = "/api/files",     .method = HTTP_GET,    .handler = ui_files_handler },
+        { .uri = "/api/file",      .method = HTTP_GET,    .handler = ui_file_read_handler },
         { .uri = "/api/files",     .method = HTTP_POST,   .handler = ui_files_upload_handler },
         { .uri = "/api/files",     .method = HTTP_DELETE, .handler = ui_files_delete_handler },
         { .uri = "/api/settings",   .method = HTTP_GET,     .handler = ui_settings_handler },
