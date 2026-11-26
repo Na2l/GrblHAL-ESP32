@@ -195,6 +195,7 @@ canvas{width:100%;height:220px;display:block}
    <button data-need-idle onclick="zero('xy')">Zero XY</button>
    <button data-need-idle onclick="zero('z')">Zero Z</button>
    <button class="d" onclick="rt('21')">Stop</button>
+   <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>
   </div>
   <div class="card" id="alarmbar" style="display:none;border-color:var(--err)">
    <h3 style="color:var(--err)">ALARM</h3>
@@ -205,31 +206,7 @@ canvas{width:100%;height:220px;display:block}
    </div>
   </div>
 
-  <div class="mover">
-   <div>
-    <div class="muted" style="text-align:center;margin-bottom:6px">XY</div>
-    <div class="jogpad">
-     <div></div><button data-jog="y:1"><span>↑</span></button><div></div>
-     <button data-jog="x:-1"><span>←</span></button>
-     <select id="xystep"><option>0.1</option><option selected>1</option><option>10</option><option>50</option></select>
-     <button data-jog="x:1"><span>→</span></button>
-     <div></div><button data-jog="y:-1"><span>↓</span></button><div></div>
-    </div>
-   </div>
-   <div>
-    <div class="muted" style="text-align:center;margin-bottom:6px">Z</div>
-    <div class="zcol">
-     <button data-jog="z:1">Z +</button>
-     <select id="zstep"><option>0.01</option><option>0.05</option><option selected>0.1</option><option>0.5</option><option>1</option></select>
-     <button data-jog="z:-1">Z −</button>
-    </div>
-   </div>
-  </div>
-  <div class="row" style="padding:0 0 10px">
-   <label class="small">XY feed (mm/min) <input type="text" id="xyfeed" value="800" style="width:90px"></label>
-   <label class="small">Z feed (mm/min) <input type="text" id="zfeed" value="300" style="width:90px"></label>
-   <span class="small">used for jogging · saved in this browser</span>
-  </div>
+  <div id="mvjog"></div>
 
   <div class="card"><h3>Spindle / coolant</h3>
    <div class="row">
@@ -1706,44 +1683,87 @@ const ICO = {
   play:   '<path d="M8 5l11 7-11 7z"/>',
   target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>'
 };
+
+// Shared jog pad - the Move page layout (XY cross + Z column with their own
+// step selects), so every page that jogs uses the same control and the same
+// hold-to-repeat behaviour. `which` is 'xy', 'z' or 'xyz'.
+function jogTemplateHTML (pfx, which) {
+  const xy = which !== 'z', z = which !== 'xy';
+  let html = '<div class="mover"' + (which === 'xyz' ? '' : ' style="justify-content:flex-start"') + '>';
+  if (xy) {
+    html += `<div><div class="muted" style="text-align:center;margin-bottom:6px">XY</div>
+      <div class="jogpad">
+       <div></div><button data-jogp="${pfx}|y|1"><span>↑</span></button><div></div>
+       <button data-jogp="${pfx}|x|-1"><span>←</span></button>
+       <select id="${pfx}-xystep"><option>0.1</option><option selected>1</option><option>10</option><option>50</option></select>
+       <button data-jogp="${pfx}|x|1"><span>→</span></button>
+       <div></div><button data-jogp="${pfx}|y|-1"><span>↓</span></button><div></div>
+      </div></div>`;
+  }
+  if (z) {
+    html += `<div><div class="muted" style="text-align:center;margin-bottom:6px">Z</div>
+      <div class="zcol">
+       <button data-jogp="${pfx}|z|1">Z +</button>
+       <select id="${pfx}-zstep"><option>0.01</option><option>0.05</option><option selected>0.1</option><option>0.5</option><option>1</option></select>
+       <button data-jogp="${pfx}|z|-1">Z −</button>
+      </div></div>`;
+  }
+  html += '</div><div class="row" style="padding:0 0 10px">';
+  if (xy) html += `<label class="small">XY feed (mm/min) <input type="text" size="6" data-feed="xy" id="${pfx}-xyfeed" value="800"></label>`;
+  if (z) html += `<label class="small">Z feed (mm/min) <input type="text" size="6" data-feed="z" id="${pfx}-zfeed" value="300"></label>`;
+  html += '<span class="small">used for jogging · saved in this browser</span></div>';
+  return html;
+}
+
+function bindJogTemplate (pfx) {
+  document.querySelectorAll(`[data-jogp^="${pfx}|"]`).forEach(btn => {
+    if (btn.dataset.boundp) return;
+    btn.dataset.boundp = '1';
+    const p = btn.dataset.jogp.split('|');
+    const axis = p[1], dir = parseFloat(p[2]);
+    let timer = null, active = false;
+
+    const fire = () => {
+      const stepEl = $(`#${pfx}-${axis === 'z' ? 'zstep' : 'xystep'}`);
+      const step = stepEl ? parseFloat(stepEl.value) : 1;
+      const feed = feedVal(`${pfx}-${axis === 'z' ? 'zfeed' : 'xyfeed'}`, axis === 'z' ? 300 : 800);
+      api(`/api/jog?axis=${axis}&d=${(dir * step).toFixed(3)}&feed=${feed}`);
+    };
+    const start = e => {
+      e.preventDefault();
+      if (active) return;
+      active = true;
+      fire();
+      const stepEl = $(`#${pfx}-${axis === 'z' ? 'zstep' : 'xystep'}`);
+      const step = stepEl ? parseFloat(stepEl.value) : 1;
+      if (step <= 1) timer = setInterval(fire, 200);     // continuous for fine steps
+    };
+    const stop = () => { active = false; if (timer) { clearInterval(timer); timer = null; } };
+
+    btn.addEventListener('pointerdown', start);
+    ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, stop));
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  });
+  document.querySelectorAll(`[id^="${pfx}-"][data-feed]`).forEach(el => {
+    el.value = localStorage.getItem(el.dataset.feed + 'feed') || el.value;
+    el.addEventListener('change', () => {
+      try { localStorage.setItem(el.dataset.feed + 'feed', el.value); } catch (e) {}
+    });
+  });
+}
+
+// Emergency stop: soft reset. Stops motion immediately; the machine loses its
+// position, so it must be homed again afterwards.
+function haltNow () { rt('18'); }
+
+function haltHTML () {
+  return `<button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>`;
+}
+
 function ico (name) {
   return '<svg class="btnico" viewBox="0 0 24 24" aria-hidden="true">' + (ICO[name] || '') + '</svg>';
 }
 
-
-// Shared jog pad (wizard steps, and reusable by any page): hold-to-repeat,
-// own step/feed, disabled while the machine is not idle.
-function jogPadHTML (pfx) {
-  const axis = a => `<div class="joggrp"><span class="muted">${a.toUpperCase()}</span>
-     <button data-jog2="${pfx}|${a}|-1" data-need-idle>−</button>
-     <button data-jog2="${pfx}|${a}|1" data-need-idle>+</button></div>`;
-  return `<div class="card"><h3>Jog</h3>
-    <div class="jogrow">${axis('x')}${axis('y')}${axis('z')}
-      <div class="joggrp"><span class="muted">step</span>
-        <select id="${pfx}-step"><option>0.1</option><option selected>1</option><option>10</option></select></div>
-      <div class="joggrp"><span class="muted">feed</span>
-        <input id="${pfx}-feed" value="300" size="4"></div>
-    </div>
-    <div class="small muted" style="margin-top:8px">Hold a button to keep moving.</div></div>`;
-}
-
-function bindJogPad (pfx) {
-  document.querySelectorAll(`[data-jog2^="${pfx}|"]`).forEach(btn => {
-    if (btn.dataset.bound2) return;
-    btn.dataset.bound2 = '1';
-    const parts = btn.dataset.jog2.split('|');
-    const axis = parts[1], dir = parseFloat(parts[2]);
-    const fire = () => {
-      const step = parseFloat($('#' + pfx + '-step').value) || 1;
-      const feed = parseFloat($('#' + pfx + '-feed').value) || 300;
-      api(`/api/jog?axis=${axis}&d=${(dir * step).toFixed(3)}&feed=${feed}`);
-    };
-    let timer = null;
-    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
-    btn.addEventListener('pointerdown', e => { e.preventDefault(); fire(); timer = setInterval(fire, 150); });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
-  });
-}
 
 function wizStepCard (title, done, text, buttons) {
   return `<div class="card"><h3>${title}${done ? ' ✓' : ''}</h3>
@@ -1764,17 +1784,17 @@ function wizHomeStep () {
 function wizXYStep () {
   $('#wizbody').innerHTML = wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
-    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>`) +
-    jogPadHTML('wizxy');
-  bindJogPad('wizxy');
+    `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>` + haltHTML())
+    + jogTemplateHTML('wizxy', 'xy');
+  bindJogTemplate('wizxy');
 }
 
 function wizJogZStep () {
   $('#wizbody').innerHTML = wizStepCard('Jog Z near the surface', false,
     'Move the tool down until it is a few millimetres above the copper. Do not touch the board yet - ' +
-    'the next step probes it slowly.',
-    '') + jogPadHTML('wizzjog');
-  bindJogPad('wizzjog');
+    'the next step probes it slowly.', haltHTML())
+    + jogTemplateHTML('wizz', 'z');
+  bindJogTemplate('wizz');
 }
 
 function wizProbeStep () {
@@ -2427,9 +2447,12 @@ async function fwUpload() {
 { const r = parseRoute(); CURRENT_ROUTE = routeKey(r.name, r.from); showPage(r.name, r.from); }
 loadInfo();
 checkSetup();
+$('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
+bindJogTemplate('mv');
 setTimeout(wosLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
 <div id="busyoverlay">
-  <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span></div></div>
+  <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span>
+    <button class="d" style="margin-left:14px" onclick="haltNow()">■ HALT</button></div></div>
 </body></html>
