@@ -8,6 +8,8 @@
     M300 S<Hz> P<ms>     play one note, blocking for its duration (Marlin-like)
     $A1 .. $A4           play alarm tune 1..4 (test, no machine state needed)
     $A0                  mute beeps            $A9  unmute  (reports the state)
+    $A5                  replay the startup jingle (BUZZER_STARTUP_TUNE also
+                        plays it ~2 s after boot)
 
   The alarm and status hooks run in the grbl task where blocking is not allowed,
   so tunes are played asynchronously: a delayed task starts the next note after
@@ -56,6 +58,15 @@ static const beep_note_t tune_hard_limit[] = { { 2200, 70 }, { 0, 45 }, { 2200, 
 static const beep_note_t tune_soft_limit[] = { {  600, 160 }, { 0, 80 }, {  600, 160 } };
 static const beep_note_t tune_homing[]     = { { 1200, 110 }, { 900, 110 }, { 600, 180 } };
 static const beep_note_t tune_error[]      = { { 1600, 70 } };
+
+// Startup jingle (the two-tone melody from the UI tests): 700/1400 Hz pairs,
+// 150 ms each with short gaps and a longer break in the middle.
+static const beep_note_t tune_startup[] = {
+    {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 50 },
+    {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 300 },
+    {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 50 },
+    {  700, 150 }, { 0, 50 }, { 1400, 150 }
+};
 
 #define TUNE_LEN(t) (sizeof(t) / sizeof(beep_note_t))
 
@@ -261,6 +272,7 @@ static status_code_t beep_sys_command (sys_state_t state, char *line)
         case '2': tune = tune_soft_limit; len = TUNE_LEN(tune_soft_limit); break;
         case '3': tune = tune_homing;     len = TUNE_LEN(tune_homing); break;
         case '4': tune = tune_error;      len = TUNE_LEN(tune_error); break;
+        case '5': tune = tune_startup;    len = TUNE_LEN(tune_startup); break;
         default:
             return beep_prev_sys ? beep_prev_sys(state, line) : Status_Unhandled;
     }
@@ -270,6 +282,14 @@ static status_code_t beep_sys_command (sys_state_t state, char *line)
     report_message(msg, Message_Info);
 
     return Status_OK;
+}
+
+// ---- startup tune --------------------------------------------------------
+
+static void beep_startup_play (void *data)
+{
+    if(!beeps_muted && !beep_busy())
+        beep_play(tune_startup, TUNE_LEN(tune_startup));
 }
 
 // ---- init ----------------------------------------------------------------
@@ -290,6 +310,12 @@ void beep_init (void)
 
     beep_prev_sys = grbl.on_unknown_sys_command;
     grbl.on_unknown_sys_command = beep_sys_command;
+
+#if BUZZER_STARTUP_TUNE
+    // A couple of seconds after boot, so it does not fight the startup messages
+    // or an alarm that is raised while initialising.
+    task_add_delayed(beep_startup_play, NULL, 2000);
+#endif
 }
 
 #endif // BUZZER_ENABLE
