@@ -392,6 +392,7 @@ canvas{width:100%;height:220px;display:block}
  <!-- CONSOLE -->
  <section class="page" id="p-console">
   <h2>Console</h2>
+  <div id="consolectx" style="margin-bottom:8px"></div>
   <pre class="term" id="term"></pre>
   <div class="row"><input type="text" id="cmd" placeholder="$ command or G-code" style="flex:1" onkeydown="cmdKey(event)" autocomplete="off" spellcheck="false"><button class="p" onclick="sendCmd()">Send</button></div>
   <div class="row" style="margin-top:8px"><button onclick="rt('21')">Hold</button><button onclick="rt('7e')">Resume</button><button onclick="rt('18')">Reset</button><button onclick="cmdLine('$X')">Unlock</button></div>
@@ -459,6 +460,9 @@ canvas{width:100%;height:220px;display:block}
   <div class="card"><h3>About</h3><div id="about" class="small">loading…</div></div>
  </section>
 
+<template id="tpl-consolecmds"><div class="card"><h3>Quick commands</h3>
+ <div class="small muted" style="margin-bottom:6px">Queries run immediately; anything that moves, zeroes or unlocks is only put in the box.</div>
+ <div class="row" id="consolecmds" style="flex-wrap:wrap;gap:6px"></div></div></template>
 <template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
  <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
  <div class="small muted" id="boardviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div></template>
@@ -2659,6 +2663,7 @@ function showPage(name, from) {
   el.classList.add('on');
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.p === name || ((name.startsWith('wizard-') || name === 'heightmap') && a.dataset.p === 'wizards')));
   if (name === 'files') { filesLoad(); sdMount(); }
+  if (name === 'console') { mountCard('consolecmds', 'consolectx'); consoleCmdsRender(); }
   if (name === 'heightmap') { hmLoad(); }
   if (name === 'wizard-pcb') wizRender();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
@@ -3230,6 +3235,39 @@ function splitCommands (line) {
     else { out[out.length - 1].text += ' ' + tok; if (/^[GM]\d/i.test(tok)) out[out.length - 1].words++; }
   }
   return out.map(c => c.text);
+}
+
+// label, command, and whether it is safe to run on a click
+const CONSOLE_CMDS = [
+  { t: 'POS',   c: '?',                  send: true,  h: 'Report the machine position (the DRO already shows it)' },
+  { t: 'OFFS',  c: '$#',                 send: true,  h: '$# - offsets, probe and home position' },
+  { t: 'GSTATE',c: '$G',                 send: true,  h: '$G - parser state (modal groups)' },
+  { t: 'SET',   c: '$$',                 send: true,  h: '$$ - all settings' },
+  { t: 'INFO',  c: '$I',                 send: true,  h: '$I - firmware build info' },
+  { t: 'LIM?',  c: '$HSS',               send: true,  h: '$HSS - homing/limit switch state' },
+  { t: 'HOME',  c: '$H',                 send: false, h: '$H - home all axes (press Enter to run)' },
+  { t: 'UNLOCK',c: '$X',                 send: false, h: '$X - clear an alarm (press Enter)' },
+  { t: 'Z0',    c: 'G10 L20 P1 Z0',      send: false, h: 'zero Z at the current position' },
+  { t: 'XY0',   c: 'G10 L20 P1 X0 Y0',   send: false, h: 'zero X and Y at the current position' },
+  { t: 'M5',    c: 'M5',                 send: false, h: 'spindle off' }
+];
+
+function consoleCmdsRender () {
+  const box = $('#consolecmds');
+  if (!box) return;
+  box.innerHTML = CONSOLE_CMDS.map((k, i) =>
+    `<button class="mini" data-i="${i}" title="${k.h}">${k.t}</button>`).join('');
+  box.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const k = CONSOLE_CMDS[+b.dataset.i];
+    if (k.send) {
+      TERM += '> ' + k.c + '\n';
+      const t = $('#term'); t.textContent = TERM; t.scrollTop = t.scrollHeight;
+      cmdLine(k.c);
+    } else {
+      const el = $('#cmd');
+      if (el) { el.value = k.c; el.focus(); }
+    }
+  });
 }
 
 async function sendCmd() {

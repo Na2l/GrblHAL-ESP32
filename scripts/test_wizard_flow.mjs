@@ -428,6 +428,21 @@ await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].cli
 await page.waitForTimeout(800);
 check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 
+// ---- console quick commands ---------------------------------------------
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(600);
+check('console offers quick commands', (await page.evaluate(() => document.querySelectorAll('#consolecmds button').length)) >= 8);
+sent.length = 0;
+await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].find(b => b.textContent === 'OFFS').click());
+await page.waitForTimeout(500);
+check('a query runs immediately', sent.includes('$#'), JSON.stringify(sent));
+sent.length = 0;
+await page.fill('#cmd', '');
+await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].find(b => b.textContent === 'HOME').click());
+await page.waitForTimeout(400);
+check('a state-changing command only fills the box',
+  (await page.inputValue('#cmd')) === '$H' && !sent.includes('$H'), JSON.stringify(sent));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -769,6 +784,21 @@ check('every file/folder row offers a delete button',
 await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].click());
 await page.waitForTimeout(800);
 check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+
+// ---- console quick commands ---------------------------------------------
+await page.evaluate(() => go('console'));
+await page.waitForTimeout(600);
+check('console offers quick commands', (await page.evaluate(() => document.querySelectorAll('#consolecmds button').length)) >= 8);
+sent.length = 0;
+await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].find(b => b.textContent === 'OFFS').click());
+await page.waitForTimeout(500);
+check('a query runs immediately', sent.includes('$#'), JSON.stringify(sent));
+sent.length = 0;
+await page.fill('#cmd', '');
+await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].find(b => b.textContent === 'HOME').click());
+await page.waitForTimeout(400);
+check('a state-changing command only fills the box',
+  (await page.inputValue('#cmd')) === '$H' && !sent.includes('$H'), JSON.stringify(sent));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
