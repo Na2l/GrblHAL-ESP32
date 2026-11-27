@@ -52,6 +52,7 @@
 // (most of them, on a real PCB) found no contact and drove the tool 25 mm into
 // the board.
 #define HEIGHTMAP_PROBE_TRAVEL_MM 2.0f     // max probe travel below start Z (mm)
+#define HEIGHTMAP_PROBE_DEPTH_MM  1.0f     // how far below the surface (Z0) to probe
 #endif
 #ifndef HEIGHTMAP_RETRACT_MM
 #define HEIGHTMAP_RETRACT_MM 2.0f          // retract/clearance above surface (mm)
@@ -154,7 +155,10 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     return true;
 }
 
-// Probe toward -Z by HEIGHTMAP_PROBE_TRAVEL_MM from the current position.
+// Probe toward -Z from the clearance height down to just below the surface (Z0).
+// The target is derived from Z0, not from the current Z: after the Probe Z step the
+// head sits 5 mm up, and a fixed travel from there either misses the board or, with
+// a long travel, drives into it.
 // On success stores the machine Z of the touched surface in *machine_z.
 static gc_probe_t hm_last_probe = GCProbe_Found;
 
@@ -170,7 +174,10 @@ static bool hm_probe_z (float *machine_z)
     memcpy(target, work, sizeof(target));
     for(uint_fast8_t i = 0; i < N_AXIS; i++)
         target[i] += gc_get_offset(i, false);      // work -> machine for mc_probe_cycle()
-    target[Z_AXIS] -= HEIGHTMAP_PROBE_TRAVEL_MM;
+    // Descend to 1 mm below the nominal surface (work Z0); the probe stops at
+    // contact before that. From the 2 mm clearance this is a 3 mm move - bounded,
+    // and independent of where Z happens to be when the run starts.
+    target[Z_AXIS] = (-gc_get_offset(Z_AXIS, false) - HEIGHTMAP_PROBE_DEPTH_MM) + gc_get_offset(Z_AXIS, false);
 
     hm_plan_data(&plan, HEIGHTMAP_PROBE_FEED_MMPM, false);
 
@@ -344,7 +351,8 @@ static void hm_start_probe (void)
     hm_report_msg("HM: probing started", Message_Info);
 
     // Lift to a safe height before traversing to the first point.
-    if(!hm_move_to(x0, y0, gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
+    const float surface_z = -gc_get_offset(Z_AXIS, false);   // work Z0
+    if(!hm_move_to(x0, y0, surface_z + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
         why = "retract move rejected";
         goto failed;
     }
@@ -377,11 +385,11 @@ static void hm_start_probe (void)
 
             // Retract after each point so the next traverse is above the surface.
             {
-                float retract_z = gc_state.position[Z_AXIS] + HEIGHTMAP_RETRACT_MM;
-                float surface_z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm
+                float retract_z = surface_z + HEIGHTMAP_RETRACT_MM;
+                float measured_z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm
                                   - gc_get_offset(Z_AXIS, false);
-                if(retract_z < surface_z + HEIGHTMAP_RETRACT_MM)
-                    retract_z = surface_z + HEIGHTMAP_RETRACT_MM;
+                if(retract_z < measured_z + HEIGHTMAP_RETRACT_MM)
+                    retract_z = measured_z + HEIGHTMAP_RETRACT_MM;
                 if(!hm_move_to(gc_state.position[X_AXIS], gc_state.position[Y_AXIS], retract_z, true, 0.0f)) {
                     why = "retract after point rejected";
                     goto failed;
