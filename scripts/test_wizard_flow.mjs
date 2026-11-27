@@ -145,6 +145,7 @@ const waitHeading = async (want, ms = 4000) => {
 };
 
 await page.goto(`${BASE}/#/wizard-pcb`, { waitUntil: 'domcontentloaded' });
+await page.reload({ waitUntil: 'domcontentloaded' });   // drop any wrapper a previous check installed
 await page.waitForTimeout(1200);
 
 // -- page 1: project -------------------------------------------------------
@@ -272,8 +273,9 @@ await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
     return !!b && getComputedStyle(b).display !== 'none'; }));
-check('HALT is hidden while the machine is idle',
-  await page.evaluate(() => { const h = document.getElementById('wizhalt'); return !h || getComputedStyle(h).display === 'none'; }));
+check('HALT keeps its space while idle (visibility, not display)',
+  await page.evaluate(() => { const h = document.getElementById('wizhalt');
+    return !h || getComputedStyle(h).visibility === 'hidden'; }));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
@@ -358,7 +360,7 @@ check('probe area: top side uses the top file', topBox && topBox.miny === -10 &&
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
 check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';
@@ -519,32 +521,32 @@ check('page 7 is Heightmap', await waitHeading('Probe the PCB surface'), await h
 check('page 7: Skip offered', (await footer()).skipShown);
 await page.click('#wizskip');
 
-check('page 8 is Flip', await waitHeading('Flip the board'), await heading());
-check('page 8: Continue blocked until the board is flipped', (await footer()).nextDisabled);
+check('page 8 is Run', await waitHeading('Run'), await heading());
+check('page 8: Continue available (run is a placeholder)', !(await footer()).nextDisabled);
 sent.length = 0;
+await page.click('#wiznext');                              // Run -> Flip
+await page.waitForTimeout(600);
+check('page 9 is Flip', await waitHeading('Flip the board'), await heading());
+check('page 9: Continue blocked until the board is flipped', (await footer()).nextDisabled);
 await page.click('#wizbody button.p');                     // "Board is flipped"
 await page.waitForTimeout(600);
-check('page 8: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
+check('page 9: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
 await page.evaluate(() => { WIZ.done.z = true; wizRender(); });   // re-zeroed on the flipped side
-check('page 8: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
+check('page 9: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
 await page.click('#wiznext');
-check('page 9 is Run', await waitHeading('Run'), await heading());
-check('page 9: Start job disabled (streaming is P2)', (await footer()).nextDisabled);
-check('page 9: label is Start job', (await footer()).nextLabel.includes('Start job'), (await footer()).nextLabel);
+check('after the flip the wizard returns to the heightmap for side 2',
+  await waitHeading('Probe the PCB surface'), await heading());
 
 // -- walk back ------------------------------------------------------------
 // Run is the end: no Back there, only Cancel.
-check('Run page has no Back (only Cancel)',
-  await page.evaluate(() => getComputedStyle(document.getElementById('wizback')).display === 'none'));
-await page.evaluate(() => { WIZ.step = 8; wizRender(); });   // jump back to Flip for the rest
-await page.waitForTimeout(400);
-check('Flip page reached (Back disabled on Run, so jump)', (await heading()).includes('Flip'), await heading());
+await page.click('#wizback');                                // Heightmap (side 2) -> Flatten
+await page.waitForTimeout(600);
+check('Back from the heightmap returns to Flatten', (await page.evaluate(() => WIZ.step)) === 6,
+  'step ' + await page.evaluate(() => WIZ.step));
 await page.click('#wizback');
-check('Back from Flip returns to Heightmap', await waitHeading('Probe the PCB surface'), await heading());
-await page.click('#wizback');
-check('Back from Heightmap returns to Flatten', await waitHeading('Flatten the spoil board'), await heading());
-await page.click('#wizback');
-check('Back from Flatten returns to Probe Z', await waitHeading('Probe Z'), await heading());
+await page.waitForTimeout(600);
+check('Back from Flatten returns to Probe Z', (await page.evaluate(() => WIZ.step)) === 5,
+  'step ' + await page.evaluate(() => WIZ.step));
 
 // -- heightmap path: Continue probes the design area ----------------------
 await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; wizRender(); });
@@ -674,8 +676,9 @@ await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
     return !!b && getComputedStyle(b).display !== 'none'; }));
-check('HALT is hidden while the machine is idle',
-  await page.evaluate(() => { const h = document.getElementById('wizhalt'); return !h || getComputedStyle(h).display === 'none'; }));
+check('HALT keeps its space while idle (visibility, not display)',
+  await page.evaluate(() => { const h = document.getElementById('wizhalt');
+    return !h || getComputedStyle(h).visibility === 'hidden'; }));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
@@ -760,7 +763,7 @@ check('probe area: top side uses the top file', topBox && topBox.miny === -10 &&
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
 check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';

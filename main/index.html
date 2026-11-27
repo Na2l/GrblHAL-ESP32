@@ -2039,6 +2039,7 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
+  const k = k0 * z.k;                       // mm -> device pixels, zoom included
   const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
   const flipY = boardFlipY();
   const py = v => {
