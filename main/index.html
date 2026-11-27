@@ -2053,9 +2053,14 @@ function paintLayers (canvas, layers, marks) {
     ctx.setLineDash([]);
   }
 
+  // Before X0 Y0 is established the job is only a shadow of where it will be cut;
+  // once zeroed it is drawn solid.
+  const ghost = !!(marks && marks.ghost);
+
   for (const l of layers) {
+    const col = ghost ? 'rgba(150,163,178,0.55)' : l.color;
     if (l.holes && l.holes.length) {          // drills: show the holes themselves
-      ctx.fillStyle = l.color;
+      ctx.fillStyle = col;
       for (const [hx, hy] of l.holes) {
         ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill();
       }
@@ -2068,7 +2073,7 @@ function paintLayers (canvas, layers, marks) {
     for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
     ctx.stroke();
 
-    ctx.strokeStyle = l.color;
+    ctx.strokeStyle = col;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
@@ -2133,7 +2138,7 @@ function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
   if (c && c.__layers) paintLayers(c, c.__layers,
     { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
-      machine: {x: S.mx, y: S.my}, bed: bedRect() });
+      machine: {x: S.mx, y: S.my}, bed: bedRect(), ghost: !WIZ.done.xy });
 }
 
 // Machine envelope, in WORK coordinates: machine travel is 0..-300 / 0..-180,
@@ -2248,7 +2253,8 @@ async function wizPreviewLayers () {
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
   const board = await boardRectFor(WIZ.project);
-  paintLayers(canvas, layers, { board, bed: bedRect(), pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
+  paintLayers(canvas, layers, { board, bed: bedRect(), ghost: !WIZ.done.xy,
+                                pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
@@ -2527,7 +2533,7 @@ async function wizXYPreview () {
     const board = await boardRectFor(WIZ.project);
     paintLayers(canvas, canvas.__layers || [],
       { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
-        machine: {x: S.mx, y: S.my}, board, bed: bedRect() });
+        machine: {x: S.mx, y: S.my}, board, bed: bedRect(), ghost: !WIZ.done.xy });
     if (info) {
       const b = canvas.__tp;
       info.textContent = `${f.n} · ${(b.maxx - b.minx).toFixed(1)} × ${(b.maxy - b.miny).toFixed(1)} mm · `
@@ -3432,7 +3438,8 @@ async function filesPreview () {
   }
   if (token !== PREVIEW_TOKEN) return;
   const board = await boardRectFor(FILES_CURRENT || '');
-  paintLayers(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(),
+  const zeroed = Math.abs(S.mx - S.x) > 0.05 || Math.abs(S.my - S.y) > 0.05;
+  paintLayers(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(), ghost: !zeroed,
                                 head:{x:S.mx,y:S.my}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = layers.length
     ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'
