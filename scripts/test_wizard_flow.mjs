@@ -385,12 +385,17 @@ check('Continue on the XY step sets the zero itself',
 // ---- XY step: board view with the WCS target and the head -----------------
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(1500);
-check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp),
-  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp));
+check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
+check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),
+  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp));
+await page.evaluate(() => { WIZ.step = 1; wizRender(); });
+await page.waitForTimeout(1200);          // wizStep1 loads the folder list first
+check('project step uses the same canvas template',
+  await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
 check('board view stays in the browser (no extra controller call)',
-  !(await page.evaluate(() => (document.getElementById('wizxyviewinfo') || {}).textContent || '')).includes('Cannot draw'));
+  !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
@@ -693,12 +698,17 @@ check('Continue on the XY step sets the zero itself',
 // ---- XY step: board view with the WCS target and the head -----------------
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(1500);
-check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp),
-  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp));
+check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
+check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),
+  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp));
+await page.evaluate(() => { WIZ.step = 1; wizRender(); });
+await page.waitForTimeout(1200);          // wizStep1 loads the folder list first
+check('project step uses the same canvas template',
+  await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
 check('board view stays in the browser (no extra controller call)',
-  !(await page.evaluate(() => (document.getElementById('wizxyviewinfo') || {}).textContent || '')).includes('Cannot draw'));
+  !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

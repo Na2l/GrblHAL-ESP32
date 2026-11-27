@@ -452,6 +452,9 @@ canvas{width:100%;height:220px;display:block}
   <div class="card"><h3>About</h3><div id="about" class="small">loading…</div></div>
  </section>
 
+<template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
+ <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+ <div class="small muted" id="boardviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div></template>
 <template id="tpl-limits"><div class="card"><h3>Limit switches <button class="iBtn" onclick="showHelp('limits')">ⓘ</button></h3>
    <div class="small">Per axis: <b>Live</b> = switch state right now · <b>Seen</b> = latched (a quick tap can't be missed) · <b>Invert</b> = the $5 polarity toggle (this is NOT the live state).</div>
    <div style="margin-top:10px">
@@ -1692,15 +1695,12 @@ async function wizStep1 () {
     <div class="card"><h3>SD card</h3>
       <div class="tree" id="wiztree">${tree || '<div class="small muted">No folders on the card.</div>'}</div>
       <div class="row" style="margin-top:10px"><button onclick="go('files')">Open Files</button></div></div>
-    <div class="card"><h3>${WIZ.project ? 'Preview /' + WIZ.project : 'Preview'}</h3>
-      <div style="position:relative">
-        <canvas id="wizpreview" width="560" height="360" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
-        <div id="wizspin" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none">
-          <span class="spin big"></span></div>
-      </div>
-      <div class="small muted" id="wizpreviewinfo"></div></div>
+    <div style="position:relative"><div id="wiz-slot-board"></div>
+      <div id="wizspin" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none">
+        <span class="spin big"></span></div></div>
    </div>`;
 
+  mountCard('boardview', 'wiz-slot-board');
   const top = files.find(n => n.toLowerCase().startsWith('top')) || files[0];
   if (top) wizPreview(WIZ.project, top);
 
@@ -1898,12 +1898,12 @@ function drawToolpathPaint (canvas, marks) {
 
 // Live head marker: the poll already has the position, so this is one repaint.
 function paintBoardMarkers () {
-  const c = document.getElementById('wizxyview');
+  const c = document.getElementById('boardcanvas');
   if (c && c.__tp) drawToolpathPaint(c, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
 }
 
 async function wizPreview (folder, file) {
-  const canvas = $('#wizpreview'), label = $('#wizpreviewinfo'), spin = $('#wizspin');
+  const canvas = $('#boardcanvas'), label = $('#boardviewinfo'), spin = $('#wizspin');
   if (!canvas) return;
   if (spin) spin.style.display = '';
   if (label) label.textContent = 'Loading ' + file + '...';
@@ -2147,9 +2147,9 @@ async function wizTraceBoundary () {
 // The board drawing on the XY step: the copper of the side that is mounted, from
 // the file already on the card, plus the origin target and the live head.
 async function wizXYPreview () {
-  const canvas = document.getElementById('wizxyview');
+  const canvas = document.getElementById('boardcanvas');
   if (!canvas || !WIZ.project) return;
-  const info = document.getElementById('wizxyviewinfo');
+  const info = document.getElementById('boardviewinfo');
   const side = WIZ.flipped ? 'bottom' : 'top';
   if (info) info.textContent = 'Loading the board...';
   try {
@@ -2177,12 +2177,10 @@ function wizXYStep () {
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
      <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
     + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
-    + `<div class="card"><h3>Board and origin</h3>
-        <canvas id="wizxyview" width="560" height="300"
-                style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
-        <div class="small muted" id="wizxyviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div>
+    + `<div id="wiz-slot-board"></div>
        <div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>`;
   bindJogTemplate('wizxy');
+  mountCard('boardview', 'wiz-slot-board');
   wizXYPreview();
 }
 
