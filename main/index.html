@@ -2026,13 +2026,18 @@ function paintBoardMarkers () {
 // work = machine - offset. Everything is drawn inside this frame, so the board's
 // place on the bed is visible instead of floating in an empty canvas.
 let TRAVEL = null;
-async function travelLoad () {
-  try {
-    const st = await api('/api/settings');
-    const t = {};
-    st.axes.forEach(a => { t[a.letter] = a.travel; });
-    TRAVEL = t;
-  } catch (e) {}
+async function travelLoad (tries) {
+  for (let i = 0; i < (tries || 4); i++) {
+    try {
+      const st = await api('/api/settings');
+      if (st && Array.isArray(st.axes)) {
+        const t = {};
+        st.axes.forEach(a => { t[a.letter] = a.travel; });
+        if (Object.keys(t).length) { TRAVEL = t; return; }
+      }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 600));
+  }
 }
 
 // The machine envelope in MACHINE coordinates - the frame everything is drawn in.
@@ -2111,6 +2116,7 @@ function wizToggleFile (name) {
 }
 
 async function wizPreviewLayers () {
+  if (!TRAVEL) await travelLoad();
   const canvas = document.getElementById('boardcanvas');
   const info = document.getElementById('boardviewinfo');
   if (!canvas) return;
@@ -3237,6 +3243,7 @@ function fileRow (folder, f, indented) {
 
 async function filesPreview () {
   const token = ++PREVIEW_TOKEN;
+  if (!TRAVEL) await travelLoad();
   const slot = $('#files-slot-board');
   if (!slot) return;
   mountCard('boardview', 'files-slot-board');
