@@ -455,6 +455,36 @@ canvas{width:100%;height:220px;display:block}
   <div class="card"><h3>About</h3><div id="about" class="small">loading…</div></div>
  </section>
 
+<template id="tpl-originmap"><div class="card"><h3>Where X0 Y0 goes</h3>
+ <svg viewBox="0 0 380 250" style="width:100%;height:auto" font-family="system-ui,sans-serif">
+  <rect x="30" y="20" width="300" height="180" fill="#111b26" stroke="#3a4653"/>
+  <text x="36" y="36" fill="#8b98a5" font-size="9">machine bed 300 × 180</text>
+
+  <rect x="126" y="85" width="78" height="70" fill="#16324d" stroke="#4f9cf9"/>
+  <text x="165" y="124" fill="#9fc7f5" font-size="9" text-anchor="middle">PCB</text>
+
+  <g stroke="#3ddc84" stroke-width="1.4" fill="none">
+    <circle cx="126" cy="155" r="5"/><line x1="116" y1="155" x2="136" y2="155"/><line x1="126" y1="145" x2="126" y2="165"/>
+  </g>
+  <text x="136" y="171" fill="#3ddc84" font-size="9">WCS X0 Y0</text>
+
+  <g stroke="#3ddc84" stroke-width="1.2" fill="#3ddc84">
+    <line x1="126" y1="155" x2="196" y2="155"/><polygon points="196,155 190,152 190,158"/>
+    <line x1="126" y1="155" x2="126" y2="92"/><polygon points="126,92 123,99 129,99"/>
+  </g>
+  <text x="200" y="158" fill="#3ddc84" font-size="9">+X</text>
+  <text x="130" y="90" fill="#3ddc84" font-size="9">+Y</text>
+
+  <circle cx="310" cy="20" r="3.5" fill="#ff5c5c"/>
+  <text x="306" y="14" fill="#ff8b8b" font-size="8" text-anchor="end">machine home</text>
+
+  <g fill="#ffd166"><circle cx="180" cy="224" r="7"/>
+   <path d="M180 231 L180 243 M180 235 L171 239 M180 235 L189 239 M180 243 L174 250 M180 243 L186 250"
+         stroke="#ffd166" stroke-width="2" fill="none" stroke-linecap="round"/></g>
+  <text x="192" y="228" fill="#ffd166" font-size="9">you (front of the machine)</text>
+ </svg>
+ <div class="small muted" style="margin-top:6px">Front-left = nearest you, on your left. +X runs right, +Y runs away.
+  Zero there and the copper sits where the file expects it.</div></div></template>
 <template id="tpl-consolecmds"><div id="consolecmds" style="display:inline-flex;flex-wrap:wrap;gap:6px"
  title="Queries run at once; commands that move, zero or unlock only fill the box"></div></template>
 <template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
@@ -2410,10 +2440,12 @@ function wizXYStep () {
     '+Y runs away from you, so the board then extends to the right and away.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
      <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
+    + `<div id="wiz-slot-origin" style="margin-top:10px"></div>`
     + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
     + `<div id="wiz-slot-board"></div>
        <div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>`;
   bindJogTemplate('wizxy');
+  mountCard('originmap', 'wiz-slot-origin');
   mountCard('boardview', 'wiz-slot-board');
   wizXYPreview();
 }
@@ -2562,6 +2594,7 @@ function wizFlipStep () {
     need ? `<button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>` : '') +
     `<div class="card"><h3>After flipping</h3>
       <div class="small">Home, zero X/Y on the same corner and probe Z again for this side.</div>
+      <div id="wiz-slot-origin" style="margin-top:10px"></div>
       <div class="row" style="margin-top:10px">
         <button onclick="WIZ.step=2;wizRender()">1. Home</button>
         <button onclick="WIZ.step=3;wizRender()">2. Zero XY</button>
@@ -2570,6 +2603,7 @@ function wizFlipStep () {
       </div>
       <div class="small" style="margin-top:8px">Flipped: <b>${WIZ.flipped ? 'yes' : 'no'}</b> · Z re-zeroed: <b>${WIZ.done.z ? 'yes' : 'no'}</b></div>
       ${done ? '<div class="small" style="color:var(--ok);margin-top:8px">Ready - Continue runs the bottom side.</div>' : ''}</div>`;
+  mountCard('originmap', 'wiz-slot-origin');
 }
 
 async function wizConfirmFlip () {
