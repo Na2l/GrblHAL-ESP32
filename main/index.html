@@ -1982,7 +1982,7 @@ async function loadLayers (folder, names, canvas) {
 function browserMarkup (o) {
   return `<div class="split">
     <div class="card"><h3 style="display:flex;align-items:center;gap:8px">${o.title}
-      ${o.trashId ? `<button id="${o.trashId}" class="mini" title="delete the ticked file(s) / empty folder(s)" disabled>🗑</button>` : ''}</h3>
+      ${o.trashId ? `<button id="${o.trashId}" class="mini" title="delete the ticked file(s) / folder(s) and their contents" disabled>🗑</button>` : ''}</h3>
       ${o.toolbar || ''}
       <div class="tree" id="${o.treeId}"><div class="small muted">loading…</div></div>
       ${o.footer || ''}</div>
@@ -3077,17 +3077,36 @@ function filesTrashState () {
   if (b) b.disabled = FILES_SELECTED.length === 0;
 }
 
+// Delete a path and, if it is a folder, everything inside it first: the card has
+// no recursive delete, so the browser walks the tree bottom-up and removes the
+// folder last (when it really is empty).
+async function deleteTree (path, failed) {
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent(path));
+    if (r && r.ok && Array.isArray(r.files)) {
+      for (const f of r.files)
+        await deleteTree(path.replace(/\/$/, '') + '/' + f.n, failed);
+    }
+  } catch (e) {}
+  const res = await api('/api/files?path=' + encodeURIComponent(path), {method:'DELETE'});
+  if (!res || !res.ok) failed.push(path + ' (' + ((res && res.msg) || 'failed') + ')');
+}
+
 async function filesDeleteSelected () {
   if (!FILES_SELECTED.length) return;
   const what = FILES_SELECTED.length === 1 ? FILES_SELECTED[0]
              : FILES_SELECTED.length + ' items';
-  if (!confirm('Delete ' + what + '?\n\nFolders are only removed when empty.')) return;
+  const inside = FILES_SELECTED.length === 1 && !/\.\w+$/.test(FILES_SELECTED[0])
+    ? '\n\nEverything inside it will be deleted as well.' : '';
+  if (!confirm('Delete ' + what + '?' + inside)) return;
+
+  const btn = document.getElementById('ftrash');
+  if (btn) { btn.disabled = true; btn.textContent = '…'; }
   const failed = [];
-  for (const path of FILES_SELECTED.slice()) {
-    const res = await api('/api/files?path=' + encodeURIComponent(path), {method:'DELETE'});
-    if (!res || !res.ok) failed.push(path + ' (' + ((res && res.msg) || 'failed') + ')');
-  }
+  for (const path of FILES_SELECTED.slice())
+    await deleteTree(path, failed);
   FILES_SELECTED.length = 0;
+  if (btn) btn.textContent = '🗑';
   if (failed.length) alert('Could not delete:\n' + failed.join('\n'));
   filesLoad();
 }

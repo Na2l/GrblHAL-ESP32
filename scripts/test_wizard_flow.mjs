@@ -434,6 +434,7 @@ check('ticking a row enables the trash', !(await page.evaluate(() => document.ge
 await page.evaluate(() => document.getElementById('ftrash').click());
 await page.waitForTimeout(800);
 check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+check('the prompt does not claim folders must be empty', !/must be empty/i.test(delMsg), delMsg);
 
 // ---- console quick commands ---------------------------------------------
 await page.evaluate(() => go('console'));
@@ -449,6 +450,26 @@ await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].
 await page.waitForTimeout(400);
 check('a state-changing command only fills the box',
   (await page.inputValue('#cmd')) === '$H' && !sent.includes('$H'), JSON.stringify(sent));
+
+// ---- folder delete removes the contents first ----------------------------
+await page.evaluate(() => {
+  window.__deleted = [];
+  const of = window.__origFetch || window.fetch;
+  window.fetch = function (u, o) {
+    if (o && o.method === 'DELETE') window.__deleted.push(decodeURIComponent(String(u).split('path=')[1] || ''));
+    return of.apply(this, arguments);
+  };
+});
+let confirmMsg = '';
+page.once('dialog', async d => { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); });
+await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
+await page.waitForTimeout(2500);
+const deleted = await page.evaluate(() => window.__deleted);
+check('deleting a folder removes its files first, the folder last',
+  deleted.length >= 2 && deleted[deleted.length - 1] === '/relay4' && deleted[0].startsWith('/relay4/'),
+  JSON.stringify(deleted));
+check('the folder prompt warns that its contents go too',
+  /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
@@ -796,6 +817,7 @@ check('ticking a row enables the trash', !(await page.evaluate(() => document.ge
 await page.evaluate(() => document.getElementById('ftrash').click());
 await page.waitForTimeout(800);
 check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+check('the prompt does not claim folders must be empty', !/must be empty/i.test(delMsg), delMsg);
 
 // ---- console quick commands ---------------------------------------------
 await page.evaluate(() => go('console'));
@@ -811,6 +833,26 @@ await page.evaluate(() => [...document.querySelectorAll('#consolecmds button')].
 await page.waitForTimeout(400);
 check('a state-changing command only fills the box',
   (await page.inputValue('#cmd')) === '$H' && !sent.includes('$H'), JSON.stringify(sent));
+
+// ---- folder delete removes the contents first ----------------------------
+await page.evaluate(() => {
+  window.__deleted = [];
+  const of = window.__origFetch || window.fetch;
+  window.fetch = function (u, o) {
+    if (o && o.method === 'DELETE') window.__deleted.push(decodeURIComponent(String(u).split('path=')[1] || ''));
+    return of.apply(this, arguments);
+  };
+});
+let confirmMsg = '';
+page.once('dialog', async d => { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); });
+await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
+await page.waitForTimeout(2500);
+const deleted = await page.evaluate(() => window.__deleted);
+check('deleting a folder removes its files first, the folder last',
+  deleted.length >= 2 && deleted[deleted.length - 1] === '/relay4' && deleted[0].startsWith('/relay4/'),
+  JSON.stringify(deleted));
+check('the folder prompt warns that its contents go too',
+  /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
