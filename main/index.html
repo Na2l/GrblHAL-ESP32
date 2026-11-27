@@ -271,16 +271,7 @@ canvas{width:100%;height:220px;display:block}
    <input type="file" id="fup">
    <button class="p" onclick="uploadFile()">Upload</button>
   </div>
-  <div class="split">
-   <div class="card"><h3 style="display:flex;align-items:center;gap:8px">Card
-     <button id="ftrash" class="mini" title="delete the ticked file(s) / empty folder(s)" disabled>🗑</button></h3>
-    <ul class="files" id="flist"><li class="muted">loading…</li></ul></div>
-   <div>
-    <div class="card"><h3>View <span class="small muted" id="fviewinfo"></span></h3>
-     <div class="row" id="fchecks" style="margin-bottom:8px"></div>
-     <div id="files-slot-board"></div></div>
-   </div>
-  </div>
+  <div id="filesctx"></div>
  </section>
 
  <!-- MACHINE (Settings) -->
@@ -1704,16 +1695,12 @@ async function wizStep1 () {
     return row;
   }).join('');
 
-  b.innerHTML = `
-   <div class="split">
-    <div class="card"><h3>SD card</h3>
-      <div class="tree" id="wiztree">${tree || '<div class="small muted">No folders on the card.</div>'}</div>
-      <div class="row" style="margin-top:10px"><button onclick="go('files')">Open Files</button></div></div>
-    <div style="position:relative"><div id="wizchecks" class="row" style="margin-bottom:8px"></div>
-      <div id="wiz-slot-board"></div>
-      <div id="wizspin" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none">
-        <span class="spin big"></span></div></div>
-   </div>`;
+  b.innerHTML = browserMarkup({
+    title: 'SD card', treeId: 'wiztree', checksId: 'wizchecks',
+    slotId: 'wiz-slot-board', spinnerId: 'wizspin',
+    footer: '<div class="row" style="margin-top:10px"><button onclick="go(\'files\')">Open Files</button></div>'
+  });
+  $('#wiztree').innerHTML = tree || '<div class="small muted">No folders on the card.</div>';
 
   mountCard('boardview', 'wiz-slot-board');
 
@@ -1987,6 +1974,24 @@ async function loadLayers (folder, names, canvas) {
     } catch (e) {}
   }
   return layers;
+}
+
+// One definition of the two-pane browser: tree on the left, tick boxes and the
+// board canvas on the right. The wizard mounts it without delete controls, the
+// Files page adds the trash button. Ids are parameters, so both keep their state.
+function browserMarkup (o) {
+  return `<div class="split">
+    <div class="card"><h3 style="display:flex;align-items:center;gap:8px">${o.title}
+      ${o.trashId ? `<button id="${o.trashId}" class="mini" title="delete the ticked file(s) / empty folder(s)" disabled>🗑</button>` : ''}</h3>
+      ${o.toolbar || ''}
+      <div class="tree" id="${o.treeId}"><div class="small muted">loading…</div></div>
+      ${o.footer || ''}</div>
+    <div style="position:relative">
+      <div class="row" id="${o.checksId}" style="margin-bottom:8px"></div>
+      <div id="${o.slotId}"></div>
+      ${o.spinnerId ? `<div id="${o.spinnerId}" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none"><span class="spin big"></span></div>` : ''}
+    </div>
+   </div>`;
 }
 
 // Checkbox list for the files of a folder; `onChange` redraws the preview.
@@ -2667,6 +2672,12 @@ function showPage(name, from) {
   el.classList.add('on');
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.p === name || ((name.startsWith('wizard-') || name === 'heightmap') && a.dataset.p === 'wizards')));
   if (name === 'files') {
+    const ctx = document.getElementById('filesctx');
+    if (ctx && !ctx.dataset.built) {
+      ctx.dataset.built = '1';
+      ctx.innerHTML = browserMarkup({ title: 'Card', treeId: 'flist', checksId: 'fchecks',
+                                      slotId: 'files-slot-board', trashId: 'ftrash' });
+    }
     filesLoad(); sdMount();
     const t = document.getElementById('ftrash');
     if (t && !t.dataset.wired) { t.dataset.wired = '1'; t.onclick = filesDeleteSelected; }
