@@ -2017,15 +2017,21 @@ async function wizTraceBoundary () {
     } catch (e) { alert('No design selected and travel limits unavailable.'); return; }
   }
 
-  // Never leave the travel envelope (soft limits are off on this machine).
+  // The travel limits are MACHINE coordinates, the box is in WORK coordinates:
+  // convert before comparing (work->machine = + the current work offset), the
+  // same way the soft limit check does it.
   try {
     const st = await api('/api/settings');
     const t = {};
     st.axes.forEach(a => { t[a.letter] = a.travel; });
     const minX = Math.min(t.X || 0, 0), maxX = Math.max(t.X || 0, 0);
     const minY = Math.min(t.Y || 0, 0), maxY = Math.max(t.Y || 0, 0);
-    if (x0 < minX || x1 > maxX || y0 < minY || y1 > maxY) {
-      alert(`The ${label} boundary (X ${x0}..${x1}, Y ${y0}..${y1}) is outside the travel limits.`);
+    const wcoX = (S.mx ?? 0) - (S.x ?? 0), wcoY = (S.my ?? 0) - (S.y ?? 0);
+    const mX0 = x0 + wcoX, mX1 = x1 + wcoX, mY0 = y0 + wcoY, mY1 = y1 + wcoY;
+    if (mX0 < minX || mX1 > maxX || mY0 < minY || mY1 > maxY) {
+      alert(`The ${label} boundary (work X ${x0}..${x1}, Y ${y0}..${y1}) would reach machine ` +
+            `X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
+            `outside the travel limits X ${minX}..${maxX}, Y ${minY}..${maxY}.`);
       return;
     }
   } catch (e) {}

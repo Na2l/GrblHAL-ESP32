@@ -266,6 +266,20 @@ await page.waitForTimeout(1200);
 const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
 check('trace: lifts Z first, then draws four sides + closes',
   traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+// work coords are compared in machine space: with a -200 mm offset the box must
+// still pass, and with an offset that would leave travel it must be refused
+sent.length = 0;
+await page.evaluate(() => { S.x = 0; S.mx = -200; S.y = 0; S.my = -100; wizTraceBoundary(); });
+await page.waitForTimeout(4000);   // six moves with the busy overlay
+check('trace: work->machine conversion keeps a valid box inside travel',
+  sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+sent.length = 0;
+let refused = '';
+page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
+await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
+await page.waitForTimeout(1200);
+check('trace: a box that would leave travel is refused', /outside the travel limits/.test(refused), refused);
+await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: the square is the design box (-10,-10)-(0,0)',
   traceCmds.slice(1).every((c, i) => {
     const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
@@ -480,6 +494,20 @@ await page.waitForTimeout(1200);
 const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
 check('trace: lifts Z first, then draws four sides + closes',
   traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+// work coords are compared in machine space: with a -200 mm offset the box must
+// still pass, and with an offset that would leave travel it must be refused
+sent.length = 0;
+await page.evaluate(() => { S.x = 0; S.mx = -200; S.y = 0; S.my = -100; wizTraceBoundary(); });
+await page.waitForTimeout(4000);   // six moves with the busy overlay
+check('trace: work->machine conversion keeps a valid box inside travel',
+  sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+sent.length = 0;
+let refused = '';
+page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
+await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
+await page.waitForTimeout(1200);
+check('trace: a box that would leave travel is refused', /outside the travel limits/.test(refused), refused);
+await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: the square is the design box (-10,-10)-(0,0)',
   traceCmds.slice(1).every((c, i) => {
     const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
