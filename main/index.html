@@ -500,6 +500,8 @@ canvas{width:100%;height:220px;display:block}
   <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
   <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
   <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
+  <button class="mini" onclick="boardFlipToggle()" title="mirror the view vertically so the head moves the way the gantry does">flip Y</button>
+  <span class="small muted" id="flipystate"></span>
   <span class="small muted">wheel to zoom · drag to pan</span>
  </div>
  <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
@@ -1442,7 +1444,8 @@ async function machineSave () {
 // ---------------------------------------------------------------------------
 // PCB wizard: steps with Back / Skip / Continue- Next / Cancel
 // ---------------------------------------------------------------------------
-const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap', 'Flip', 'Run'];
+const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap',
+                   'Run', 'Flip', 'Drills', 'Profile'];
 let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 
 function wizReset () {
@@ -1622,11 +1625,12 @@ function wizNextBlocked () {
   if (WIZ.step === 1) return !WIZ.project;
   if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
   if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
-  if (WIZ.step === 8) {                            // flip: only for double sided
+  if (WIZ.step === 9) {                            // flip: only for double sided
     if (!WIZ.hasBottom) return false;
     return !WIZ.flipped || !WIZ.done.z;            // must be flipped and re-zeroed
   }
-  if (WIZ.step === 9) return true;                 // streaming is P2
+  if (WIZ.step === 8) return false;                 // run (streaming is P2)
+  if (WIZ.step === 10 || WIZ.step === 11) return false;  // drills / profile
   return false;
 }
 
@@ -1678,8 +1682,16 @@ async function wizNext () {
     return;                       // wizRender() would clear the poll timer below
   } else if (step === 8) {
     WIZ.step = 9;                      // flip confirmed: run the bottom side
+  } else if (step === 8) {
+    // run: the top side (or the only side); a double-sided board goes to the flip
+    WIZ.step = (WIZ.hasBottom && !WIZ.flipped) ? 9 : 10;
   } else if (step === 9) {
-    alert('Job streaming arrives with P2 - the sequence is validated but cannot run yet.');
+    // flip confirmed: measure and run the second side before drilling and profiling
+    WIZ.step = 7;
+  } else if (step === 10) {
+    WIZ.step = 11;
+  } else if (step === 11) {
+    alert('Job complete. The PCB wizard has nothing left to do.');
     return;
   }
 
@@ -1964,6 +1976,28 @@ function zoomReset (canvas) {
   if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
 }
 
+// The view is drawn in the machine's logical frame. When the Y axis is inverted
+// ($3 bit 1) the gantry moves one way for +Y and the screen shows the other, so
+// the view is mirrored vertically to keep the head dot honest. The button
+// overrides the guess and the choice is remembered per browser.
+function boardFlipY () {
+  try {
+    const o = localStorage.getItem('boardFlipY');
+    if (o === '0' || o === '1') return o === '1';
+  } catch (e) {}                              // private mode: fall back to $3
+  return !!(DIRINV & 2);
+}
+
+function boardFlipToggle () {
+  const on = !boardFlipY();
+  try { localStorage.setItem('boardFlipY', on ? '1' : '0'); } catch (e) {}
+  const c = document.getElementById('boardcanvas');
+  if (c && c.__layers && c.__layers.length) paintBoardMarkers();
+  else if (c && c.__marks) paintLayers(c, c.__layers || [], c.__marks);
+  const st = document.getElementById('flipystate');
+  if (st) st.textContent = on ? 'flip Y on' : '';
+}
+
 function paintLayers (canvas, layers, marks) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -2005,23 +2039,31 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
-  const k = k0 * z.k;                       // mm -> device pixels, zoom included
   const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const py = v => (H - pad - (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  const flipY = boardFlipY();
+  const py = v => {
+    const y = flipY ? (miny + maxy - v) : v;  // mirror about the view centre, not the data
+    return (H - pad - (y - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  };
+  // A mirrored view puts the "max" Y edge at the bottom, so derive the device
+  // rectangle from both corners instead of assuming which one is the top-left.
+  const rectXY = (x0, x1, y0, y1) => {
+    const ax = px(x0), bx = px(x1), ay = py(y0), by = py(y1);
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+  };
 
   const bed = marks && marks.bed;
   if (bed) {
     ctx.fillStyle = 'rgba(79,156,249,0.05)';
     ctx.strokeStyle = 'rgba(139,152,165,0.35)';
     ctx.lineWidth = 1;
-    const bx = px(bed.minx), by = py(bed.maxy);
-    const bw = (bed.maxx - bed.minx) * k, bh = (bed.maxy - bed.miny) * k;
-    ctx.fillRect(bx, by, bw, bh);
-    ctx.strokeRect(bx, by, bw, bh);
+    const br = rectXY(bed.minx, bed.maxx, bed.miny, bed.maxy);
+    ctx.fillRect(br.x, br.y, br.w, br.h);
+    ctx.strokeRect(br.x, br.y, br.w, br.h);
     ctx.fillStyle = 'rgba(139,152,165,0.8)';
     ctx.font = '10px sans-serif';
     ctx.fillText('machine bed ' + (bed.maxx - bed.minx).toFixed(0) + ' × ' + (bed.maxy - bed.miny).toFixed(0) + ' mm',
-                 bx + 6, by + 12);
+                 br.x + 6, br.y + 12);
 
     // Fixed references: the home corner, and where the board is expected to sit
     // (centred on the bed). They do not move when the offset changes.
@@ -2036,10 +2078,11 @@ function paintLayers (canvas, layers, marks) {
       const sx = (bed.maxx + bed.minx) / 2 - bwd / 2, sy = (bed.maxy + bed.miny) / 2 + bhd / 2;
       ctx.strokeStyle = 'rgba(233,238,244,0.3)';
       ctx.setLineDash([4, 5]);
-      ctx.strokeRect(px(sx), py(sy), bwd * k, bhd * k);
+      const er = rectXY(sx, sx + bwd, sy - bhd, sy);
+      ctx.strokeRect(er.x, er.y, er.w, er.h);
       ctx.setLineDash([]);
       ctx.fillStyle = 'rgba(233,238,244,0.5)';
-      ctx.fillText('expected position', px(sx) + 4, py(sy) + bhd * k - 4);
+      ctx.fillText('expected position', er.x + 4, er.y + er.h - 4);
     }
   }
 
@@ -2048,15 +2091,17 @@ function paintLayers (canvas, layers, marks) {
     const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
     if (prof) {
       const r = (prof.tool || 0) / 2;
-      board = { minx: prof.minx + r + offX, maxx: prof.maxx - r + offX,
-                miny: prof.miny + r + offY, maxy: prof.maxy - r + offY };
+      board = { minx: prof.minx + r, maxx: prof.maxx - r,
+                miny: prof.miny + r, maxy: prof.maxy - r };
     }
   }
   if (board) {
     ctx.strokeStyle = 'rgba(233,238,244,0.55)';
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 4]);
-    ctx.strokeRect(px(board.minx), py(board.maxy),
+    // `board` is work coordinates like the traces, so it takes the same offset;
+    // drawn raw it used to land outside the bed (work 0..60 in a machine frame).
+    ctx.strokeRect(px(board.minx + offX), py(board.maxy + offY),
                    (board.maxx - board.minx) * k, (board.maxy - board.miny) * k);
     ctx.setLineDash([]);
   }
@@ -2111,11 +2156,7 @@ function paintLayers (canvas, layers, marks) {
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    // Y is inverted for the marker: the gantry's Y runs opposite to the plotted
-    // axis, so the dot is mirrored about the origin (it still sits on the target
-    // when the head is there). X is drawn as it comes.
-    const wy = (marks.wcs && isFinite(marks.wcs.y)) ? marks.wcs.y : 0;
-    const hx0 = px(marks.head.x + dxs), hy0 = py(dys + 2 * wy - marks.head.y);
+    const hx0 = px(marks.head.x + dxs), hy0 = py(marks.head.y + dys);   // same shift as the target
     const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
     const outside = hx !== hx0 || hy !== hy0;
     ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
@@ -2157,16 +2198,20 @@ function paintBoardMarkers () {
   if (c && c.__layers) paintLayers(c, c.__layers,
     { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
       machine: {x: S.mx, y: S.my}, board: c.__board, bed: bedRect(), ghost: !WIZ.done.xy });
+  const fs = document.getElementById('flipystate');
+  if (fs) { const t = boardFlipY() ? 'flip Y on' : ''; if (fs.textContent !== t) fs.textContent = t; }
 }
 
 // Machine envelope, in WORK coordinates: machine travel is 0..-300 / 0..-180,
 // work = machine - offset. Everything is drawn inside this frame, so the board's
 // place on the bed is visible instead of floating in an empty canvas.
 let TRAVEL = null;
+let DIRINV = 0;                       // $3 axis direction-invert bits, from /api/settings
 async function travelLoad (tries) {
   for (let i = 0; i < (tries || 4); i++) {
     try {
       const st = await api('/api/settings');
+      if (st && typeof st.dir_invert === 'number') DIRINV = st.dir_invert;
       if (st && Array.isArray(st.axes)) {
         const t = {};
         st.axes.forEach(a => { t[a.letter] = a.travel; });
@@ -2234,6 +2279,8 @@ function browserMarkup (o) {
         <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
         <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
         <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
+  <button class="mini" onclick="boardFlipToggle()" title="mirror the view vertically so the head moves the way the gantry does">flip Y</button>
+  <span class="small muted" id="flipystate"></span>
         <span class="small muted">wheel / pinch to zoom, drag to pan</span>
       </div>
       <div id="${o.slotId}"></div>
@@ -2398,8 +2445,10 @@ function haltNow () {
 
 // HALT is only useful while something moves; shown from render() on state changes.
 function haltHTML () {
+  // visibility, not display: the button keeps its space so the page does not jump
+  // every time the state flips between Idle and moving.
   return `<button class="d" id="wizhalt" onclick="haltNow()" title="Stop now (soft reset)"
-            style="${(S.state && S.state !== 'Idle') ? '' : 'display:none'}">■ HALT</button>`;
+            style="${(S.state && S.state !== 'Idle') ? '' : 'visibility:hidden'}">■ HALT</button>`;
 }
 
 function ico (name) {
@@ -2716,6 +2765,18 @@ function wizHeightmapStep () {
   }).catch(() => {});
 }
 
+function wizPhaseStep (name) {
+  $('#wizbody').innerHTML = wizStepCard(name, false,
+    name === 'Drilling'
+      ? 'Tool change: fit the drill bit, jog to a spot with copper, probe Z and confirm before drilling.'
+      : 'Tool change: fit the endmill for the outline, jog to the corner, zero Z on the surface and confirm before cutting the profile.',
+    `<button class="p" data-need-idle onclick="wizPhaseStart('${name}')">Start ${name.toLowerCase()}</button>`);
+}
+
+async function wizPhaseStart (name) {
+  alert(name + ' runs with the job streamer (P2) - this step is the hand-over point.');
+}
+
 function wizFlipStep () {
   const need = WIZ.hasBottom;
   const done = WIZ.flipped && WIZ.done.z;
@@ -2857,16 +2918,17 @@ function wizRender () {
   else if (WIZ.step === 5) wizProbeStep();
   else if (WIZ.step === 6) wizFlattenStep();
   else if (WIZ.step === 7) wizHeightmapStep();
-  else if (WIZ.step === 8) wizFlipStep();
-  else wizRunStep();
+  else if (WIZ.step === 8) wizRunStep();
+  else if (WIZ.step === 9) wizFlipStep();
+  else wizPhaseStep(WIZ.step === 10 ? 'Drilling' : 'Profile');
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
   // Run is the end of the line: there is no going back from it, and once the job is
   // running the only thing left to do is cancel it.
-  const running = WIZ.step === 9;
+  const running = S.state === 'Run';
   if (back) { back.disabled = WIZ.step === 1; back.style.display = running ? 'none' : ''; }
   if (skip) skip.style.display = running ? 'none' : (wizCanSkip() ? '' : 'none');
-  if (next) next.style.display = (running && S.state === 'Run') ? 'none' : '';
+  if (next) next.style.display = running ? 'none' : '';
   const act = document.getElementById('wizaction');
   if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
 
@@ -3100,7 +3162,7 @@ function render() {
   else pn.style.display = 'none';
   $('#jobline').textContent = S.spindle ? 'spindle on' : 'no job running';
   const halt = document.getElementById('wizhalt');
-  if (halt) halt.style.display = (S.state && S.state !== 'Idle') ? '' : 'none';
+  if (halt) halt.style.visibility = (S.state && S.state !== 'Idle') ? '' : 'hidden';
 
   ['x','y','z','a'].forEach((ax, i) => {
     const el = $('#lim' + ax);
