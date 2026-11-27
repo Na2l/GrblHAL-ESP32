@@ -1836,7 +1836,7 @@ function layerColor (name) {
 function parseToolpath (text) {
   let x = 0, y = 0, absolute = true, motion = 1;
   let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
-  const cuts = [], rapids = [];
+  const cuts = [], rapids = [], holes = [];
 
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -1845,7 +1845,12 @@ function parseToolpath (text) {
     if (line.indexOf('G91') >= 0) absolute = false;
     const g = line.match(/G0*([0-3])\b/);
     if (g) motion = +g[1];
-    if (!/[XY]/.test(line)) continue;
+    const mz = line.match(/Z(-?\d*\.?\d+)/);
+    if (!/[XY]/.test(line)) {
+      // A plunge: Z down at the current position - that is a hole/drill point.
+      if (mz && parseFloat(mz[1]) < 0) holes.push([x, y]);
+      continue;
+    }
     const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/);
     if (!mx && !my) continue;
     const nx = absolute ? (mx ? parseFloat(mx[1]) : x) : x + (mx ? parseFloat(mx[1]) : 0);
@@ -1858,7 +1863,7 @@ function parseToolpath (text) {
   }
 
   if (!isFinite(minx) || maxx === minx || maxy === miny) return null;
-  return { cuts, rapids, minx, maxx, miny, maxy };
+  return { cuts, rapids, holes, minx, maxx, miny, maxy };
 }
 
 function paintLayers (canvas, layers, marks) {
@@ -1894,6 +1899,12 @@ function paintLayers (canvas, layers, marks) {
   const py = v => H - pad - (v - miny) * k;
 
   for (const l of layers) {
+    if (l.holes && l.holes.length) {          // drills: show the holes themselves
+      ctx.fillStyle = l.color;
+      for (const [hx, hy] of l.holes) {
+        ctx.beginPath(); ctx.arc(px(hx), py(hy), 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     ctx.strokeStyle = l.color + '55';
     ctx.lineWidth = 0.5;
     ctx.beginPath();
@@ -3023,7 +3034,10 @@ function filesPaintChecks (files) {
   filesPreview();
 }
 
+let PREVIEW_TOKEN = 0;
+
 async function filesPreview () {
+  const token = ++PREVIEW_TOKEN;
   const slot = $('#files-slot-board');
   if (!slot) return;
   mountCard('boardview', 'files-slot-board');
@@ -3033,9 +3047,11 @@ async function filesPreview () {
   if (!canvas) return;
   if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file to draw it'; return; }
   if (info) info.textContent = 'loading...';
-  const layers = await loadLayers(folder, FILES_CHECKED, canvas);
+  const names = FILES_CHECKED.slice();
+  const layers = await loadLayers(folder, names, canvas);
+  if (token !== PREVIEW_TOKEN) return;      // a newer tick won
   paintLayers(canvas, layers, {wcs:{x:0,y:0}});
-  if (info) info.textContent = FILES_CHECKED.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
+  if (info) info.textContent = names.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
 async function uploadFile() {
