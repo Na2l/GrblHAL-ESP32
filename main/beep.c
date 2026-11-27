@@ -66,11 +66,9 @@ static const beep_note_t tune_soft_limit[] = { {  600, 160 }, { 0, 80 }, {  600,
 static const beep_note_t tune_homing[]     = { { 1200, 110 }, { 900, 110 }, { 600, 180 } };
 static const beep_note_t tune_error[]      = { { 1600, 70 } };
 
-// Startup jingle (the two-tone melody from the UI tests): 700/1400 Hz pairs,
-// 150 ms each with short gaps and a longer break in the middle.
+// Startup jingle: the first half of the two-tone melody (700/1400 Hz pairs,
+// 150 ms each with short gaps). `$A5` plays the same tune.
 static const beep_note_t tune_startup[] = {
-    {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 50 },
-    {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 300 },
     {  700, 150 }, { 0, 50 }, { 1400, 150 }, { 0, 50 },
     {  700, 150 }, { 0, 50 }, { 1400, 150 }
 };
