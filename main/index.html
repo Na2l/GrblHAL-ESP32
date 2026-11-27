@@ -122,7 +122,7 @@ ul.files{list-style:none;margin:0;padding:0}
 ul.files li{display:flex;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px}
 ul.files li .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 ul.files li .sz{color:var(--dim);font-size:11px}
-pre.term{background:#0b1016;border:1px solid var(--line);border-radius:10px;padding:10px;height:240px;overflow:auto;font:12px/1.35 ui-monospace,Menlo,monospace;color:#9fe3b0;white-space:pre-wrap;margin:0 0 8px}
+pre.term{background:#0b1016;border:1px solid var(--line);border-radius:10px;padding:10px;height:calc(100vh - 330px);min-height:260px;overflow:auto;font:12px/1.35 ui-monospace,Menlo,monospace;color:#9fe3b0;white-space:pre-wrap;margin:0 0 8px}
 .matrix{display:grid;gap:4px}
 .matrix div{aspect-ratio:1;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#e8eef5}
 .legend{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:6px}
@@ -392,10 +392,12 @@ canvas{width:100%;height:220px;display:block}
  <!-- CONSOLE -->
  <section class="page" id="p-console">
   <h2>Console</h2>
-  <div id="consolectx" style="margin-bottom:8px"></div>
   <pre class="term" id="term"></pre>
   <div class="row"><input type="text" id="cmd" placeholder="$ command or G-code" style="flex:1" onkeydown="cmdKey(event)" autocomplete="off" spellcheck="false"><button class="p" onclick="sendCmd()">Send</button></div>
-  <div class="row" style="margin-top:8px"><button onclick="rt('21')">Hold</button><button onclick="rt('7e')">Resume</button><button onclick="rt('18')">Reset</button><button onclick="cmdLine('$X')">Unlock</button></div>
+  <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+    <button onclick="rt('21')">Hold</button><button onclick="rt('7e')">Resume</button><button onclick="rt('18')">Reset</button><button onclick="cmdLine('$X')">Unlock</button>
+    <span id="consolectx" style="display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:8px"></span>
+  </div>
  </section>
 
  <!-- SETTINGS -->
@@ -460,9 +462,8 @@ canvas{width:100%;height:220px;display:block}
   <div class="card"><h3>About</h3><div id="about" class="small">loading…</div></div>
  </section>
 
-<template id="tpl-consolecmds"><div class="card"><h3>Quick commands</h3>
- <div class="small muted" style="margin-bottom:6px">Queries run immediately; anything that moves, zeroes or unlocks is only put in the box.</div>
- <div class="row" id="consolecmds" style="flex-wrap:wrap;gap:6px"></div></div></template>
+<template id="tpl-consolecmds"><div id="consolecmds" style="display:inline-flex;flex-wrap:wrap;gap:6px"
+ title="Queries run at once; commands that move, zero or unlock only fill the box"></div></template>
 <template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
  <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
  <div class="small muted" id="boardviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div></template>
