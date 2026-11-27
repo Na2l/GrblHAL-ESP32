@@ -91,7 +91,11 @@ FlatCAM **Evo v1.09** (`flatcam:latest`), with the KiCad demo board
   "FlatCAM produced nothing".
 - Copper on the bottom side is mirrored in X (the wizard expects the file in
   board coordinates; check the preview before running).
-- **Single-sided boards**: pass `--single-sided`. The copper is not always on
+- **Single-sided boards are detected**: a layer that has less than a quarter of
+  the other's draw commands is pads only, so the board is treated as one-sided and
+  the layer with the tracks is machined as `top.nc` (no flip). `--two-sided`
+  forces both sides, `--copper top|bottom` picks the layer by hand. This matters
+  because the copper is not always on
   F_Cu - on a THT board the traces are on **B_Cu** and F_Cu holds only the pads,
   so isolating "top" produces a plot of loose pads and no tracks. The wrapper
   counts the draw commands in each layer, machines the one that actually has the

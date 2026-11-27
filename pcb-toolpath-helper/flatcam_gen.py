@@ -63,6 +63,23 @@ def gerber_draws(path):
     return len(__import__("re").findall(r"D0[123]\*", text)) + text.count("G36")
 
 
+def is_single_sided(top_draws, bottom_draws, forced=None):
+    """Decide whether the board has copper on one side only.
+
+    A THT board still carries pads on both layers, so "top has commands" is not
+    the test: the copper side is the one with the tracks. When one layer has less
+    than a quarter of the other's draw commands, it is pads only - a one-sided
+    board. `forced` (True/False) overrides the guess.
+    """
+    if forced is not None:
+        return forced
+    if top_draws <= 0:
+        return True
+    if bottom_draws <= 0:
+        return False
+    return top_draws * 4 < bottom_draws
+
+
 def tcl_script(paths, out_dir, opts):
     """FlatCAM Tcl for the four phases.
 
@@ -73,22 +90,22 @@ def tcl_script(paths, out_dir, opts):
              "# Contract: docs/pcb-wizard.md. Edit and re-run if a step fails.",
              ""]
 
-    top_draws = gerber_draws(paths.get("top"))
-    bottom_draws = gerber_draws(paths.get("bottom"))
-    single = not paths.get("bottom") or getattr(opts, "single_sided", False)
-
-    copper = "top"
-    if single:
-        # A one-sided board carries its copper on one layer only, and on a THT
-        # board that is usually the BOTTOM (pads exist on both sides, traces do
-        # not). Machine whichever layer actually has the artwork: isolating a
-        # pads-only layer produces a plot with no tracks, which looks broken and
-        # cuts nothing useful.
+    # main() decides this once (single vs two sided, which layer has the copper);
+    # fall back to computing it here if the module is used directly.
+    single = getattr(opts, "single_used", None)
+    copper = getattr(opts, "copper_used", None)
+    if single is None or copper is None:
+        top_draws = gerber_draws(paths.get("top"))
+        bottom_draws = gerber_draws(paths.get("bottom"))
+        single = is_single_sided(top_draws, bottom_draws,
+                                 True if getattr(opts, "single_sided", False)
+                                 else (False if getattr(opts, "two_sided", False) else None)) \
+                 or not paths.get("bottom")
         want = getattr(opts, "copper", "auto")
-        if want == "bottom" or (want == "auto" and bottom_draws > top_draws * 2):
+        copper = "top"
+        if single and paths.get("bottom") and (want == "bottom" or
+                                              (want == "auto" and bottom_draws > top_draws * 2)):
             copper = "bottom"
-        if copper == "bottom" and not paths.get("bottom"):
-            copper = "top"
 
     if paths.get("top"):
         lines += ["open_gerber %s -outname top" % paths["top"]]
@@ -246,6 +263,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--top", help="top copper Gerber (F_Cu)")
     ap.add_argument("--bottom", help="bottom copper Gerber (B_Cu)")
+    ap.add_argument("--two-sided", dest="two_sided", action="store_true",
+                    help="machine both copper layers even if one looks pads-only")
     ap.add_argument("--single-sided", dest="single_sided", action="store_true",
                     help="only one copper side: machine the layer that actually has the "
                          "artwork (usually the bottom on a THT board) and skip the flip")
@@ -310,12 +329,18 @@ def main():
 
     # Which layer is the copper that gets machined (single-sided jobs).
     top_draws, bottom_draws = gerber_draws(paths.get("top")), gerber_draws(paths.get("bottom"))
-    single = bool(args.single_sided) or not paths.get("bottom")
+    forced = True if args.single_sided else (False if args.two_sided else None)
+    single = is_single_sided(top_draws, bottom_draws, forced) or not paths.get("bottom")
+    if single and forced is None and bottom_draws and top_draws * 4 < bottom_draws:
+        print("WARN only the bottom copper carries the tracks (%d vs %d draw commands): "
+              "treating this as a single-sided board and machining B_Cu as the first side. "
+              "Use --two-sided to machine both." % (top_draws, bottom_draws))
     copper = "top"
     if single:
         if args.copper == "bottom" or (args.copper == "auto" and bottom_draws > top_draws * 2):
             copper = "bottom" if paths.get("bottom") else "top"
     args.copper_used = copper
+    args.single_used = single
 
 
 

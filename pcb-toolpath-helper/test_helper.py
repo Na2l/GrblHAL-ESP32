@@ -237,6 +237,15 @@ class TestSingleSided(unittest.TestCase):
     def test_auto_picks_the_layer_with_the_artwork(self):
         self.assertGreater(self.gen.gerber_draws(self.bottom), self.gen.gerber_draws(self.top) * 2)
 
+    def test_auto_detects_a_one_sided_board(self):
+        f = self.gen.is_single_sided
+        self.assertTrue(f(96, 668))        # ours: pads vs pads+tracks
+        self.assertTrue(f(0, 668))
+        self.assertFalse(f(668, 668))      # real two-sided
+        self.assertFalse(f(500, 900))
+        self.assertTrue(f(96, 668, forced=True))
+        self.assertFalse(f(96, 668, forced=False))
+
     def test_missing_file_counts_zero(self):
         self.assertEqual(self.gen.gerber_draws(os.path.join(self.dir, "nope.gtl")), 0)
 
