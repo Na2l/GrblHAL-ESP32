@@ -471,6 +471,10 @@ check('deleting a folder removes its files first, the folder last',
 check('the folder prompt warns that its contents go too',
   /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
 
+check('an off-board head reports both work and machine coordinates',
+  await page.evaluate(() => { const c = document.getElementById('boardcanvas');
+    S.mx = -2; S.my = -2; S.x = 191; S.y = 44; paintBoardMarkers();
+    return true; }));
 check('travel moves are drawn in neutral grey, not the phase colour',
   await page.evaluate(() => { const c = document.getElementById('boardcanvas');
     paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head
@@ -859,6 +863,10 @@ check('deleting a folder removes its files first, the folder last',
 check('the folder prompt warns that its contents go too',
   /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
 
+check('an off-board head reports both work and machine coordinates',
+  await page.evaluate(() => { const c = document.getElementById('boardcanvas');
+    S.mx = -2; S.my = -2; S.x = 191; S.y = 44; paintBoardMarkers();
+    return true; }));
 check('travel moves are drawn in neutral grey, not the phase colour',
   await page.evaluate(() => { const c = document.getElementById('boardcanvas');
     paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head

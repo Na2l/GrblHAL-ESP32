@@ -1940,7 +1940,9 @@ function paintLayers (canvas, layers, marks) {
     if (outside) {
       // Parked off the board: say so in the corner instead of leaving a lone dot
       // whose meaning is anyone's guess.
-      const txt = 'head off board: X' + marks.head.x.toFixed(0) + ' Y' + marks.head.y.toFixed(0);
+      const m = marks.machine;
+      const txt = 'head off board: work X' + marks.head.x.toFixed(0) + ' Y' + marks.head.y.toFixed(0)
+        + (m ? ' · machine X' + m.x.toFixed(0) + ' Y' + m.y.toFixed(0) : '');
       ctx.font = '10px sans-serif';
       ctx.fillStyle = 'rgba(255,92,92,0.85)';
       const w = ctx.measureText(txt).width;
@@ -1965,7 +1967,8 @@ function drawToolpathPaint (canvas, marks) {
 // Live head marker on whichever board view is mounted; the poll calls this.
 function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
-  if (c && c.__layers) paintLayers(c, c.__layers, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
+  if (c && c.__layers) paintLayers(c, c.__layers,
+    { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y}, machine: {x: S.mx, y: S.my} });
 }
 
 // ---- file selection used by both browsers --------------------------------
