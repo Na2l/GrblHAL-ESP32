@@ -269,8 +269,11 @@ await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(400);
-check('XY step offers one "Zero XY & trace" action',
-  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Zero XY/.test(b.textContent))));
+check('XY step offers the action next to Continue',
+  await page.evaluate(() => { const b = document.getElementById('wizaction');
+    return !!b && getComputedStyle(b).display !== 'none'; }));
+check('HALT is hidden while the machine is idle',
+  await page.evaluate(() => { const h = document.getElementById('wizhalt'); return !h || getComputedStyle(h).display === 'none'; }));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
@@ -664,8 +667,11 @@ await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(400);
-check('XY step offers one "Zero XY & trace" action',
-  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Zero XY/.test(b.textContent))));
+check('XY step offers the action next to Continue',
+  await page.evaluate(() => { const b = document.getElementById('wizaction');
+    return !!b && getComputedStyle(b).display !== 'none'; }));
+check('HALT is hidden while the machine is idle',
+  await page.evaluate(() => { const h = document.getElementById('wizhalt'); return !h || getComputedStyle(h).display === 'none'; }));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);

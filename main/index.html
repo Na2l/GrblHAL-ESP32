@@ -240,6 +240,7 @@ canvas{width:100%;height:220px;display:block}
    <button class="d" onclick="wizCancel()">Cancel</button>
    <span class="spacer"></span>
    <button id="wizskip" onclick="wizSkip()">Skip</button>
+   <button id="wizaction" class="p" data-need-idle style="display:none" onclick="wizTraceBoundary()">Zero XY &amp; trace</button>
    <button id="wizback" onclick="wizBack()">‹ Back</button>
    <button id="wiznext" class="p" onclick="wizNext()">Continue →</button>
   </div>
@@ -2371,14 +2372,24 @@ function haltNow () {
   rt('18');
 }
 
+// HALT is only useful while something moves; shown from render() on state changes.
 function haltHTML () {
-  return `<button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>`;
+  return `<button class="d" id="wizhalt" onclick="haltNow()" title="Stop now (soft reset)"
+            style="${(S.state && S.state !== 'Idle') ? '' : 'display:none'}">■ HALT</button>`;
 }
 
 function ico (name) {
   return '<svg class="btnico" viewBox="0 0 24 24" aria-hidden="true">' + (ICO[name] || '') + '</svg>';
 }
 
+
+// The same diagram the template holds, as plain markup, so it can sit inside a
+// card behind a tick box.
+function originMapSVG () {
+  const t = document.getElementById('tpl-originmap');
+  const svg = t && t.content.querySelector('svg');
+  return svg ? svg.outerHTML : '';
+}
 
 function wizStepCard (title, done, text, buttons) {
   return `<div class="card"><h3>${title}${done ? ' ✓' : ''}</h3>
@@ -2530,18 +2541,17 @@ async function wizXYPreview () {
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the <b>front-left</b> corner of the board (nearest you, on the left) and zero here. ' +
-    '+Y runs away from you, so the board then extends to the right and away.',
+    '+Y runs away from you, so the board then extends to the right and away.' +
+    '<div style="margin-top:6px"><label><input type="checkbox" id="wizshowmap" ' +
+      'onchange="document.getElementById(\'wizmap\').style.display = this.checked ? \'\' : \'none\'"> ' +
+      'show where X0 Y0 goes</label></div>' +
+    '<div id="wizmap" style="display:none;margin-top:6px">' + originMapSVG() + '</div>',
     '')
-    + `<div id="wiz-slot-origin" style="margin-top:10px"></div>`
-    + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
-    + `<div class="row" style="margin-top:10px">
-         <button class="p" data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Zero XY &amp; trace</button>
-         ${haltHTML()}
-       </div>
+    + jogTemplateHTML('wizxy', 'xyz')      // Z too: lower the tool to aim at the corner
+    + `<div class="row" style="margin-top:10px">${haltHTML()}</div>
        <div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>
        <div id="wiz-slot-board" style="margin-top:10px"></div>`;
   bindJogTemplate('wizxy');
-  mountCard('originmap', 'wiz-slot-origin');
   mountCard('boardview', 'wiz-slot-board');
   wizXYPreview();
 }
@@ -2773,6 +2783,8 @@ function wizRender () {
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
   if (back) back.disabled = WIZ.step === 1;
+  const act = document.getElementById('wizaction');
+  if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
   if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; }
   if (next) {
     next.textContent = WIZ.step === 9 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
@@ -3003,6 +3015,8 @@ function render() {
   if (pins.length) { pn.style.display = ''; pn.textContent = pins.join(' · '); pn.className = 'pill warn'; }
   else pn.style.display = 'none';
   $('#jobline').textContent = S.spindle ? 'spindle on' : 'no job running';
+  const halt = document.getElementById('wizhalt');
+  if (halt) halt.style.display = (S.state && S.state !== 'Idle') ? '' : 'none';
 
   ['x','y','z','a'].forEach((ax, i) => {
     const el = $('#lim' + ax);
