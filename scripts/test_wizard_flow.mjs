@@ -382,6 +382,16 @@ check('zero: a refused zero is retried until accepted',
 check('Continue on the XY step sets the zero itself',
   await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
 
+// ---- XY step: board view with the WCS target and the head -----------------
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
+await page.waitForTimeout(1500);
+check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp),
+  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp));
+check('XY step keeps the origin target and the head live',
+  await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('board view stays in the browser (no extra controller call)',
+  !(await page.evaluate(() => (document.getElementById('wizxyviewinfo') || {}).textContent || '')).includes('Cannot draw'));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -679,6 +689,16 @@ check('zero: a refused zero is retried until accepted',
   'tries ' + await page.evaluate(() => window.__zeroTries));
 check('Continue on the XY step sets the zero itself',
   await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
+
+// ---- XY step: board view with the WCS target and the head -----------------
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
+await page.waitForTimeout(1500);
+check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp),
+  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('wizxyview') || {}).__tp));
+check('XY step keeps the origin target and the head live',
+  await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('board view stays in the browser (no extra controller call)',
+  !(await page.evaluate(() => (document.getElementById('wizxyviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

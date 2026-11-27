@@ -1836,9 +1836,29 @@ function drawToolpath (canvas, text, label) {
     return;
   }
 
-  const pad = 12;
-  const sx = (W - 2 * pad) / (maxx - minx), sy = (H - 2 * pad) / (maxy - miny);
-  const k = Math.min(sx, sy);
+  canvas.__tp = { cuts, rapids, minx, maxx, miny, maxy };
+  drawToolpathPaint(canvas, null);
+
+  if (label) label.textContent = `${(maxx - minx).toFixed(1)} × ${(maxy - miny).toFixed(1)} mm · `
+    + `${cuts.length} cutting moves, ${rapids.length} rapids · blue = cut`;
+}
+
+// Repaint from the cached geometry, adding the WCS origin (target) and the live
+// head. Called on every poll while the XY step is open: no re-parsing, no
+// transfer, nothing added to the controller.
+function drawToolpathPaint (canvas, marks) {
+  const tp = canvas.__tp;
+  if (!tp || !canvas.isConnected) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const { cuts, rapids, minx, maxx, miny, maxy } = tp;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117';
+  ctx.fillRect(0, 0, W, H);
+
+  const pad = 14;
+  const k = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
   const px = v => pad + (v - minx) * k;
   const py = v => H - pad - (v - miny) * k;          // G-code Y is up, canvas Y is down
 
@@ -1854,8 +1874,32 @@ function drawToolpath (canvas, text, label) {
   for (const [x0, y0, x1, y1] of cuts) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
   ctx.stroke();
 
-  if (label) label.textContent = `${(maxx - minx).toFixed(1)} × ${(maxy - miny).toFixed(1)} mm · `
-    + `${cuts.length} cutting moves, ${rapids.length} rapids · blue = cut`;
+  if (!marks) return;
+
+  if (marks.wcs) {                                  // the origin the user set
+    const cx = px(marks.wcs.x), cy = py(marks.wcs.y);
+    ctx.strokeStyle = '#3ddc84';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+  }
+
+  if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
+    const hx = px(marks.head.x), hy = py(marks.head.y);
+    ctx.fillStyle = '#ff5c5c';
+    ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,92,92,0.55)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
+    ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+  }
+}
+
+// Live head marker: the poll already has the position, so this is one repaint.
+function paintBoardMarkers () {
+  const c = document.getElementById('wizxyview');
+  if (c && c.__tp) drawToolpathPaint(c, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
 }
 
 async function wizPreview (folder, file) {
@@ -2100,14 +2144,46 @@ async function wizTraceBoundary () {
   }
 }
 
+// The board drawing on the XY step: the copper of the side that is mounted, from
+// the file already on the card, plus the origin target and the live head.
+async function wizXYPreview () {
+  const canvas = document.getElementById('wizxyview');
+  if (!canvas || !WIZ.project) return;
+  const info = document.getElementById('wizxyviewinfo');
+  const side = WIZ.flipped ? 'bottom' : 'top';
+  if (info) info.textContent = 'Loading the board...';
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
+    const f = (r.files || []).find(f => !f.d && new RegExp('^' + side + '\\.(nc|gcode|tap)$', 'i').test(f.n));
+    if (!f) { if (info) info.textContent = 'No ' + side + ' file in this project.'; return; }
+    const fr = await fetch(`/api/file?path=/${encodeURIComponent(WIZ.project)}/${encodeURIComponent(f.n)}`, {cache:'no-store'});
+    if (!fr.ok) throw new Error('http ' + fr.status);
+    const text = await fr.text();
+    drawToolpath(canvas, text, null);
+    drawToolpathPaint(canvas, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
+    if (info) {
+      const b = canvas.__tp;
+      info.textContent = `${f.n} · ${(b.maxx - b.minx).toFixed(1)} × ${(b.maxy - b.miny).toFixed(1)} mm · `
+        + 'green target = X0 Y0 · red = head';
+    }
+  } catch (e) {
+    if (info) info.textContent = 'Cannot draw the board (' + e.message + ').';
+  }
+}
+
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
      <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
     + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
-    + `<div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>`;
+    + `<div class="card"><h3>Board and origin</h3>
+        <canvas id="wizxyview" width="560" height="300"
+                style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+        <div class="small muted" id="wizxyviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div>
+       <div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>`;
   bindJogTemplate('wizxy');
+  wizXYPreview();
 }
 
 function wizJogZStep () {
@@ -2589,6 +2665,8 @@ function render() {
   // it - otherwise the wizard keeps believing a stale "homed" from this page.
   if (!WIZ.sawHoming && ((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK)
     WIZ.homedLatch = false;
+
+  paintBoardMarkers();                 // live head on the XY step, no re-parse
 
   if (parseRoute().name === 'wizard-pcb') {
     const ws = $('#wizstate');
