@@ -1533,10 +1533,19 @@ async function wcsGo () {
     busyOverlay(true, 'Moving to X/Y...');
     if (!(await wcsRun(`G90 G53 G0 X${WCS.x.toFixed(3)} Y${WCS.y.toFixed(3)}`)))
       throw new Error('XY move rejected');
+    // The stored point IS the work origin: re-establish the offset here, or the
+    // machine sits on the origin while every coordinate still reads otherwise.
+    if (!(await wcsRun('G90 G10 L20 P1 X0 Y0')))
+      throw new Error('Could not restore the work origin');
     if (typeof WCS.z === 'number') {
-      busyOverlay(true, 'Lowering Z 10 mm above the surface...');
-      if (!(await wcsRun(`G90 G53 G0 Z${(WCS.z + 10).toFixed(3)}`)))   // 10 mm above the surface
+      busyOverlay(true, 'Restoring Z zero...');
+      if (!(await wcsRun(`G90 G53 G0 Z${WCS.z.toFixed(3)}`)))
         throw new Error('Z move rejected');
+      if (!(await wcsRun('G90 G10 L20 P1 Z0')))
+        throw new Error('Could not restore the Z zero');
+      busyOverlay(true, 'Lifting 10 mm above the surface...');
+      if (!(await wcsRun('G90 G0 Z10 F300')))
+        throw new Error('Z lift rejected');
     }
   } finally {
     WCS_BUSY = false;
@@ -2124,30 +2133,46 @@ async function wizProbeZ () {
   }
 
   const state = await wizWaitState(['Idle', 'Alarm'], 30000);
-  await cmdLine('G90');                       // always restore absolute mode
+  await wizCmd('G90');                        // always restore absolute mode
   if (state === 'Alarm') {
     if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
     return false;
   }
 
-  await cmdLine('G10 L20 P1 Z0');
+  if (!(await wizCmd('G10 L20 P1 Z0'))) {
+    if (msg) msg.textContent = 'Could not set Z0 - machine busy? Retract by hand and retry.';
+    return false;
+  }
   WIZ.done.z = true;
   WIZ.wosZ = S.mz;                 // machine Z of the surface, before lifting
-  await wizLiftZ(5);
+  if (!(await wizLiftZ(5))) {
+    if (msg) msg.textContent = 'Z0 set, but the retract was refused - lift Z by hand before moving XY!';
+    return false;
+  }
   if (msg) msg.textContent = 'Z zeroed at the surface, lifted 5 mm.';
   wizRender();
   return true;
 }
 
 // Clear the work: raise Z 5 mm above the zero just set (G91 then back to G90).
-async function wizLiftZ (mm) {
-  try {
-    await cmdLine(`G91 G0 Z${Math.abs(mm)} F300`);
-    await wizWaitState(['Idle', 'Alarm'], 15000);
-  } finally {
-    await cmdLine('G90');                     // never leave the parser in G91
-    await wizWaitState(['Idle', 'Alarm'], 5000);
+// Send a command and insist: the controller refuses a line while the previous
+// one is still executing ("busy"), and a dropped retract leaves the tool in the
+// work - which is exactly what happened after probing.
+async function wizCmd (line, tries) {
+  for (let i = 0; i < (tries || 12); i++) {
+    const r = await cmdLine(line);
+    if (r && r.ok) return true;
+    await new Promise(x => setTimeout(x, 250));
   }
+  return false;
+}
+
+async function wizLiftZ (mm) {
+  const lifted = await wizCmd(`G91 G0 Z${Math.abs(mm)} F300`);
+  await wizWaitState(['Idle', 'Alarm'], 15000);
+  await wizCmd('G90');                        // never leave the parser in G91
+  await wizWaitState(['Idle', 'Alarm'], 5000);
+  return lifted;
 }
 
 function wizWaitState (wanted, timeout) {

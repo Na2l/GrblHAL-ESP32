@@ -302,8 +302,34 @@ await page.waitForTimeout(5000);
 check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
 check('WCS: then moves to the stored origin in machine coordinates',
   sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
-check('WCS: stops 10 mm above the stored surface',
-  sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
+check('WCS: restores the work origin at the stored point',
+  sent.includes('G90 G10 L20 P1 X0 Y0') && sent.includes('G90 G10 L20 P1 Z0'), JSON.stringify(sent));
+check('WCS: then lifts 10 mm above the surface',
+  sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
+
+// ---- probe: a refused retract must be retried, not dropped ---------------
+await page.evaluate(() => {
+  WIZ.done.z = false; S.probe = false; S.state = 'Idle'; S.mz = -95;
+  window.__busyOnce = 'G91 G0 Z5 F300';       // refuse the retract exactly once
+  window.__liftTries = 0;
+  const of = window.fetch;
+  window.__origFetch = window.__origFetch || of;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/command') && o && o.body === 'G91 G0 Z5 F300') window.__liftTries++;
+    if (String(u).includes('/api/command') && o && o.body === window.__busyOnce) {
+      window.__busyOnce = null;
+      return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
+    }
+    return window.__origFetch.apply(this, arguments);
+  };
+});
+sent.length = 0;
+const probed = await page.evaluate(() => wizProbeZ());
+await page.waitForTimeout(2500);
+check('probe: zeroes Z and retracts', probed === true, String(probed));
+check('probe: a "busy" retract is retried until it is accepted',
+  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G91 G0 Z5 F300'),
+  'attempts ' + await page.evaluate(() => window.__liftTries));
 
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
@@ -549,8 +575,34 @@ await page.waitForTimeout(5000);
 check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
 check('WCS: then moves to the stored origin in machine coordinates',
   sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
-check('WCS: stops 10 mm above the stored surface',
-  sent.some(c => /G90 G53 G0 Z-20\.000/.test(c)), JSON.stringify(sent));
+check('WCS: restores the work origin at the stored point',
+  sent.includes('G90 G10 L20 P1 X0 Y0') && sent.includes('G90 G10 L20 P1 Z0'), JSON.stringify(sent));
+check('WCS: then lifts 10 mm above the surface',
+  sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
+
+// ---- probe: a refused retract must be retried, not dropped ---------------
+await page.evaluate(() => {
+  WIZ.done.z = false; S.probe = false; S.state = 'Idle'; S.mz = -95;
+  window.__busyOnce = 'G91 G0 Z5 F300';       // refuse the retract exactly once
+  window.__liftTries = 0;
+  const of = window.fetch;
+  window.__origFetch = window.__origFetch || of;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/command') && o && o.body === 'G91 G0 Z5 F300') window.__liftTries++;
+    if (String(u).includes('/api/command') && o && o.body === window.__busyOnce) {
+      window.__busyOnce = null;
+      return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
+    }
+    return window.__origFetch.apply(this, arguments);
+  };
+});
+sent.length = 0;
+const probed = await page.evaluate(() => wizProbeZ());
+await page.waitForTimeout(2500);
+check('probe: zeroes Z and retracts', probed === true, String(probed));
+check('probe: a "busy" retract is retried until it is accepted',
+  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G91 G0 Z5 F300'),
+  'attempts ' + await page.evaluate(() => window.__liftTries));
 
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
