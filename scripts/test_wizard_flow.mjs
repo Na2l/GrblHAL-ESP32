@@ -288,9 +288,9 @@ await page.waitForTimeout(1200);
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
-check('trace: the square is the design box (-10,-10)-(0,0)',
+check('trace: starts and ends at the corner next to the origin',
   traceCmds.slice(1).every((c, i) => {
-    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
+    const want = [[-10,0],[0,0],[0,-10],[-10,-10],[-10,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
 
@@ -342,6 +342,9 @@ check('settings/about shows the firmware version and build date',
 // ---- the probe area follows the side on the table -----------------------
 const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
 const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
+check('probe area: sized by the short side so it stays on copper',
+  topBox && topBox.size <= Math.min(topBox.maxx - topBox.minx, topBox.maxy - topBox.miny),
+  'size ' + (topBox && topBox.size.toFixed(1)));
 check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
   JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
@@ -455,8 +458,8 @@ check('heightmap: probes the centre of the current side (bottom, mirrored Y)',
   /x=-5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
 check('heightmap: the head is moved to that centre',
   sent.some(c => /G90 G0 X-5\.000 Y5\.000 F800/.test(c)), sent.join(' | '));
-check('heightmap: area comes from the copper layer',
-  /size=16\.0/.test(probeQuery), probeQuery);
+check('heightmap: area comes from the copper layer and fits inside it',
+  /size=9\.0/.test(probeQuery), probeQuery);   // 10 mm box, short side * 0.9
 
 // -- cancel --------------------------------------------------------------
 page.once('dialog', d => d.accept());                      // Cancel asks first
@@ -583,9 +586,9 @@ await page.waitForTimeout(1200);
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
-check('trace: the square is the design box (-10,-10)-(0,0)',
+check('trace: starts and ends at the corner next to the origin',
   traceCmds.slice(1).every((c, i) => {
-    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10]][i];
+    const want = [[-10,0],[0,0],[0,-10],[-10,-10],[-10,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
 
@@ -637,6 +640,9 @@ check('settings/about shows the firmware version and build date',
 // ---- the probe area follows the side on the table -----------------------
 const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
 const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
+check('probe area: sized by the short side so it stays on copper',
+  topBox && topBox.size <= Math.min(topBox.maxx - topBox.minx, topBox.maxy - topBox.miny),
+  'size ' + (topBox && topBox.size.toFixed(1)));
 check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
   JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,

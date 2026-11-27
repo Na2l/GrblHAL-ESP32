@@ -1788,7 +1788,10 @@ async function designBox (folder, side) {
     box.side = side || null;
     box.cx = (box.minx + box.maxx) / 2;
     box.cy = (box.miny + box.maxy) / 2;
-    box.size = Math.max(box.maxx - box.minx, box.maxy - box.miny) * 1.1 + 5;
+    // Square grid over a rectangular board: size it by the SHORT side (minus a
+    // margin) so every probed point lands on copper. Sizing by the long side
+    // overhangs, and a point off the board never makes contact.
+    box.size = Math.min(box.maxx - box.minx, box.maxy - box.miny) * 0.9;
   }
   WIZ.box = box;
   return box;
@@ -2082,7 +2085,10 @@ async function wizTraceBoundary () {
   busyOverlay(true, `Tracing the ${label} boundary...`);
   try {
     if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
-    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+    // Start and finish next to the origin (min X, max Y = the top-left of the
+    // design), so the head ends where the operator is looking, not at the far
+    // bottom corner.
+    const pts = [[x0, y1], [x1, y1], [x1, y0], [x0, y0], [x0, y1]];
     for (const [x, y] of pts) {
       if (!(await wcsRun(`G90 G1 X${x.toFixed(3)} Y${y.toFixed(3)} F1500`))) {
         alert('Boundary move rejected - check the machine state.');
