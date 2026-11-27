@@ -1899,14 +1899,20 @@ function paintLayers (canvas, layers, marks) {
   const px = v => pad + (v - minx) * k;
   const py = v => H - pad - (v - miny) * k;
 
-  const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
-  if (prof) {
-    const r = (prof.tool || 0) / 2;
+  let board = marks && marks.board;
+  if (!board) {
+    const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
+    if (prof) {
+      const r = (prof.tool || 0) / 2;
+      board = { minx: prof.minx + r, maxx: prof.maxx - r, miny: prof.miny + r, maxy: prof.maxy - r };
+    }
+  }
+  if (board) {
     ctx.strokeStyle = 'rgba(233,238,244,0.55)';
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 4]);
-    ctx.strokeRect(px(prof.minx + r), py(prof.maxy - r),
-                   (prof.maxx - prof.minx - 2 * r) * k, (prof.maxy - prof.miny - 2 * r) * k);
+    ctx.strokeRect(px(board.minx), py(board.maxy),
+                   (board.maxx - board.minx) * k, (board.maxy - board.miny) * k);
     ctx.setLineDash([]);
   }
 
@@ -1941,6 +1947,10 @@ function paintLayers (canvas, layers, marks) {
     ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
     ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+    // A legend instead of text on top of the traces.
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#3ddc84';
+    ctx.fillText('WCS 0,0 (work origin)', 10, 16);
   }
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
@@ -1986,6 +1996,26 @@ function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
   if (c && c.__layers) paintLayers(c, c.__layers,
     { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y}, machine: {x: S.mx, y: S.my} });
+}
+
+// The workpiece edge, taken from the profile file whether or not it is ticked:
+// the operator needs the board boundary, not only the traces.
+async function boardRectFor (folder, cacheKey) {
+  let files = FILES_CACHE[cacheKey || folder] || [];
+  if (!files.length) {
+    try { const r = await api('/api/files?path=' + encodeURIComponent('/' + (folder || '')));
+          files = r.files || []; } catch (e) { return null; }
+  }
+  const f = files.find(x => !x.d && /^(profile|outline)\b/i.test(x.n));
+  if (!f) return null;
+  try {
+    const r = await fetch('/api/file?path=/' + [folder, f.n].filter(Boolean).map(encodeURIComponent).join('/'), {cache:'no-store'});
+    if (!r.ok) return null;
+    const tp = parseToolpath(await r.text());
+    if (!tp) return null;
+    const r2 = (tp.tool || 0) / 2;
+    return { minx: tp.minx + r2, maxx: tp.maxx - r2, miny: tp.miny + r2, maxy: tp.maxy - r2 };
+  } catch (e) { return null; }
 }
 
 // ---- file selection used by both browsers --------------------------------
@@ -2047,7 +2077,8 @@ async function wizPreviewLayers () {
   }
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
-  paintLayers(canvas, layers, null);
+  const board = await boardRectFor(WIZ.project);
+  paintLayers(canvas, layers, board ? {board} : null);
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
@@ -2309,7 +2340,8 @@ async function wizXYPreview () {
     if (!fr.ok) throw new Error('http ' + fr.status);
     const text = await fr.text();
     drawToolpath(canvas, text, null);
-    drawToolpathPaint(canvas, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
+    const board = await boardRectFor(WIZ.project);
+    paintLayers(canvas, canvas.__layers || [], { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y}, board });
     if (info) {
       const b = canvas.__tp;
       info.textContent = `${f.n} · ${(b.maxx - b.minx).toFixed(1)} × ${(b.maxy - b.miny).toFixed(1)} mm · `
@@ -3202,7 +3234,8 @@ async function filesPreview () {
     } catch (e) {}
   }
   if (token !== PREVIEW_TOKEN) return;
-  paintLayers(canvas, layers, {wcs:{x:0,y:0}});
+  const board = await boardRectFor(FILES_CURRENT || '');
+  paintLayers(canvas, layers, {wcs:{x:0,y:0}, board});
   if (info) info.textContent = layers.length
     ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'
     : 'nothing to draw (empty or unreadable)';
