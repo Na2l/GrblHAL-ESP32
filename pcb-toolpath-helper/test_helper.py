@@ -215,5 +215,31 @@ class TestVerify(unittest.TestCase):
         self.assertIn("tool changes across the folder: 2", r.stdout)
 
 
+class TestSingleSided(unittest.TestCase):
+    """A one-sided board carries its copper on one layer; the wrapper must pick it."""
+
+    def setUp(self):
+        import tempfile, os
+        import flatcam_gen
+        self.gen = flatcam_gen
+        self.dir = tempfile.mkdtemp()
+        self.top = os.path.join(self.dir, "F_Cu.gtl")
+        self.bottom = os.path.join(self.dir, "B_Cu.gbl")
+        # 2 pads vs 2 pads + 40 traces
+        open(self.top, "w").write("%FSLAX46Y46*%\n" + "X1000000Y1000000D03*\n" * 2)
+        open(self.bottom, "w").write("%FSLAX46Y46*%\n" + "X1000000Y1000000D03*\n" * 2
+                                     + "X1000000Y1000000D02*X2000000Y2000000D01*\n" * 40)
+
+    def test_counts_draws(self):
+        self.assertEqual(self.gen.gerber_draws(self.top), 2)
+        self.assertEqual(self.gen.gerber_draws(self.bottom), 82)
+
+    def test_auto_picks_the_layer_with_the_artwork(self):
+        self.assertGreater(self.gen.gerber_draws(self.bottom), self.gen.gerber_draws(self.top) * 2)
+
+    def test_missing_file_counts_zero(self):
+        self.assertEqual(self.gen.gerber_draws(os.path.join(self.dir, "nope.gtl")), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
