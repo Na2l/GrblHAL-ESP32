@@ -10,7 +10,9 @@ Patches:
 1. main/grbl/config.h        -> N_AXIS 4 (the driver map exposes X/Y/Z/A)
 2. main/networking/ftpd.c    -> do not mount the SD card from ftpd_init()
                                 (race with the startup mount crashes the board)
-3. main/grbl/protocol.c      -> report the status of commands injected through
+3. main/sdcard/fs_fatfs.c    -> map 'a' to FA_WRITE|FA_OPEN_APPEND (the logger
+                                needs append; it silently created nothing before)
+4. main/grbl/protocol.c      -> report the status of commands injected through
                                 grbl.enqueue_gcode() (otherwise a bad command
                                 from the web console fails silently)
 """
@@ -68,6 +70,20 @@ def main():
         "            else if((gc_state.last_error = gc_execute_block(xcommand)) != Status_OK)\n"
         "                grbl.report.status_message(gc_state.last_error); // report to the calling stream",
         "main/grbl protocol.c report injected command errors",
+    )
+    ok &= patch(
+        "main/sdcard/fs_fatfs.c",
+        "            if (*mode == 'r')\n"
+        "                flags |= FA_READ;\n"
+        "            else if (*mode == 'w')\n"
+        "                flags |= FA_WRITE | FA_CREATE_ALWAYS;",
+        "            if (*mode == 'r')\n"
+        "                flags |= FA_READ;\n"
+        "            else if (*mode == 'w')\n"
+        "                flags |= FA_WRITE | FA_CREATE_ALWAYS;\n"
+        "            else if (*mode == 'a')\n"
+        "                flags |= FA_WRITE | FA_OPEN_APPEND;     // append, create if missing",
+        "main/sdcard fs_fatfs append mode",
     )
     return 0 if ok else 1
 
