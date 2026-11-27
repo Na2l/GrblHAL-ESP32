@@ -399,6 +399,8 @@ check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('the board view offers zoom controls',
+  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini, #files-slot-board button.mini')].length)) >= 3);
 check('the view includes the origin, so the target is visible',
   await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
     return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),
@@ -792,6 +794,8 @@ check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('the board view offers zoom controls',
+  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini, #files-slot-board button.mini')].length)) >= 3);
 check('the view includes the origin, so the target is visible',
   await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
     return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),

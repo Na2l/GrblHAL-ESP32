@@ -488,6 +488,12 @@ canvas{width:100%;height:220px;display:block}
 <template id="tpl-consolecmds"><div id="consolecmds" style="display:inline-flex;flex-wrap:wrap;gap:6px"
  title="Queries run at once; commands that move, zero or unlock only fill the box"></div></template>
 <template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
+ <div class="row" style="margin-bottom:6px;gap:6px">
+  <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
+  <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
+  <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
+  <span class="small muted">wheel to zoom · drag to pan</span>
+ </div>
  <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
  <div class="small muted" id="boardviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div></template>
 <template id="tpl-limits"><div class="card"><h3>Limit switches <button class="iBtn" onclick="showHelp('limits')">ⓘ</button></h3>
