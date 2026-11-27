@@ -322,6 +322,15 @@ check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.
 check('flip page tells the operator to zero at the opposite corner in Y',
   await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
+// ---- a stale homed latch must not bypass the guard -----------------------
+let msg = '';
+page.once('dialog', async d => { msg = d.message(); await d.dismiss(); });
+sent.length = 0;
+await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
+await page.waitForTimeout(600);
+check('trace: refuses when the controller reports an unknown position, even with a stale latch',
+  /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -559,6 +568,15 @@ check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
 check('flip page tells the operator to zero at the opposite corner in Y',
   await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+
+// ---- a stale homed latch must not bypass the guard -----------------------
+let msg = '';
+page.once('dialog', async d => { msg = d.message(); await d.dismiss(); });
+sent.length = 0;
+await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
+await page.waitForTimeout(600);
+check('trace: refuses when the controller reports an unknown position, even with a stale latch',
+  /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

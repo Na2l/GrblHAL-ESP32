@@ -2004,8 +2004,19 @@ function wizNotHomedNote () {
 // sits: the copper box of the project (or the travel limits when no project is
 // selected). Requires a homed machine; Z is raised clear first.
 async function wizTraceBoundary () {
-  if (!wizHomed()) { alert('Home the machine first - the boundary is drawn in machine coordinates.'); return; }
+  // Stricter than the wizard gate: this action trusts the controller's own
+  // homed mask, not the page's fallback latch - a stale latch after a reboot
+  // would otherwise let it drive to coordinates it only thinks it knows.
+  if (((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK) {
+    alert('Home the machine first - the boundary is drawn in machine coordinates and the position is unknown.');
+    return;
+  }
   if (S.state !== 'Idle') { alert('Machine must be idle.'); return; }
+  if (Math.abs((S.mx ?? 0) - (S.x ?? 0)) < 0.01 && Math.abs((S.my ?? 0) - (S.y ?? 0)) < 0.01) {
+    alert('No work origin yet: jog to the board corner and press Zero XY first - otherwise the ' +
+          'design box would be traced past the machine limits.');
+    return;
+  }
 
   const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
   let x0, y0, x1, y1, label;
@@ -2504,6 +2515,12 @@ function render() {
   if (S.state === 'Homing') WIZ.sawHoming = true;
   else if (WIZ.sawHoming && (S.state === 'Idle' || S.state === 'Jog')) { WIZ.sawHoming = false; WIZ.homedLatch = true; }
   else if (S.state === 'Alarm') { WIZ.sawHoming = false; WIZ.homedLatch = false; }
+
+  // The latch is only a fallback for builds that stop reporting homed. If the
+  // controller says the position is unknown (after a reboot or a reset), trust
+  // it - otherwise the wizard keeps believing a stale "homed" from this page.
+  if (!WIZ.sawHoming && ((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK)
+    WIZ.homedLatch = false;
 
   if (parseRoute().name === 'wizard-pcb') {
     const ws = $('#wizstate');
