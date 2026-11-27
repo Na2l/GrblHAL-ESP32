@@ -134,10 +134,10 @@ def tcl_script(paths, out_dir, opts):
     lines += [
         "",
         "isolate %(src)s %(isotool)s -passes %(passes)s -overlap %(overlap)s -iso_type 2 "
-        "-clear_leftovers 1 -combine 1 -outname top_iso",
-        "cncjob top_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
-        "-feedrate_z %(feedz)s -pp default -outname top_cnc",
-        "write_gcode top_cnc %s/top.nc" % out_dir,
+        "-clear_leftovers 1 -combine 1 -outname %(src)s_iso",
+        "cncjob %(src)s_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
+        "-feedrate_z %(feedz)s -pp default -outname %(src)s_cnc",
+        "write_gcode %%(src)s_cnc %s/top.nc" % out_dir,
     ]
 
     if paths.get("bottom") and not single:
