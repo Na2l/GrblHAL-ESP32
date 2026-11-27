@@ -2055,9 +2055,26 @@ async function wizTraceBoundary () {
     const wcoX = (S.mx ?? 0) - (S.x ?? 0), wcoY = (S.my ?? 0) - (S.y ?? 0);
     const mX0 = x0 + wcoX, mX1 = x1 + wcoX, mY0 = y0 + wcoY, mY1 = y1 + wcoY;
     if (mX0 < minX || mX1 > maxX || mY0 < minY || mY1 > maxY) {
-      alert(`The ${label} boundary (work X ${x0}..${x1}, Y ${y0}..${y1}) would reach machine ` +
-            `X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
-            `outside the travel limits X ${minX}..${maxX}, Y ${minY}..${maxY}.`);
+      const need = [];
+      if (mX1 > maxX) need.push(`X is ${(mX1 - maxX).toFixed(1)} mm past the ${maxX.toFixed(0)} end`);
+      if (mX0 < minX) need.push(`X is ${(minX - mX0).toFixed(1)} mm past the ${minX.toFixed(0)} end`);
+      if (mY1 > maxY) need.push(`Y is ${(mY1 - maxY).toFixed(1)} mm past the ${maxY.toFixed(0)} end`);
+      if (mY0 < minY) need.push(`Y is ${(minY - mY0).toFixed(1)} mm past the ${minY.toFixed(0)} end`);
+
+      // What the operator can actually do about it, in machine coordinates.
+      const fix = [];
+      if (mY0 < minY) fix.push(`the origin must sit at machine Y ${(minY - y0).toFixed(1)} or higher, ` +
+                               `i.e. zero at the opposite corner in Y or move the board`);
+      if (mY1 > maxY) fix.push(`the origin must sit at machine Y ${(maxY - y1).toFixed(1)} or lower`);
+      if (mX0 < minX) fix.push(`the origin must sit at machine X ${(minX - x0).toFixed(1)} or higher`);
+      if (mX1 > maxX) fix.push(`the origin must sit at machine X ${(maxX - x1).toFixed(1)} or lower`);
+
+      alert(`The ${label} is ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm and starts at the origin you set ` +
+            `(machine X ${wcoX.toFixed(1)}, Y ${wcoY.toFixed(1)}).\n\n` +
+            `It would need to reach machine X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
+            `but travel is X ${minX.toFixed(0)}..${maxX.toFixed(0)}, Y ${minY.toFixed(0)}..${maxY.toFixed(0)}.\n\n` +
+            `Out of range: ${need.join('; ')}.\n` +
+            (fix.length ? `Fix: ${fix.join('; ')}.` : ''));
       return;
     }
   } catch (e) {}

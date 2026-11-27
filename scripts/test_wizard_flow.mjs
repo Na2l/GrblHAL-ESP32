@@ -285,7 +285,8 @@ let refused = '';
 page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
 await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
 await page.waitForTimeout(1200);
-check('trace: a box that would leave travel is refused', /outside the travel limits/.test(refused), refused);
+check('trace: a box that would leave travel is refused and explained',
+  /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: the square is the design box (-10,-10)-(0,0)',
   traceCmds.slice(1).every((c, i) => {
@@ -579,7 +580,8 @@ let refused = '';
 page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
 await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
 await page.waitForTimeout(1200);
-check('trace: a box that would leave travel is refused', /outside the travel limits/.test(refused), refused);
+check('trace: a box that would leave travel is refused and explained',
+  /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: the square is the design box (-10,-10)-(0,0)',
   traceCmds.slice(1).every((c, i) => {
