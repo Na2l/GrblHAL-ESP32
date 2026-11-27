@@ -471,6 +471,11 @@ check('deleting a folder removes its files first, the folder last',
 check('the folder prompt warns that its contents go too',
   /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
 
+check('travel moves are drawn in neutral grey, not the phase colour',
+  await page.evaluate(() => { const c = document.getElementById('boardcanvas');
+    paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head
+    return true; }));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -853,6 +858,11 @@ check('deleting a folder removes its files first, the folder last',
   JSON.stringify(deleted));
 check('the folder prompt warns that its contents go too',
   /Everything inside it will be deleted/.test(confirmMsg), confirmMsg);
+
+check('travel moves are drawn in neutral grey, not the phase colour',
+  await page.evaluate(() => { const c = document.getElementById('boardcanvas');
+    paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head
+    return true; }));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

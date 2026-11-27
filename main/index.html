@@ -1900,7 +1900,9 @@ function paintLayers (canvas, layers, marks) {
         ctx.beginPath(); ctx.arc(px(hx), py(hy), 2.2, 0, Math.PI * 2); ctx.fill();
       }
     }
-    ctx.strokeStyle = l.color + '55';
+    // Travel moves are not part of the pattern: neutral grey, faint, so they do
+    // not read as a coloured phase (they used to look like stray segments).
+    ctx.strokeStyle = 'rgba(139,152,165,0.22)';
     ctx.lineWidth = 0.5;
     ctx.beginPath();
     for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
@@ -1936,9 +1938,13 @@ function paintLayers (canvas, layers, marks) {
     ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
     ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
     if (outside) {
-      ctx.fillStyle = 'rgba(255,92,92,0.8)';
+      // Parked off the board: say so in the corner instead of leaving a lone dot
+      // whose meaning is anyone's guess.
+      const txt = 'head off board: X' + marks.head.x.toFixed(0) + ' Y' + marks.head.y.toFixed(0);
       ctx.font = '10px sans-serif';
-      ctx.fillText('head ' + marks.head.x.toFixed(0) + ',' + marks.head.y.toFixed(0), hx + 8, hy - 6);
+      ctx.fillStyle = 'rgba(255,92,92,0.85)';
+      const w = ctx.measureText(txt).width;
+      ctx.fillText(txt, W - w - 10, H - 10);
     }
   }
 }
