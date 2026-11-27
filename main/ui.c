@@ -114,11 +114,20 @@ static void ui_snapshot_task (void *arg)
     ui_status.alarm = (ui_status.state & STATE_ALARM) ? (uint8_t)sys.alarm : 0;
     if(ui_status.alarm != 0)
         ui_status.last_alarm = ui_status.alarm;
-    memcpy((void *)ui_status.pos, gc_state.position, sizeof(float) * N_AXIS);
     // grbl's own machine position - exactly what the realtime status report
     // prints as MPos: steps/step_per_mm, so every offset (G54.., G92, tool) is
     // already accounted for. Do not derive it from WPos + WCO.
     system_convert_array_steps_to_mpos((float *)ui_status.mpos, sys.position);
+
+    // Work position = machine - offsets, computed here rather than copied from
+    // gc_state.position: the parser's cached position is not re-synced when an
+    // offset changes (G10 L20), so right after zeroing it still held the machine
+    // values and the UI showed X -213 instead of X 0.
+    {
+        uint_fast8_t idx;
+        for(idx = 0; idx < N_AXIS; idx++)
+            ui_status.pos[idx] = ui_status.mpos[idx] - gc_get_offset(idx, false);
+    }
 
     if(hal.limits.get_state)
         lim = limit_signals_merge(hal.limits.get_state());
