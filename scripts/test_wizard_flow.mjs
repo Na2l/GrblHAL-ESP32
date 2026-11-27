@@ -87,10 +87,12 @@ const server = http.createServer((req, res) => {
         if (/\/wcs\.json$/.test(fp) || /\/wos\.json$/.test(fp))
           return wos ? json(res, wos) : json(res, { ok: false }, 404);
         // the CAM mirrors the bottom copper in Y, so the fixture does too
-        const body = /bottom\.nc$/i.test(fp)
-          ? ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0']
-          : gcode;
-        res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body.join('\n'));
+        let body = gcode;
+        if (/bottom\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0'];
+        else if (/drills\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-5 Y-5', 'G1 X-5 Y-5'];
+        else if (/profile\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-12 Y-12', 'G1 X2 Y-12', 'G1 X2 Y2', 'G1 X-12 Y2', 'G1 X-12 Y-12'];
+        const body2 = body;
+        res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body2.join('\n'));
       }
       case '/api/output': res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('');
       case '/api/command': sent.push(body); return json(res, { ok: true });
@@ -400,6 +402,31 @@ check('the view includes the origin, so the target is visible',
   JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
+
+// ---- multi-file viewer ---------------------------------------------------
+await page.evaluate(() => { go('files'); document.getElementById('fpath').textContent = '/relay4'; });
+await page.waitForTimeout(400);
+await page.evaluate(() => filesLoad());          // go() already started a load of '/'
+await page.waitForTimeout(1800);
+check('files page offers a checkbox per G-code file',
+  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
+await page.evaluate(() => {
+  document.querySelectorAll('#fchecks .filchk').forEach(c => { c.checked = true; c.onchange && c.onchange(); });
+});
+await page.waitForTimeout(1500);
+const layerInfo = await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas');
+  return { n: (c.__layers || []).length, colors: (c.__layers || []).map(l => l.color) };
+});
+check('viewer draws every ticked file in its own colour',
+  layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
+let delMsg = '';
+page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
+check('every file/folder row offers a delete button',
+  (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) > 0);
+await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].click());
+await page.waitForTimeout(800);
+check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
@@ -717,6 +744,31 @@ check('the view includes the origin, so the target is visible',
   JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
+
+// ---- multi-file viewer ---------------------------------------------------
+await page.evaluate(() => { go('files'); document.getElementById('fpath').textContent = '/relay4'; });
+await page.waitForTimeout(400);
+await page.evaluate(() => filesLoad());          // go() already started a load of '/'
+await page.waitForTimeout(1800);
+check('files page offers a checkbox per G-code file',
+  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
+await page.evaluate(() => {
+  document.querySelectorAll('#fchecks .filchk').forEach(c => { c.checked = true; c.onchange && c.onchange(); });
+});
+await page.waitForTimeout(1500);
+const layerInfo = await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas');
+  return { n: (c.__layers || []).length, colors: (c.__layers || []).map(l => l.color) };
+});
+check('viewer draws every ticked file in its own colour',
+  layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
+let delMsg = '';
+page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
+check('every file/folder row offers a delete button',
+  (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) > 0);
+await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].click());
+await page.waitForTimeout(800);
+check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

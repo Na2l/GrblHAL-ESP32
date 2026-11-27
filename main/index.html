@@ -271,7 +271,14 @@ canvas{width:100%;height:220px;display:block}
    <input type="file" id="fup">
    <button class="p" onclick="uploadFile()">Upload</button>
   </div>
-  <div class="card"><ul class="files" id="flist"><li class="muted">loading…</li></ul></div>
+  <div class="split">
+   <div class="card"><h3>Card</h3><ul class="files" id="flist"><li class="muted">loading…</li></ul></div>
+   <div>
+    <div class="card"><h3>View <span class="small muted" id="fviewinfo"></span></h3>
+     <div class="row" id="fchecks" style="margin-bottom:8px"></div>
+     <div id="files-slot-board"></div></div>
+   </div>
+  </div>
  </section>
 
  <!-- MACHINE (Settings) -->
@@ -1681,7 +1688,7 @@ async function wizStep1 () {
             + `<span class="caret">${open ? '▾' : '▸'}</span>${f.n}</div>`;
     if (open) {
       row += files.map(n => /\.(nc|gcode|tap|txt)$/i.test(n)
-        ? `<div class="tfile" onclick="wizPreview('${esc(WIZ.project)}','${esc(n)}')">${n}</div>`
+        ? `<div class="tfile" onclick="wizToggleFile('${esc(n)}')">${n}</div>`
         : `<div class="tfile muted">${n}</div>`).join('');
       row += ['top', 'bottom', 'drills', 'profile']
         .filter(w => !files.some(n => n.toLowerCase().startsWith(w)))
@@ -1695,14 +1702,29 @@ async function wizStep1 () {
     <div class="card"><h3>SD card</h3>
       <div class="tree" id="wiztree">${tree || '<div class="small muted">No folders on the card.</div>'}</div>
       <div class="row" style="margin-top:10px"><button onclick="go('files')">Open Files</button></div></div>
-    <div style="position:relative"><div id="wiz-slot-board"></div>
+    <div style="position:relative"><div id="wizchecks" class="row" style="margin-bottom:8px"></div>
+      <div id="wiz-slot-board"></div>
       <div id="wizspin" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none">
         <span class="spin big"></span></div></div>
    </div>`;
 
   mountCard('boardview', 'wiz-slot-board');
-  const top = files.find(n => n.toLowerCase().startsWith('top')) || files[0];
-  if (top) wizPreview(WIZ.project, top);
+
+  // Tick which phases to draw; copper by default, then whatever was ticked.
+  const names = files.filter(n => /\.(nc|gcode|tap)$/i.test(n));
+  WIZ.checked = (WIZ.checked || []).filter(n => names.includes(n));
+  if (!WIZ.checked.length) WIZ.checked = names.filter(n => /^top/i.test(n));
+  if (!WIZ.checked.length && names.length) WIZ.checked = [names[0]];
+  const box = $('#wizchecks');
+  if (box) {
+    box.innerHTML = fileChecksHTML(names.map(n => ({n, d:false})), WIZ.project, WIZ.checked);
+    box.querySelectorAll('.filchk').forEach(c => c.onchange = () => {
+      const n = c.dataset.name;
+      WIZ.checked = c.checked ? [...new Set([...WIZ.checked, n])] : WIZ.checked.filter(x => x !== n);
+      wizPreviewLayers();
+    });
+  }
+  wizPreviewLayers();
 
   if (WIZ.scrollToPreview) wizScrollToNext();
 }
@@ -1798,15 +1820,20 @@ async function designBox (folder, side) {
 }
 
 // ---- toolpath preview ------------------------------------------------------
-// Minimal G-code reader: enough to show what a phase file will cut (modal
-// G0/G1, G90/G91). Rapids are dim, cutting moves are drawn in the accent.
-function drawToolpath (canvas, text, label) {
-  const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#0b1117';
-  ctx.fillRect(0, 0, W, H);
+// parseToolpath() reads a phase file once (modal G0/G1, G90/G91); paintLayers()
+// draws any number of parsed layers in their own colour and adds the markers.
+const LAYER_COLORS = [
+  { re: /^top/i,              c: '#4f9cf9' },   // copper traces
+  { re: /^bottom/i,           c: '#8bb4f7' },
+  { re: /^drill/i,            c: '#ff5c5c' },   // holes
+  { re: /^profile|^outline/i, c: '#ffd166' }    // cut-out
+];
+function layerColor (name) {
+  for (const l of LAYER_COLORS) if (l.re.test(name)) return l.c;
+  return '#9aa7b4';
+}
 
+function parseToolpath (text) {
   let x = 0, y = 0, absolute = true, motion = 1;
   let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
   const cuts = [], rapids = [];
@@ -1816,84 +1843,73 @@ function drawToolpath (canvas, text, label) {
     if (!line || line[0] === '(' || line[0] === ';' || line[0] === '%') continue;
     if (line.indexOf('G90') >= 0) absolute = true;
     if (line.indexOf('G91') >= 0) absolute = false;
-    const g = line.match(/G0*([01])\b/);
+    const g = line.match(/G0*([0-3])\b/);
     if (g) motion = +g[1];
     if (!/[XY]/.test(line)) continue;
     const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/);
     if (!mx && !my) continue;
     const nx = absolute ? (mx ? parseFloat(mx[1]) : x) : x + (mx ? parseFloat(mx[1]) : 0);
     const ny = absolute ? (my ? parseFloat(my[1]) : y) : y + (my ? parseFloat(my[1]) : 0);
-    if (isFinite(nx) && isFinite(ny)) {
-      (motion === 0 ? rapids : cuts).push([x, y, nx, ny]);
-      minx = Math.min(minx, nx); maxx = Math.max(maxx, nx);
-      miny = Math.min(miny, ny); maxy = Math.max(maxy, ny);
-      x = nx; y = ny;
-    }
+    if (!isFinite(nx) || !isFinite(ny)) continue;
+    (motion === 0 ? rapids : cuts).push([x, y, nx, ny]);
+    minx = Math.min(minx, nx); maxx = Math.max(maxx, nx);
+    miny = Math.min(miny, ny); maxy = Math.max(maxy, ny);
+    x = nx; y = ny;
   }
 
-  if (!isFinite(minx) || maxx === minx || maxy === miny) {
-    if (label) label.textContent = 'No XY moves found in this file.';
-    return;
-  }
-
-  canvas.__tp = { cuts, rapids, minx, maxx, miny, maxy };
-  drawToolpathPaint(canvas, null);
-
-  if (label) label.textContent = `${(maxx - minx).toFixed(1)} × ${(maxy - miny).toFixed(1)} mm · `
-    + `${cuts.length} cutting moves, ${rapids.length} rapids · blue = cut`;
+  if (!isFinite(minx) || maxx === minx || maxy === miny) return null;
+  return { cuts, rapids, minx, maxx, miny, maxy };
 }
 
-// Repaint from the cached geometry, adding the WCS origin (target) and the live
-// head. Called on every poll while the XY step is open: no re-parsing, no
-// transfer, nothing added to the controller.
-function drawToolpathPaint (canvas, marks) {
-  const tp = canvas.__tp;
-  if (!tp || !canvas.isConnected) return;
+function paintLayers (canvas, layers, marks) {
+  if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
-  const { cuts, rapids } = tp;
-  let { minx, maxx, miny, maxy } = tp;
-
-  // The markers must be inside the picture: the origin usually sits just outside
-  // the copper box (the board is bigger than its copper), so include whatever we
-  // are going to draw before scaling.
-  if (marks) {
-    // Only the origin may extend the view (it sits just outside the copper).
-    // The head must NOT: if it is parked far away the whole board would shrink
-    // into a corner - it is clamped to the edge below instead.
-    if (marks.wcs) {
-      minx = Math.min(minx, marks.wcs.x); maxx = Math.max(maxx, marks.wcs.x);
-      miny = Math.min(miny, marks.wcs.y); maxy = Math.max(maxy, marks.wcs.y);
-    }
-    const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
-    minx -= mx; maxx += mx; miny -= my; maxy += my;
-  }
-  canvas.__view = { minx, maxx, miny, maxy };
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0b1117';
   ctx.fillRect(0, 0, W, H);
 
+  layers = (layers || []).filter(l => l && l.cuts);
+  canvas.__layers = layers;
+  canvas.__tp = layers[0] || null;
+  if (!layers.length) return;
+
+  let minx = Math.min(...layers.map(l => l.minx)), maxx = Math.max(...layers.map(l => l.maxx));
+  let miny = Math.min(...layers.map(l => l.miny)), maxy = Math.max(...layers.map(l => l.maxy));
+
+  // The origin may extend the view (it sits just outside the copper); the head
+  // must not, or a head parked far away would shrink the whole board.
+  if (marks && marks.wcs) {
+    minx = Math.min(minx, marks.wcs.x); maxx = Math.max(maxx, marks.wcs.x);
+    miny = Math.min(miny, marks.wcs.y); maxy = Math.max(maxy, marks.wcs.y);
+  }
+  const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
+  minx -= mx; maxx += mx; miny -= my; maxy += my;
+  canvas.__view = { minx, maxx, miny, maxy };
+
   const pad = 14;
   const k = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
   const px = v => pad + (v - minx) * k;
-  const py = v => H - pad - (v - miny) * k;          // G-code Y is up, canvas Y is down
+  const py = v => H - pad - (v - miny) * k;
 
-  ctx.lineWidth = 0.6;
-  ctx.strokeStyle = 'rgba(139,152,165,0.35)';
-  ctx.beginPath();
-  for (const [x0, y0, x1, y1] of rapids) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
-  ctx.stroke();
+  for (const l of layers) {
+    ctx.strokeStyle = l.color + '55';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+    ctx.stroke();
 
-  ctx.lineWidth = 0.9;
-  ctx.strokeStyle = '#4f9cf9';
-  ctx.beginPath();
-  for (const [x0, y0, x1, y1] of cuts) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
-  ctx.stroke();
+    ctx.strokeStyle = l.color;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+    ctx.stroke();
+  }
 
   if (!marks) return;
 
-  if (marks.wcs) {                                  // the origin the user set
+  if (marks.wcs) {
     const cx = px(marks.wcs.x), cy = py(marks.wcs.y);
     ctx.strokeStyle = '#3ddc84';
     ctx.lineWidth = 1.2;
@@ -1904,8 +1920,9 @@ function drawToolpathPaint (canvas, marks) {
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const hx = clamp(px(marks.head.x), 6, W - 6), hy = clamp(py(marks.head.y), 6, H - 6);
-    const outside = hx !== px(marks.head.x) || hy !== py(marks.head.y);
+    const hx0 = px(marks.head.x), hy0 = py(marks.head.y);
+    const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
+    const outside = hx !== hx0 || hy !== hy0;
     ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
     ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(255,92,92,0.55)';
@@ -1920,10 +1937,68 @@ function drawToolpathPaint (canvas, marks) {
   }
 }
 
-// Live head marker: the poll already has the position, so this is one repaint.
+function drawToolpath (canvas, text, label) {
+  const tp = parseToolpath(text);
+  if (!tp) { if (label) label.textContent = 'No XY moves found in this file.'; return; }
+  paintLayers(canvas, [{ name: 'file', color: '#4f9cf9', ...tp }], null);
+  if (label) label.textContent = `${(tp.maxx - tp.minx).toFixed(1)} × ${(tp.maxy - tp.miny).toFixed(1)} mm · `
+    + `${tp.cuts.length} cutting moves, ${tp.rapids.length} rapids`;
+}
+
+function drawToolpathPaint (canvas, marks) {
+  if (!canvas) return;
+  paintLayers(canvas, canvas.__layers || [], marks);
+}
+
+// Live head marker on whichever board view is mounted; the poll calls this.
 function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
-  if (c && c.__tp) drawToolpathPaint(c, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
+  if (c && c.__layers) paintLayers(c, c.__layers, { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y} });
+}
+
+// ---- file selection used by both browsers --------------------------------
+async function loadLayers (folder, names, canvas) {
+  const layers = [];
+  for (const n of names) {
+    try {
+      const r = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(n)}`, {cache:'no-store'});
+      if (!r.ok) continue;
+      const tp = parseToolpath(await r.text());
+      if (tp) layers.push({ name: n, color: layerColor(n), ...tp });
+    } catch (e) {}
+  }
+  return layers;
+}
+
+// Checkbox list for the files of a folder; `onChange` redraws the preview.
+function fileChecksHTML (files, folder, checked) {
+  const shown = files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n));
+  if (!shown.length) return '<span class="small muted">no G-code in this folder</span>';
+  return shown.map(f => `<label class="small" style="margin-right:12px;white-space:nowrap">
+      <input type="checkbox" class="filchk" data-name="${f.n}" ${checked.includes(f.n) ? 'checked' : ''}>
+      <span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${layerColor(f.n)}"></span>
+      ${f.n}</label>`).join('');
+}
+
+function wizToggleFile (name) {
+  const cur = WIZ.checked || [];
+  WIZ.checked = cur.includes(name) ? cur.filter(n => n !== name) : [...new Set([...cur, name])];
+  wizRender();
+}
+
+async function wizPreviewLayers () {
+  const canvas = document.getElementById('boardcanvas');
+  const info = document.getElementById('boardviewinfo');
+  if (!canvas) return;
+  if (!WIZ.project || !(WIZ.checked || []).length) {
+    paintLayers(canvas, [], null);
+    if (info) info.textContent = 'tick a file to draw it';
+    return;
+  }
+  if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
+  const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
+  paintLayers(canvas, layers, null);
+  if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
 async function wizPreview (folder, file) {
@@ -2888,8 +2963,9 @@ async function sdMount() {
   setTimeout(() => { setBusy(mountBtn, false); filesLoad(); }, 1200);
 }
 
+let FILES_CHECKED = [];        // files ticked in the Files page viewer
+
 async function filesLoad() {
-  let path = '/';
   const fpath = $('#fpath').textContent || '/';
   try {
     const r = await api('/api/files?path=' + encodeURIComponent(fpath));
@@ -2902,14 +2978,64 @@ async function filesLoad() {
     }
     r.files.forEach(f => {
       const li = document.createElement('li');
-      const n = document.createElement('span'); n.className = 'nm'; n.textContent = (f.d ? '▸ ' : '') + f.n;
-      const s = document.createElement('span'); s.className = 'sz'; s.textContent = f.d ? '' : (f.s/1024).toFixed(1) + ' KB';
-      li.appendChild(n); li.appendChild(s);
-      if (f.d) li.onclick = () => { $('#fpath').textContent = (fpath === '/' ? '' : fpath) + '/' + f.n; filesLoad(); };
+      const n = document.createElement('span'); n.className = 'nm';
+      n.textContent = (f.d ? '▸ ' : '') + f.n;
+      n.title = f.d ? 'open folder' : 'show in the viewer';
+      const sz = document.createElement('span'); sz.className = 'sz'; sz.textContent = f.d ? '' : (f.s/1024).toFixed(1) + ' KB';
+      const del = document.createElement('button');
+      del.textContent = '✕'; del.className = 'mini'; del.title = 'delete ' + (f.d ? 'folder (must be empty)' : 'file');
+      del.onclick = async (ev) => {
+        ev.stopPropagation();
+        if (!confirm('Delete ' + (fpath === '/' ? '' : fpath) + '/' + f.n + (f.d ? ' (folder must be empty)' : '') + '?')) return;
+        const res = await api('/api/files?path=' + encodeURIComponent((fpath === '/' ? '' : fpath) + '/' + f.n), {method:'DELETE'});
+        if (!res || !res.ok) alert('Delete failed: ' + ((res && res.msg) || 'unknown'));
+        filesLoad();
+      };
+      li.appendChild(n); li.appendChild(sz); li.appendChild(del);
+      li.onclick = () => {
+        if (f.d) { $('#fpath').textContent = (fpath === '/' ? '' : fpath) + '/' + f.n; filesLoad(); return; }
+        const i = FILES_CHECKED.indexOf(f.n);
+        if (i >= 0) FILES_CHECKED.splice(i, 1); else FILES_CHECKED.push(f.n);
+        filesPaintChecks(r.files);
+      };
       ul.appendChild(li);
     });
     if (!r.files.length) ul.innerHTML = '<li class="muted">empty (no SD card?)</li>';
+
+    // default: show the copper (or the first G-code) of this folder
+    const codes = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n)).map(f => f.n);
+    const keep = FILES_CHECKED.filter(n => codes.includes(n));
+    FILES_CHECKED = keep.length ? keep : codes.filter(n => /^top/i.test(n));
+    if (!FILES_CHECKED.length && codes.length) FILES_CHECKED = [codes[0]];
+    filesPaintChecks(r.files);
   } catch (e) { $('#flist').innerHTML = '<li class="muted">error</li>'; }
+}
+
+function filesPaintChecks (files) {
+  const box = $('#fchecks');
+  if (box) box.innerHTML = fileChecksHTML(files, $('#fpath').textContent, FILES_CHECKED);
+  box && box.querySelectorAll('.filchk').forEach(c => c.onchange = () => {
+    const n = c.dataset.name, i = FILES_CHECKED.indexOf(n);
+    if (c.checked && i < 0) FILES_CHECKED.push(n);
+    if (!c.checked && i >= 0) FILES_CHECKED.splice(i, 1);
+    filesPreview();
+  });
+  filesPreview();
+}
+
+async function filesPreview () {
+  const slot = $('#files-slot-board');
+  if (!slot) return;
+  mountCard('boardview', 'files-slot-board');
+  const canvas = document.getElementById('boardcanvas');
+  const info = document.getElementById('boardviewinfo');
+  const folder = ($('#fpath').textContent || '/').replace(/^\//, '');
+  if (!canvas) return;
+  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file to draw it'; return; }
+  if (info) info.textContent = 'loading...';
+  const layers = await loadLayers(folder, FILES_CHECKED, canvas);
+  paintLayers(canvas, layers, {wcs:{x:0,y:0}});
+  if (info) info.textContent = FILES_CHECKED.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
 async function uploadFile() {

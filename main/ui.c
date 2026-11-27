@@ -763,12 +763,36 @@ static esp_err_t ui_files_upload_handler (httpd_req_t *req)
     if((file = vfs_open(path, "w")) == NULL)
         return ui_ok(req, false, "cannot create");
 
-    while((len = httpd_req_recv(req, buf, sizeof(buf))) > 0) {
-        if(vfs_write(buf, 1, (size_t)len, file) != (size_t)len) {
-            vfs_close(file);
-            return ui_ok(req, false, "write failed");
+    // Receive into a block-sized buffer and write full blocks: writing 512-byte
+    // pieces to the card runs at a few hundred bytes per second and truncates
+    // anything the size of a real G-code file before the client gives up.
+    {
+        static uint8_t block[4096];
+        size_t fill = 0;
+        int retries = 0;
+
+        while(true) {
+            len = httpd_req_recv(req, (char *)block + fill, sizeof(block) - fill);
+            if(len == HTTPD_SOCK_ERR_TIMEOUT && retries++ < 10)
+                continue;                       // slow client: keep waiting
+            if(len <= 0)
+                break;
+            retries = 0;
+            fill += (size_t)len;
+            if(fill == sizeof(block)) {
+                if(vfs_write(block, 1, fill, file) != fill) {
+                    vfs_close(file);
+                    return ui_ok(req, false, "write failed");
+                }
+                total += fill;
+                fill = 0;
+            }
         }
-        total += (size_t)len;
+
+        if(fill && vfs_write(block, 1, fill, file) == fill)
+            total += fill;
+        else if(fill)
+            len = -1;
     }
 
     vfs_close(file);
@@ -780,8 +804,14 @@ static esp_err_t ui_files_delete_handler (httpd_req_t *req)
 {
     char path[64] = "";
 
-    if(!ui_query_str(req, "path", path, sizeof(path)))
+    if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/')
         return ui_ok(req, false, "bad path");
+
+    // A directory is removed with rmdir (only when empty - no recursive delete
+    // by accident) and a file with unlink.
+    vfs_stat_t st;
+    if(vfs_stat(path, &st) == 0 && st.st_mode.directory)
+        return ui_ok(req, vfs_rmdir(path) == 0, "rmdir failed (folder not empty?)");
 
     return ui_ok(req, vfs_unlink(path) == 0, "delete failed");
 }
