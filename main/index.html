@@ -1833,7 +1833,8 @@ const LAYER_COLORS = [
   { re: /^profile|^outline/i, c: '#ffd166' }    // cut-out
 ];
 function layerColor (name) {
-  for (const l of LAYER_COLORS) if (l.re.test(name)) return l.c;
+  const base = String(name).split('/').pop();     // "folder/top.nc" -> "top.nc"
+  for (const l of LAYER_COLORS) if (l.re.test(base)) return l.c;
   return '#9aa7b4';
 }
 

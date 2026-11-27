@@ -89,7 +89,7 @@ const server = http.createServer((req, res) => {
         // the CAM mirrors the bottom copper in Y, so the fixture does too
         let body = gcode;
         if (/bottom\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0'];
-        else if (/drills\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-5 Y-5', 'G1 X-5 Y-5'];
+        else if (/drills\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-5 Y-5', 'G1 Z-1.7', 'G0 X-8 Y-8', 'G1 Z-1.7', 'G0 Z5'];
         else if (/profile\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-12 Y-12', 'G1 X2 Y-12', 'G1 X2 Y2', 'G1 X-12 Y2', 'G1 X-12 Y-12'];
         const body2 = body;
         res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body2.join('\n'));
