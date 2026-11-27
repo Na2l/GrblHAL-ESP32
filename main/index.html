@@ -2302,7 +2302,8 @@ async function wizXYPreview () {
 
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
-    'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
+    'Jog to the <b>front-left</b> corner of the board (nearest you, on the left) and zero here. ' +
+    '+Y runs away from you, so the board then extends to the right and away.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
      <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
     + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
