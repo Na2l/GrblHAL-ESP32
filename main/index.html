@@ -2503,6 +2503,18 @@ async function checkSetup () {
   } catch (e) {}
 }
 
+// Adopt the values the controller reports in a response. The UI must not decide
+// what the machine knows: if a field is present, it is the truth.
+function applyMachineState (r) {
+  if (!r) return;
+  ['x', 'y', 'z', 'a', 'mx', 'my', 'mz', 'wco_z', 'wco_x', 'wco_y'].forEach(k => {
+    if (typeof r[k] === 'number') S[k] = r[k];
+  });
+  if (typeof r.state === 'string') S.state = r.state;
+  if (typeof r.homed === 'number') S.homed = r.homed;
+  render();
+}
+
 function render() {
   const st = $('#st');
   st.textContent = S.state || '…';
@@ -2654,7 +2666,13 @@ document.addEventListener('click', e => {
   if (h) homingSetMask((HOMECFG.dir || 0) ^ (1 << parseInt(h.dataset.hdir, 10)));
 });
 
-async function cmdLine(line) { try { return await api('/api/command', {method:'POST', body:line}); } catch(e){ return {ok:false}; } }
+async function cmdLine(line) {
+  try {
+    const r = await api('/api/command', {method:'POST', body:line});
+    if (r && r.state) applyMachineState(r);   // the controller's word, not ours
+    return r;
+  } catch (e) { return {ok:false}; }
+}
 async function rt(hex) { try { return await api('/api/realtime?c=' + hex); } catch(e){ return {ok:false}; } }
 function stepVal(id) { return parseFloat($('#' + id).value); }
 
@@ -2720,7 +2738,20 @@ function jogZ(dir) { api(`/api/jog?axis=z&d=${dir*stepVal('zstep')}&feed=${feedV
 async function zero (axis) {
   for (let i = 0; i < 12; i++) {
     const r = await api('/api/zero?axis=' + encodeURIComponent(axis));
-    if (r && r.ok) return true;
+    if (r && r.ok) {
+      // The endpoint returns the resulting position: show it now instead of
+      // waiting for a poll that may still hold the pre-zero values.
+      if (typeof r.x === 'number') S.x = r.x;
+      if (typeof r.y === 'number') S.y = r.y;
+      if (typeof r.z === 'number') S.z = r.z;
+      if (typeof r.a === 'number') S.a = r.a;
+      if (typeof r.wco_z === 'number') S.wco_z = r.wco_z;
+      if (typeof r.wco_x === 'number') S.wco_x = r.wco_x;
+      if (typeof r.wco_y === 'number') S.wco_y = r.wco_y;
+      if (typeof r.state === 'string') S.state = r.state;
+      applyMachineState(r);            // whatever else the controller reported
+      return true;
+    }
     await new Promise(x => setTimeout(x, 250));
   }
   return false;

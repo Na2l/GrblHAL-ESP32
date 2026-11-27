@@ -554,6 +554,41 @@ static esp_err_t ui_realtime_handler (httpd_req_t *req)
     return ui_ok(req, protocol_enqueue_realtime_command((char)strtol(value, NULL, 16)), "busy");
 }
 
+
+// Snapshot of what the controller knows, appended to command responses so the
+// caller never has to guess (or read a poll that has not caught up).
+static int ui_state_fields (char *buf, size_t len)
+{
+    float mpos[N_AXIS];
+    uint_fast8_t idx;
+
+    system_convert_array_steps_to_mpos(mpos, sys.position);
+
+    int n = snprintf(buf, len, "\"state\":\"%s\",\"homed\":%u",
+                     ui_state_name((uint8_t)state_get()), (unsigned)sys.homed.mask);
+    for(idx = 0; idx < 3; idx++)
+        n += snprintf(buf + n, len - n, ",\"%c\":%.3f,\"m%c\":%.3f,\"wco_%c\":%.3f",
+                      'x' + (int)idx, (double)(mpos[idx] - gc_get_offset(idx, false)),
+                      'x' + (int)idx, (double)mpos[idx],
+                      'x' + (int)idx, (double)gc_get_offset(idx, false));
+    return n;
+}
+
+// {"ok":true,<state snapshot>} - the caller adopts these values instead of
+// assuming what the controller did.
+static esp_err_t ui_ok_state (httpd_req_t *req, bool ok, const char *msg)
+{
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf), "{\"ok\":%s", ok ? "true" : "false");
+    if(!ok && msg)
+        n += snprintf(buf + n, sizeof(buf) - n, ",\"msg\":\"%s\"", msg);
+    n += snprintf(buf + n, sizeof(buf) - n, ",");
+    n += ui_state_fields(buf + n, sizeof(buf) - n);
+    snprintf(buf + n, sizeof(buf) - n, "}");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, buf);
+}
+
 static esp_err_t ui_jog_handler (httpd_req_t *req)
 {
     char axis[4] = "x";
@@ -570,30 +605,50 @@ static esp_err_t ui_jog_handler (httpd_req_t *req)
     snprintf(line, sizeof(line), "$J=G91 %c%.3f F%.0f",
              (char)(axis[0] & 0xDF), (double)d, (double)feed);
 
-    // grbl.enqueue_gcode() refuses while the controller is in ALARM, which made
-    // the UI's own Unlock ($X) button useless exactly when it is needed. System
-    // commands are run in the grbl task instead.
-    return ui_ok(req, grbl.enqueue_gcode(line), "busy");
+    return ui_ok_state(req, grbl.enqueue_gcode(line), "busy");
 }
 
 static esp_err_t ui_zero_handler (httpd_req_t *req)
 {
     char axis[8] = "xy";
+    float mpos[N_AXIS];
+    char buf[128];
 
     ui_query_str(req, "axis", axis, sizeof(axis));
 
-    if(axis[0] == 'z')
-        return ui_ok(req, grbl.enqueue_gcode("G10 L20 P1 Z0"), "busy");
+    system_convert_array_steps_to_mpos(mpos, sys.position);
 
-    if(axis[0] == 'a')
-        return ui_ok(req, grbl.enqueue_gcode("G10 L20 P1 A0"), "busy");
+    // The command runs asynchronously, but the result is known now: the current
+    // machine position becomes work zero on the zeroed axes. Returning it saves
+    // the caller from reading a poll that has not caught up yet.
+    if(axis[0] == 'z') {
+        if(!grbl.enqueue_gcode("G10 L20 P1 Z0"))
+            return ui_ok(req, false, "busy");
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"z\":0.000,\"wco_z\":%.3f}", (double)mpos[Z_AXIS]);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, buf);
+    }
 
-    return ui_ok(req, grbl.enqueue_gcode("G10 L20 P1 X0 Y0"), "busy");
+    if(axis[0] == 'a') {
+        if(!grbl.enqueue_gcode("G10 L20 P1 A0"))
+            return ui_ok(req, false, "busy");
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"a\":0.000,\"wco_a\":%.3f}", (double)mpos[3]);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, buf);
+    }
+
+    if(!grbl.enqueue_gcode("G10 L20 P1 X0 Y0"))
+        return ui_ok(req, false, "busy");
+
+    snprintf(buf, sizeof(buf), "{\"ok\":true,\"x\":0.000,\"y\":0.000,\"wco_x\":%.3f,\"wco_y\":%.3f}",
+             (double)mpos[X_AXIS], (double)mpos[Y_AXIS]);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, buf);
 }
 
 static esp_err_t ui_home_handler (httpd_req_t *req)
 {
-    return ui_ok(req, grbl.enqueue_gcode("$H"), "busy");
+    return ui_ok_state(req, grbl.enqueue_gcode("$H"), "busy");
 }
 
 // GET /api/file?path=/wos.json - raw file contents (the UI stores the last
