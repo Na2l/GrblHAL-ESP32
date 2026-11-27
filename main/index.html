@@ -1708,6 +1708,10 @@ async function wizStep1 () {
   const names = files.filter(n => /\.(nc|gcode|tap)$/i.test(n));
   WIZ.checked = (WIZ.checked || []).filter(n => names.includes(n));
   if (!WIZ.checked.length) WIZ.checked = names.filter(n => /^top/i.test(n));
+  // always include the outline when there is one: it is the board edge, and
+  // without it the copper looks like it is the whole board
+  const outline = names.find(n => /^profile|^outline/i.test(n));
+  if (outline && !WIZ.checked.includes(outline)) WIZ.checked = [...WIZ.checked, outline];
   if (!WIZ.checked.length && names.length) WIZ.checked = [names[0]];
   const box = $('#wizchecks');
   if (box) {
@@ -1858,7 +1862,9 @@ function parseToolpath (text) {
   }
 
   if (!isFinite(minx) || maxx === minx || maxy === miny) return null;
-  return { cuts, rapids, holes, minx, maxx, miny, maxy };
+  const dia = parseFloat((text.match(/\(TOOL DIAMETER:\s*([\d.]+)/i) || [])[1]);
+  return { cuts, rapids, holes, minx, maxx, miny, maxy,
+           tool: isFinite(dia) ? dia : 0 };
 }
 
 function paintLayers (canvas, layers, marks) {
@@ -1892,6 +1898,17 @@ function paintLayers (canvas, layers, marks) {
   const k = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
   const px = v => pad + (v - minx) * k;
   const py = v => H - pad - (v - miny) * k;
+
+  const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
+  if (prof) {
+    const r = (prof.tool || 0) / 2;
+    ctx.strokeStyle = 'rgba(233,238,244,0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(px(prof.minx + r), py(prof.maxy - r),
+                   (prof.maxx - prof.minx - 2 * r) * k, (prof.maxy - prof.miny - 2 * r) * k);
+    ctx.setLineDash([]);
+  }
 
   for (const l of layers) {
     if (l.holes && l.holes.length) {          // drills: show the holes themselves
