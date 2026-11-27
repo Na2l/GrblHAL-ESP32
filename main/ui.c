@@ -46,6 +46,7 @@
 #include "heightmap.h"
 #include "ota.h"
 #include "ui.h"
+#include "log.h"
 #include "app_assets.h"   // generated: manifest, SW, icons, gzip + plain page
 
 #define UI_HTTP_PORT 80
@@ -94,6 +95,8 @@ static IRAM_ATTR void ui_write (const char *s)
         ui_rb[ui_rb_head] = *s++;
         ui_rb_head = next;
     }
+
+    log_write(p);                       // persistent copy on the SD card
 
     if(ui_orig_write)
         ui_orig_write(p);

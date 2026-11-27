@@ -101,6 +101,16 @@ static void hm_plan_data (plan_line_data_t *plan, float feed, bool rapid)
 }
 
 static status_code_t hm_move_status = Status_OK;
+
+// Work Z taken from the machine position, not from gc_state.position: the parser
+// cache is not re-synced when an offset changes (right after "G10 L20 P1 Z0" it
+// still held the pre-zero value, which made the guard think the head was 99 mm
+// below the surface and refuse to start).
+static float hm_work_z (void)
+{
+    return (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm
+           - gc_get_offset(Z_AXIS, false);
+}
 static bool hm_move_sync_failed = false;
 
 // Absolute move to (x, y[, z]) in WORK coordinates; z == NAN keeps Z.
@@ -317,7 +327,7 @@ static void hm_start_probe (void)
     // so starting 20 mm up would make every point fail and look like a crash.
     {
         float dz = 0.0f;
-        if(!hm_z_window_ok(gc_state.position[Z_AXIS], &dz)) {
+        if(!hm_z_window_ok(hm_work_z(), &dz)) {
             hm_report_msg("HM: bring Z within 6 mm above the surface (Z0) before probing", Message_Error);
             return;
         }

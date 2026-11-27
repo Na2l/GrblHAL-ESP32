@@ -87,6 +87,7 @@
 // parsed line dereferences a NULL tool -> panic on any command. The heightmap
 // compensation is therefore inactive until this is reworked.
 #define CUTTER_COMP_ENABLE      0
+#define LOG_ENABLE              1 // Mirror the console to /logs/session.log on the SD card
 #define BUZZER_ENABLE           1 // M300 beep on the onboard buzzer (GPIO 42)
 #define BUZZER_PIN              42          // MKS DLC32 MAX beeper (AUXOUTPUT3 / MIST header)
 // Enables $HX/$HY/$HZ: "return to WCS" homes Z (and only Z) before moving.

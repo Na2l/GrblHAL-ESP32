@@ -35,6 +35,7 @@
 
 #include "./driver.h"
 #include "beep.h"
+#include "log.h"
 #include "heightmap.h"
 #include "ota.h"
 #include "ui.h"
@@ -3851,6 +3852,10 @@ bool driver_init (void)
 
 #if OTA_ENABLE
     ota_init();
+#endif
+
+#if LOG_ENABLE
+    log_init();
 #endif
 
 #if UI_ENABLE
