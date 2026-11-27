@@ -2982,6 +2982,7 @@ async function sdMount() {
 
 let FILES_CHECKED = [];        // files ticked in the Files page viewer
 let PREVIEW_TOKEN = 0;         // newest preview wins when several are loading
+let FILES_CURRENT = '';        // folder whose files the tick boxes show
 
 let FILES_OPEN = {};           // which folders are expanded
 const FILES_CACHE = {};        // folder -> listing
@@ -2998,6 +2999,12 @@ async function filesLoad () {
       } catch (e) { FILES_CACHE[f.n] = []; }
     }
   }
+  // The tick boxes follow the folder being browsed; fall back to the first open
+  // folder so the box is never empty by accident.
+  const openFolders = Object.keys(FILES_OPEN).filter(k => FILES_OPEN[k]);
+  if (!FILES_CURRENT || !openFolders.includes(FILES_CURRENT))
+    FILES_CURRENT = openFolders[0] || '';
+
   const tree = $('#flist');
   tree.className = 'tree';
   tree.innerHTML = '';
@@ -3010,7 +3017,7 @@ async function filesLoad () {
     const dirRow = document.createElement('div');
     dirRow.className = 'tnode' + (open ? ' sel' : '');
     dirRow.innerHTML = `<span class="caret">${open ? '▾' : '▸'}</span>${f.n}`;
-    dirRow.onclick = () => { FILES_OPEN[f.n] = !open; filesLoad(); };
+    dirRow.onclick = () => { FILES_OPEN[f.n] = !open; FILES_CURRENT = f.n; filesLoad(); };
     dirRow.appendChild(delBtn('/' + f.n, 'folder (must be empty)'));
     tree.appendChild(dirRow);
 
@@ -3051,6 +3058,7 @@ function fileRow (folder, f, indented) {
       + `<span class="sz" style="float:right">${(f.s/1024).toFixed(1)} KB</span>`
     : `<span class="dot" style="background:#3a4653"></span>${f.n}`;
   if (code) row.onclick = () => {
+    FILES_CURRENT = folder === '/' ? '' : folder;
     FILES_CHECKED = on ? FILES_CHECKED.filter(k => k !== key) : [...FILES_CHECKED, key];
     filesLoad();
   };
@@ -3067,7 +3075,28 @@ async function filesPreview () {
   const info = document.getElementById('boardviewinfo');
   if (!canvas) return;
 
-  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'pick a file on the left to draw it'; return; }
+  // Tick boxes above the canvas: the phases of the folder being browsed.
+  const box = $('#fchecks');
+  if (box) {
+    const files = (FILES_CACHE[FILES_CURRENT || '/'] || []).filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n));
+    box.innerHTML = files.length
+      ? files.map(f => {
+          const key = (FILES_CURRENT ? FILES_CURRENT + '/' : '') + f.n;
+          const on = FILES_CHECKED.includes(key);
+          return `<label class="small" style="margin-right:12px;white-space:nowrap;cursor:pointer">
+            <input type="checkbox" class="filchk" data-key="${key}" ${on ? 'checked' : ''}>
+            <span class="dot" style="background:${layerColor(f.n)}"></span>${f.n}</label>`;
+        }).join('')
+      : '<span class="small muted">no G-code in this folder</span>';
+    box.querySelectorAll('.filchk').forEach(c => c.onchange = () => {
+      const k = c.dataset.key, i = FILES_CHECKED.indexOf(k);
+      if (c.checked && i < 0) FILES_CHECKED.push(k);
+      if (!c.checked && i >= 0) FILES_CHECKED.splice(i, 1);
+      filesPreview();
+    });
+  }
+
+  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file above to draw it'; return; }
   if (info) info.textContent = 'loading...';
 
   const layers = [];

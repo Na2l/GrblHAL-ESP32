@@ -412,6 +412,8 @@ await page.evaluate(() => filesLoad());          // go() already started a load 
 await page.waitForTimeout(1800);
 await page.evaluate(() => { FILES_OPEN['relay4'] = true; filesLoad(); });
 await page.waitForTimeout(1200);
+check('tick boxes sit above the canvas, one per file of the folder',
+  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
 check('files page shows a tree with the folder expanded',
   (await page.evaluate(() => document.querySelectorAll('#flist .tnode').length)) >= 1 &&
   (await page.evaluate(() => document.querySelectorAll('#flist .tfile').length)) >= 3);
@@ -770,6 +772,8 @@ await page.evaluate(() => filesLoad());          // go() already started a load 
 await page.waitForTimeout(1800);
 await page.evaluate(() => { FILES_OPEN['relay4'] = true; filesLoad(); });
 await page.waitForTimeout(1200);
+check('tick boxes sit above the canvas, one per file of the folder',
+  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
 check('files page shows a tree with the folder expanded',
   (await page.evaluate(() => document.querySelectorAll('#flist .tnode').length)) >= 1 &&
   (await page.evaluate(() => document.querySelectorAll('#flist .tfile').length)) >= 3);
