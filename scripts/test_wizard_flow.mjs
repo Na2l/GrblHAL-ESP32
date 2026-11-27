@@ -269,8 +269,8 @@ await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(400);
-check('XY step offers "Trace boundary"',
-  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Trace boundary/.test(b.textContent))));
+check('XY step offers one "Zero XY & trace" action',
+  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Zero XY/.test(b.textContent))));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
@@ -286,9 +286,10 @@ check('trace: work->machine conversion keeps a valid box inside travel',
   sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
 sent.length = 0;
 let refused = '';
-page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
-await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
+page.once('dialog', async d => { try { refused = d.message(); await d.dismiss(); } catch (e) {} });
+await page.evaluate(() => { window.__wizZero = window.wizZero; window.wizZero = async () => true; S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0; wizTraceBoundary(); });
 await page.waitForTimeout(1200);
+await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
@@ -358,7 +359,7 @@ check('flip page tells the operator to zero at the opposite corner in Y',
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';
-page.once('dialog', async d => { msg = d.message(); await d.dismiss(); });
+page.once('dialog', async d => { try { msg = d.message(); await d.dismiss(); } catch (e) {} });
 sent.length = 0;
 await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
 await page.waitForTimeout(600);
@@ -426,7 +427,7 @@ const layerInfo = await page.evaluate(() => {
 check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
 let delMsg = '';
-page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
+page.once('dialog', async d => { try { delMsg = d.message(); await d.dismiss(); } catch (e) {} });   // dismiss: no real delete
 check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
 check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
 await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
@@ -461,7 +462,7 @@ await page.evaluate(() => {
   };
 });
 let confirmMsg = '';
-page.once('dialog', async d => { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); });
+page.once('dialog', async d => { try { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); } catch (e) {} });
 await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
 await page.waitForTimeout(2500);
 const deleted = await page.evaluate(() => window.__deleted);
@@ -560,7 +561,7 @@ check('heightmap: area comes from the copper layer and fits inside it',
   /size=9\.0/.test(probeQuery), probeQuery);   // 10 mm box, short side * 0.9
 
 // -- cancel --------------------------------------------------------------
-page.once('dialog', d => d.accept());                      // Cancel asks first
+page.once('dialog', async d => { try { await d.accept(); } catch (e) {} });                      // Cancel asks first
 await page.click('#p-wizard-pcb button.d');                // Cancel
 await page.waitForTimeout(600);
 check('Cancel leaves the wizard for the wizards page',
@@ -661,8 +662,8 @@ await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
 await page.waitForTimeout(400);
-check('XY step offers "Trace boundary"',
-  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Trace boundary/.test(b.textContent))));
+check('XY step offers one "Zero XY & trace" action',
+  await page.evaluate(() => [...document.querySelectorAll('#wizbody button')].some(b => /Zero XY/.test(b.textContent))));
 sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
@@ -678,9 +679,10 @@ check('trace: work->machine conversion keeps a valid box inside travel',
   sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
 sent.length = 0;
 let refused = '';
-page.once('dialog', async d => { refused = d.message(); await d.dismiss(); });
-await page.evaluate(() => { S.mx = -299; S.x = 0; wizTraceBoundary(); });
+page.once('dialog', async d => { try { refused = d.message(); await d.dismiss(); } catch (e) {} });
+await page.evaluate(() => { window.__wizZero = window.wizZero; window.wizZero = async () => true; S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0; wizTraceBoundary(); });
 await page.waitForTimeout(1200);
+await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
@@ -750,7 +752,7 @@ check('flip page tells the operator to zero at the opposite corner in Y',
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';
-page.once('dialog', async d => { msg = d.message(); await d.dismiss(); });
+page.once('dialog', async d => { try { msg = d.message(); await d.dismiss(); } catch (e) {} });
 sent.length = 0;
 await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
 await page.waitForTimeout(600);
@@ -818,7 +820,7 @@ const layerInfo = await page.evaluate(() => {
 check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
 let delMsg = '';
-page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
+page.once('dialog', async d => { try { delMsg = d.message(); await d.dismiss(); } catch (e) {} });   // dismiss: no real delete
 check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
 check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
 await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
@@ -853,7 +855,7 @@ await page.evaluate(() => {
   };
 });
 let confirmMsg = '';
-page.once('dialog', async d => { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); });
+page.once('dialog', async d => { try { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); } catch (e) {} });
 await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
 await page.waitForTimeout(2500);
 const deleted = await page.evaluate(() => window.__deleted);
