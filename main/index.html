@@ -2090,7 +2090,12 @@ function paintLayers (canvas, layers, marks) {
   if (!marks) return;
 
   if (marks.wcs) {
-    const cx = px(marks.wcs.x + offX), cy = py(marks.wcs.y + offY);
+    // Drawn at the board corner the operator zeroed (corner 1, the far-left one in
+    // this view), not at the numeric work origin - that is the drawing convention
+    // asked for. The machine's origin itself is untouched.
+    let wx = marks.wcs.x + offX, wy = marks.wcs.y + offY;
+    if (marks.board) { wx = marks.board.minx + offX; wy = marks.board.maxy + offY; }
+    const cx = px(wx), cy = py(wy);
     ctx.strokeStyle = '#3ddc84';
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
@@ -2099,7 +2104,7 @@ function paintLayers (canvas, layers, marks) {
     // A legend instead of text on top of the traces.
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#3ddc84';
-    ctx.fillText('WCS 0,0 (work origin)', 10, 16);
+    ctx.fillText('WCS · corner 1', 10, 16);
   }
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
