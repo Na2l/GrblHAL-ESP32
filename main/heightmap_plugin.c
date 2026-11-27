@@ -177,7 +177,7 @@ static bool hm_probe_z (float *machine_z)
     // Descend to 1 mm below the nominal surface (work Z0); the probe stops at
     // contact before that. From the 2 mm clearance this is a 3 mm move - bounded,
     // and independent of where Z happens to be when the run starts.
-    target[Z_AXIS] = (-gc_get_offset(Z_AXIS, false) - HEIGHTMAP_PROBE_DEPTH_MM) + gc_get_offset(Z_AXIS, false);
+    target[Z_AXIS] = gc_get_offset(Z_AXIS, false) - HEIGHTMAP_PROBE_DEPTH_MM;
 
     hm_plan_data(&plan, HEIGHTMAP_PROBE_FEED_MMPM, false);
 
@@ -315,7 +315,7 @@ static void hm_start_probe (void)
     // Z must be close to the surface (Z0): probing starts a couple of mm above it,
     // so starting 20 mm up would make every point fail and look like a crash.
     {
-        float z0 = -gc_get_offset(Z_AXIS, false);      // work Z of the surface
+        float z0 = 0.0f;                               // Z0 IS the surface (work Z 0)
         float dz = gc_state.position[Z_AXIS] - z0;
         if(dz < -0.5f || dz > 6.0f) {
             hm_report_msg("HM: bring Z within 6 mm above the surface (Z0) before probing", Message_Error);
@@ -351,7 +351,7 @@ static void hm_start_probe (void)
     hm_report_msg("HM: probing started", Message_Info);
 
     // Lift to a safe height before traversing to the first point.
-    const float surface_z = -gc_get_offset(Z_AXIS, false);   // work Z0
+    const float surface_z = 0.0f;                            // work Z of the surface
     if(!hm_move_to(x0, y0, surface_z + HEIGHTMAP_RETRACT_MM, true, 0.0f)) {
         why = "retract move rejected";
         goto failed;
