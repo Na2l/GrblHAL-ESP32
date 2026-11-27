@@ -1851,7 +1851,25 @@ function drawToolpathPaint (canvas, marks) {
   if (!tp || !canvas.isConnected) return;
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
-  const { cuts, rapids, minx, maxx, miny, maxy } = tp;
+  const { cuts, rapids } = tp;
+  let { minx, maxx, miny, maxy } = tp;
+
+  // The markers must be inside the picture: the origin usually sits just outside
+  // the copper box (the board is bigger than its copper), so include whatever we
+  // are going to draw before scaling.
+  if (marks) {
+    const pts = [];
+    if (marks.wcs) pts.push(marks.wcs);
+    if (marks.head) pts.push(marks.head);
+    for (const q of pts) {
+      if (!isFinite(q.x) || !isFinite(q.y)) continue;
+      minx = Math.min(minx, q.x); maxx = Math.max(maxx, q.x);
+      miny = Math.min(miny, q.y); maxy = Math.max(maxy, q.y);
+    }
+    const mx = (maxx - minx) * 0.03 + 0.5, my = (maxy - miny) * 0.03 + 0.5;
+    minx -= mx; maxx += mx; miny -= my; maxy += my;
+  }
+  canvas.__view = { minx, maxx, miny, maxy };
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0b1117';
