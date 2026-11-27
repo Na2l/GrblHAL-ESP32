@@ -2090,11 +2090,14 @@ function paintLayers (canvas, layers, marks) {
 
   if (!marks) return;
 
+  // The overlay (target AND head) is drawn with the origin at the board corner
+  // shown in the diagram (the far-left corner), not at the numeric (0,0): the same
+  // shift is applied to both, so their relative positions are unchanged.
+  const dxs = (marks.board && marks.wcs ? marks.board.minx - marks.wcs.x : 0);
+  const dys = (marks.board && marks.wcs ? marks.board.maxy - marks.wcs.y : 0);
+
   if (marks.wcs) {
-    // At the actual work origin. Drawing it at a board corner instead put it 71 mm
-    // away from (0,0) - the board rect's far edge - which is what made the target
-    // and the head look wrong.
-    const cx = px(marks.wcs.x + offX), cy = py(marks.wcs.y + offY);
+    const cx = px(marks.wcs.x + offX + dxs), cy = py(marks.wcs.y + offY + dys);
     ctx.strokeStyle = '#3ddc84';
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
@@ -2103,12 +2106,12 @@ function paintLayers (canvas, layers, marks) {
     // A legend instead of text on top of the traces.
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#3ddc84';
-    ctx.fillText('WCS 0,0 (work origin)', 10, 16);
+    ctx.fillText('WCS (corner 1)', 10, 16);
   }
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const hx0 = px(marks.head.x), hy0 = py(marks.head.y);   // already machine
+    const hx0 = px(marks.head.x + dxs), hy0 = py(marks.head.y + dys);   // same shift as the target
     const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
     const outside = hx !== hx0 || hy !== hy0;
     ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
