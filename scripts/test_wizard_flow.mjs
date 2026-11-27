@@ -533,8 +533,12 @@ check('page 9: Start job disabled (streaming is P2)', (await footer()).nextDisab
 check('page 9: label is Start job', (await footer()).nextLabel.includes('Start job'), (await footer()).nextLabel);
 
 // -- walk back ------------------------------------------------------------
-await page.click('#wizback');
-check('Back from Run returns to Flip', await waitHeading('Flip the board'), await heading());
+// Run is the end: no Back there, only Cancel.
+check('Run page has no Back (only Cancel)',
+  await page.evaluate(() => getComputedStyle(document.getElementById('wizback')).display === 'none'));
+await page.evaluate(() => { WIZ.step = 8; wizRender(); });   // jump back to Flip for the rest
+await page.waitForTimeout(400);
+check('Flip page reached (Back disabled on Run, so jump)', (await heading()).includes('Flip'), await heading());
 await page.click('#wizback');
 check('Back from Flip returns to Heightmap', await waitHeading('Probe the PCB surface'), await heading());
 await page.click('#wizback');

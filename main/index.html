@@ -2861,10 +2861,15 @@ function wizRender () {
   else wizRunStep();
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
-  if (back) back.disabled = WIZ.step === 1;
+  // Run is the end of the line: there is no going back from it, and once the job is
+  // running the only thing left to do is cancel it.
+  const running = WIZ.step === 9;
+  if (back) { back.disabled = WIZ.step === 1; back.style.display = running ? 'none' : ''; }
+  if (skip) skip.style.display = running ? 'none' : (wizCanSkip() ? '' : 'none');
+  if (next) next.style.display = (running && S.state === 'Run') ? 'none' : '';
   const act = document.getElementById('wizaction');
   if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
-  if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; }
+
   if (next) {
     next.textContent = WIZ.step === 9 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
     next.disabled = wizNextBlocked();
