@@ -950,11 +950,11 @@ static esp_err_t ui_heightmap_handler (httpd_req_t *req)
     }
 
     pos += (size_t)snprintf(buf + pos, UI_JSON_MAX - pos,
-                            "{\"ok\":true,\"state\":\"%s\",\"n\":%u,"
+                            "{\"ok\":true,\"state\":\"%s\",\"n\":%u,\"count\":%u,"
                             "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,"
                             "\"wco_z\":%.3f,\"z\":[",
                             heightmap_state_name(heightmap_get_state()),
-                            (unsigned)hm->n,
+                            (unsigned)hm->n, (unsigned)hm->count,
                             (double)hm->x0, (double)hm->y0,
                             (double)hm->dx, (double)hm->dy,
                             (double)ui_status.wco_z);

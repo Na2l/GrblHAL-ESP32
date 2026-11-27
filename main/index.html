@@ -1655,7 +1655,7 @@ async function wizNext () {
   } else if (step === 7) {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
     const hm = await api('/api/heightmap');
-    if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }   /* flip */
+    if (hm.state === 'ready') { WIZ.step = WIZ.hasBottom ? 8 : 9; wizRender(); return; }
     const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
     let query = '/api/heightmap?action=probe';
     if (box) {
@@ -2111,7 +2111,11 @@ function paintLayers (canvas, layers, marks) {
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const hx0 = px(marks.head.x + dxs), hy0 = py(marks.head.y + dys);   // same shift as the target
+    // Y is inverted for the marker: the gantry's Y runs opposite to the plotted
+    // axis, so the dot is mirrored about the origin (it still sits on the target
+    // when the head is there). X is drawn as it comes.
+    const wy = (marks.wcs && isFinite(marks.wcs.y)) ? marks.wcs.y : 0;
+    const hx0 = px(marks.head.x + dxs), hy0 = py(dys + 2 * wy - marks.head.y);
     const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
     const outside = hx !== hx0 || hy !== hy0;
     ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
@@ -2695,11 +2699,15 @@ function wizHeightmapStep () {
     `<div class="card"><h3>Probe area</h3>
       <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="hmstate"><b>unknown</b></span></div>
       <div class="small muted" style="margin-top:6px">Copper layers only - holes and the outline are excluded.</div>
-      ${skipped}</div>`;
+      ${skipped}</div>
+      <div class="card"><h3>Surface map <span class="small muted" id="hmlive"></span></h3>
+        <canvas id="wizhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+        <div class="small muted" id="wizhminfo" style="margin-top:6px">the grid fills in as the probe walks it</div></div>`;
   api('/api/heightmap').then(r => {
     const el = $('#hmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
+  wizHmPaint();
   designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').then(box => {
     const el = $('#hmarea');
     if (el) el.textContent = box
@@ -2737,6 +2745,57 @@ async function wizConfirmFlip () {
   WIZ.done.z = false;               // the old zero referred to the other side
   await api('/api/heightmap?action=clear', {method:'POST'});   // M104
   wizRender();
+}
+
+// Live surface map: one cell per grid point, filled as the probe reaches it.
+// Colour is the deviation from the mean of the points probed so far.
+async function wizHmPaint () {
+  const c = document.getElementById('wizhm');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117'; ctx.fillRect(0, 0, W, H);
+
+  let hm = null;
+  try { hm = await api('/api/heightmap'); } catch (e) { return; }
+  const info = document.getElementById('wizhminfo');
+  const live = document.getElementById('hmlive');
+
+  if (!hm || !hm.n || !hm.z) {
+    if (info) info.textContent = hm ? 'state: ' + hm.state : 'no map yet';
+    if (live) live.textContent = '';
+    return;
+  }
+
+  const n = hm.n, done = Math.min(hm.count || 0, n * n);
+  const zs = hm.z.slice(0, done).filter(v => isFinite(v));
+  const lo = zs.length ? Math.min(...zs) : 0, hi = zs.length ? Math.max(...zs) : 0;
+  const pad = 16, size = Math.min(W, H) - 2 * pad, cell = size / n;
+
+  for (let ix = 0; ix < n; ix++)
+    for (let iy = 0; iy < n; iy++) {
+      const k = ix * n + iy;
+      const x = pad + ix * cell, y = pad + iy * cell;
+      if (k >= done) {
+        ctx.strokeStyle = 'rgba(139,152,165,0.18)';
+        ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+        continue;
+      }
+      const v = hm.z[k];
+      const t = hi > lo ? (v - lo) / (hi - lo) : 0.5;          // 0 low .. 1 high
+      const g = Math.round(90 + 140 * (1 - Math.abs(t - 0.5) * 2));
+      const r = Math.round(60 + 185 * t), b = Math.round(60 + 185 * (1 - t));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.font = '9px sans-serif';
+      ctx.fillText(v.toFixed(2), x + 3, y + cell - 4);
+    }
+
+  if (info) info.textContent = `state ${hm.state} · ${done}/${n * n} points` +
+    (zs.length ? ` · spread ${(hi - lo).toFixed(2)} mm` : '');
+  if (live) live.textContent = hm.state === 'probing' ? 'probing…' : hm.state;
 }
 
 function wizRunStep () {
