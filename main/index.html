@@ -1881,14 +1881,21 @@ function paintLayers (canvas, layers, marks) {
   canvas.__tp = layers[0] || null;
   if (!layers.length) return;
 
-  let minx = Math.min(...layers.map(l => l.minx)), maxx = Math.max(...layers.map(l => l.maxx));
-  let miny = Math.min(...layers.map(l => l.miny)), maxy = Math.max(...layers.map(l => l.maxy));
+  const offX = (marks && marks.pos) ? (marks.pos.mx - marks.pos.x) : 0;
+  const offY = (marks && marks.pos) ? (marks.pos.my - marks.pos.y) : 0;
+
+  let minx = Math.min(...layers.map(l => l.minx)) + offX, maxx = Math.max(...layers.map(l => l.maxx)) + offX;
+  let miny = Math.min(...layers.map(l => l.miny)) + offY, maxy = Math.max(...layers.map(l => l.maxy)) + offY;
 
   // The origin may extend the view (it sits just outside the copper); the head
   // must not, or a head parked far away would shrink the whole board.
-  if (marks && marks.wcs) {
-    minx = Math.min(minx, marks.wcs.x); maxx = Math.max(maxx, marks.wcs.x);
-    miny = Math.min(miny, marks.wcs.y); maxy = Math.max(maxy, marks.wcs.y);
+  if (marks && marks.wcs) {         // the work origin, in machine coordinates
+    minx = Math.min(minx, marks.wcs.x + offX); maxx = Math.max(maxx, marks.wcs.x + offX);
+    miny = Math.min(miny, marks.wcs.y + offY); maxy = Math.max(maxy, marks.wcs.y + offY);
+  }
+  if (marks && marks.bed) {          // the machine is the frame of reference
+    minx = Math.min(minx, marks.bed.minx); maxx = Math.max(maxx, marks.bed.maxx);
+    miny = Math.min(miny, marks.bed.miny); maxy = Math.max(maxy, marks.bed.maxy);
   }
   const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
   minx -= mx; maxx += mx; miny -= my; maxy += my;
@@ -1899,12 +1906,28 @@ function paintLayers (canvas, layers, marks) {
   const px = v => pad + (v - minx) * k;
   const py = v => H - pad - (v - miny) * k;
 
+  const bed = marks && marks.bed;
+  if (bed) {
+    ctx.fillStyle = 'rgba(79,156,249,0.05)';
+    ctx.strokeStyle = 'rgba(139,152,165,0.35)';
+    ctx.lineWidth = 1;
+    const bx = px(bed.minx), by = py(bed.maxy);
+    const bw = (bed.maxx - bed.minx) * k, bh = (bed.maxy - bed.miny) * k;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.fillStyle = 'rgba(139,152,165,0.8)';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('machine bed ' + (bed.maxx - bed.minx).toFixed(0) + ' × ' + (bed.maxy - bed.miny).toFixed(0) + ' mm',
+                 bx + 6, by + 12);
+  }
+
   let board = marks && marks.board;
   if (!board) {
     const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
     if (prof) {
       const r = (prof.tool || 0) / 2;
-      board = { minx: prof.minx + r, maxx: prof.maxx - r, miny: prof.miny + r, maxy: prof.maxy - r };
+      board = { minx: prof.minx + r + offX, maxx: prof.maxx - r + offX,
+                miny: prof.miny + r + offY, maxy: prof.maxy - r + offY };
     }
   }
   if (board) {
@@ -1920,7 +1943,7 @@ function paintLayers (canvas, layers, marks) {
     if (l.holes && l.holes.length) {          // drills: show the holes themselves
       ctx.fillStyle = l.color;
       for (const [hx, hy] of l.holes) {
-        ctx.beginPath(); ctx.arc(px(hx), py(hy), 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill();
       }
     }
     // Travel moves are not part of the pattern: neutral grey, faint, so they do
@@ -1928,20 +1951,20 @@ function paintLayers (canvas, layers, marks) {
     ctx.strokeStyle = 'rgba(139,152,165,0.22)';
     ctx.lineWidth = 0.5;
     ctx.beginPath();
-    for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+    for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
     ctx.stroke();
 
     ctx.strokeStyle = l.color;
     ctx.lineWidth = 0.9;
     ctx.beginPath();
-    for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0), py(y0)); ctx.lineTo(px(x1), py(y1)); }
+    for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
     ctx.stroke();
   }
 
   if (!marks) return;
 
   if (marks.wcs) {
-    const cx = px(marks.wcs.x), cy = py(marks.wcs.y);
+    const cx = px(marks.wcs.x + offX), cy = py(marks.wcs.y + offY);
     ctx.strokeStyle = '#3ddc84';
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
@@ -1955,7 +1978,7 @@ function paintLayers (canvas, layers, marks) {
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const hx0 = px(marks.head.x), hy0 = py(marks.head.y);
+    const hx0 = px(marks.head.x), hy0 = py(marks.head.y);   // already machine
     const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
     const outside = hx !== hx0 || hy !== hy0;
     ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
@@ -1995,7 +2018,28 @@ function drawToolpathPaint (canvas, marks) {
 function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
   if (c && c.__layers) paintLayers(c, c.__layers,
-    { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y}, machine: {x: S.mx, y: S.my} });
+    { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
+      machine: {x: S.mx, y: S.my}, bed: bedRect() });
+}
+
+// Machine envelope, in WORK coordinates: machine travel is 0..-300 / 0..-180,
+// work = machine - offset. Everything is drawn inside this frame, so the board's
+// place on the bed is visible instead of floating in an empty canvas.
+let TRAVEL = null;
+async function travelLoad () {
+  try {
+    const st = await api('/api/settings');
+    const t = {};
+    st.axes.forEach(a => { t[a.letter] = a.travel; });
+    TRAVEL = t;
+  } catch (e) {}
+}
+
+// The machine envelope in MACHINE coordinates - the frame everything is drawn in.
+function bedRect () {
+  if (!TRAVEL) return null;
+  return { minx: Math.min(TRAVEL.X || 0, 0), maxx: Math.max(TRAVEL.X || 0, 0),
+           miny: Math.min(TRAVEL.Y || 0, 0), maxy: Math.max(TRAVEL.Y || 0, 0) };
 }
 
 // The workpiece edge, taken from the profile file whether or not it is ticked:
@@ -2078,7 +2122,7 @@ async function wizPreviewLayers () {
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
   const board = await boardRectFor(WIZ.project);
-  paintLayers(canvas, layers, board ? {board} : null);
+  paintLayers(canvas, layers, { board, bed: bedRect(), pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
@@ -2341,7 +2385,9 @@ async function wizXYPreview () {
     const text = await fr.text();
     drawToolpath(canvas, text, null);
     const board = await boardRectFor(WIZ.project);
-    paintLayers(canvas, canvas.__layers || [], { wcs: {x: 0, y: 0}, head: {x: S.x, y: S.y}, board });
+    paintLayers(canvas, canvas.__layers || [],
+      { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
+        machine: {x: S.mx, y: S.my}, board, bed: bedRect() });
     if (info) {
       const b = canvas.__tp;
       info.textContent = `${f.n} · ${(b.maxx - b.minx).toFixed(1)} × ${(b.maxy - b.miny).toFixed(1)} mm · `
@@ -3235,7 +3281,8 @@ async function filesPreview () {
   }
   if (token !== PREVIEW_TOKEN) return;
   const board = await boardRectFor(FILES_CURRENT || '');
-  paintLayers(canvas, layers, {wcs:{x:0,y:0}, board});
+  paintLayers(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(),
+                                head:{x:S.mx,y:S.my}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = layers.length
     ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'
     : 'nothing to draw (empty or unreadable)';
@@ -3519,6 +3566,7 @@ async function fwUpload() {
 { const r = parseRoute(); CURRENT_ROUTE = routeKey(r.name, r.from); showPage(r.name, r.from); }
 checkSetup();
 axesLoad();
+travelLoad();
 cmdHistoryLoad();
 $('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
 bindJogTemplate('mv');
