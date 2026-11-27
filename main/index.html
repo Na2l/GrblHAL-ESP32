@@ -272,7 +272,9 @@ canvas{width:100%;height:220px;display:block}
    <button class="p" onclick="uploadFile()">Upload</button>
   </div>
   <div class="split">
-   <div class="card"><h3>Card</h3><ul class="files" id="flist"><li class="muted">loading…</li></ul></div>
+   <div class="card"><h3 style="display:flex;align-items:center;gap:8px">Card
+     <button id="ftrash" class="mini" title="delete the ticked file(s) / empty folder(s)" disabled>🗑</button></h3>
+    <ul class="files" id="flist"><li class="muted">loading…</li></ul></div>
    <div>
     <div class="card"><h3>View <span class="small muted" id="fviewinfo"></span></h3>
      <div class="row" id="fchecks" style="margin-bottom:8px"></div>
@@ -2664,7 +2666,11 @@ function showPage(name, from) {
   const el = $('#p-' + name) || $('#p-main');
   el.classList.add('on');
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.p === name || ((name.startsWith('wizard-') || name === 'heightmap') && a.dataset.p === 'wizards')));
-  if (name === 'files') { filesLoad(); sdMount(); }
+  if (name === 'files') {
+    filesLoad(); sdMount();
+    const t = document.getElementById('ftrash');
+    if (t && !t.dataset.wired) { t.dataset.wired = '1'; t.onclick = filesDeleteSelected; }
+  }
   if (name === 'console') { mountCard('consolecmds', 'consolectx'); consoleCmdsRender(); }
   if (name === 'heightmap') { hmLoad(); }
   if (name === 'wizard-pcb') wizRender();
@@ -2984,6 +2990,7 @@ async function sdMount() {
 let FILES_CHECKED = [];        // files ticked in the Files page viewer
 let PREVIEW_TOKEN = 0;         // newest preview wins when several are loading
 let FILES_CURRENT = '';        // folder whose files the tick boxes show
+let FILES_SELECTED = [];       // rows ticked for deletion
 
 let FILES_OPEN = {};           // which folders are expanded
 const FILES_CACHE = {};        // folder -> listing
@@ -3019,7 +3026,7 @@ async function filesLoad () {
     dirRow.className = 'tnode' + (open ? ' sel' : '');
     dirRow.innerHTML = `<span class="caret">${open ? '▾' : '▸'}</span>${f.n}`;
     dirRow.onclick = () => { FILES_OPEN[f.n] = !open; FILES_CURRENT = f.n; filesLoad(); };
-    dirRow.appendChild(delBtn('/' + f.n, 'folder (must be empty)'));
+    dirRow.insertBefore(selBox('/' + f.n, true), dirRow.firstChild);
     tree.appendChild(dirRow);
 
     if (open) {
@@ -3032,20 +3039,46 @@ async function filesLoad () {
       }
     }
   }
+  filesTrashState();
   filesPreview();
 }
 
-function delBtn (path, what) {
-  const b = document.createElement('button');
-  b.textContent = '✕'; b.className = 'mini'; b.title = 'delete ' + what;
-  b.onclick = async (ev) => {
-    ev.stopPropagation();
-    if (!confirm('Delete ' + path + (what.includes('folder') ? ' (must be empty)' : '') + '?')) return;
-    const res = await api('/api/files?path=' + encodeURIComponent(path), {method:'DELETE'});
-    if (!res || !res.ok) alert('Delete failed: ' + ((res && res.msg) || 'unknown'));
-    filesLoad();
+function selBox (path, isDir) {
+  const wrap = document.createElement('label');
+  wrap.style.cssText = 'display:inline-flex;align-items:center;margin-right:6px';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.className = 'selchk'; cb.dataset.path = path;
+  cb.dataset.dir = isDir ? '1' : '0';
+  cb.checked = FILES_SELECTED.includes(path);
+  cb.onclick = (ev) => ev.stopPropagation();
+  cb.onchange = () => {
+    const i = FILES_SELECTED.indexOf(path);
+    if (cb.checked && i < 0) FILES_SELECTED.push(path);
+    if (!cb.checked && i >= 0) FILES_SELECTED.splice(i, 1);
+    filesTrashState();
   };
-  return b;
+  wrap.appendChild(cb);
+  return wrap;
+}
+
+function filesTrashState () {
+  const b = document.getElementById('ftrash');
+  if (b) b.disabled = FILES_SELECTED.length === 0;
+}
+
+async function filesDeleteSelected () {
+  if (!FILES_SELECTED.length) return;
+  const what = FILES_SELECTED.length === 1 ? FILES_SELECTED[0]
+             : FILES_SELECTED.length + ' items';
+  if (!confirm('Delete ' + what + '?\n\nFolders are only removed when empty.')) return;
+  const failed = [];
+  for (const path of FILES_SELECTED.slice()) {
+    const res = await api('/api/files?path=' + encodeURIComponent(path), {method:'DELETE'});
+    if (!res || !res.ok) failed.push(path + ' (' + ((res && res.msg) || 'failed') + ')');
+  }
+  FILES_SELECTED.length = 0;
+  if (failed.length) alert('Could not delete:\n' + failed.join('\n'));
+  filesLoad();
 }
 
 function fileRow (folder, f, indented) {
@@ -3063,7 +3096,7 @@ function fileRow (folder, f, indented) {
     FILES_CHECKED = on ? FILES_CHECKED.filter(k => k !== key) : [...FILES_CHECKED, key];
     filesLoad();
   };
-  row.appendChild(delBtn('/' + key, 'file'));
+  row.insertBefore(selBox('/' + key, false), row.firstChild);
   return row;
 }
 

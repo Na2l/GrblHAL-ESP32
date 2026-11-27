@@ -427,11 +427,13 @@ check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
 let delMsg = '';
 page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
-check('every file/folder row offers a delete button',
-  (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) > 0);
-await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].click());
+check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
+check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
+await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
+check('ticking a row enables the trash', !(await page.evaluate(() => document.getElementById('ftrash').disabled)));
+await page.evaluate(() => document.getElementById('ftrash').click());
 await page.waitForTimeout(800);
-check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 
 // ---- console quick commands ---------------------------------------------
 await page.evaluate(() => go('console'));
@@ -787,11 +789,13 @@ check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
 let delMsg = '';
 page.once('dialog', async d => { delMsg = d.message(); await d.dismiss(); });   // dismiss: no real delete
-check('every file/folder row offers a delete button',
-  (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) > 0);
-await page.evaluate(() => document.querySelectorAll('#flist button.mini')[0].click());
+check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
+check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
+await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
+check('ticking a row enables the trash', !(await page.evaluate(() => document.getElementById('ftrash').disabled)));
+await page.evaluate(() => document.getElementById('ftrash').click());
 await page.waitForTimeout(800);
-check('delete asks for confirmation, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 
 // ---- console quick commands ---------------------------------------------
 await page.evaluate(() => go('console'));
