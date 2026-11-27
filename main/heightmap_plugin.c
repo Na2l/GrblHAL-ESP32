@@ -97,18 +97,25 @@ static void hm_plan_data (plan_line_data_t *plan, float feed, bool rapid)
 static status_code_t hm_move_status = Status_OK;
 static bool hm_move_sync_failed = false;
 
-// Absolute move to (x, y[, z]) in work coordinates; z == NAN keeps Z.
+// Absolute move to (x, y[, z]) in WORK coordinates; z == NAN keeps Z.
+// mc_line() takes MACHINE coordinates (gc_execute_line() normally adds the
+// offsets, this bypasses the parser), so the offsets are added here. Without
+// this the grid's first move went to work (x,y) as if it were machine (x,y) -
+// hundreds of mm away, straight into a limit switch.
 static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
 {
     float target[N_AXIS];
     plan_line_data_t plan;
     status_code_t status;
+    uint_fast8_t idx;
 
     memcpy(target, gc_state.position, sizeof(target));
-    target[X_AXIS] = x;
-    target[Y_AXIS] = y;
+    for(idx = 0; idx < N_AXIS; idx++)
+        target[idx] += gc_get_offset(idx, false);
+    target[X_AXIS] = x + gc_get_offset(X_AXIS, false);
+    target[Y_AXIS] = y + gc_get_offset(Y_AXIS, false);
     if(!isnan(z))
-        target[Z_AXIS] = z;
+        target[Z_AXIS] = z + gc_get_offset(Z_AXIS, false);
 
     if(rapid && !isnan(z) && z < gc_state.position[Z_AXIS] - 0.01f) {
         hm_report_msg("HM: refusing a rapid Z descent", Message_Error);
@@ -127,7 +134,10 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
         return false;
     }
 
-    memcpy(gc_state.position, target, sizeof(target));
+    gc_state.position[X_AXIS] = x;
+    gc_state.position[Y_AXIS] = y;
+    if(!isnan(z))
+        gc_state.position[Z_AXIS] = z;
 
     if(!protocol_buffer_synchronize()) {
         hm_move_status = Status_OK;
@@ -151,7 +161,11 @@ static bool hm_probe_z (float *machine_z)
     gc_parser_flags_t flags = {0};
     gc_probe_t result;
 
-    memcpy(target, gc_state.position, sizeof(target));
+    float work[N_AXIS];                            // keep the parser in work coords
+    memcpy(work, gc_state.position, sizeof(work));
+    memcpy(target, work, sizeof(target));
+    for(uint_fast8_t i = 0; i < N_AXIS; i++)
+        target[i] += gc_get_offset(i, false);      // work -> machine for mc_probe_cycle()
     target[Z_AXIS] -= HEIGHTMAP_PROBE_TRAVEL_MM;
 
     hm_plan_data(&plan, HEIGHTMAP_PROBE_FEED_MMPM, false);
@@ -162,7 +176,7 @@ static bool hm_probe_z (float *machine_z)
     if(result != GCProbe_Found)
         return false;
 
-    memcpy(gc_state.position, target, sizeof(target));
+    memcpy(gc_state.position, work, sizeof(work));
     *machine_z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
 
     return true;
