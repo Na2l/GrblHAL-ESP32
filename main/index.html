@@ -2980,66 +2980,82 @@ async function sdMount() {
 }
 
 let FILES_CHECKED = [];        // files ticked in the Files page viewer
+let PREVIEW_TOKEN = 0;         // newest preview wins when several are loading
 
-async function filesLoad() {
-  const fpath = $('#fpath').textContent || '/';
-  try {
-    const r = await api('/api/files?path=' + encodeURIComponent(fpath));
-    const ul = $('#flist'); ul.innerHTML = '';
-    if (fpath !== '/') {
-      const li = document.createElement('li');
-      li.innerHTML = '<span class="nm">..</span>';
-      li.onclick = () => { $('#fpath').textContent = fpath.replace(/\/[^/]+$/, '') || '/'; filesLoad(); };
-      ul.appendChild(li);
+let FILES_OPEN = {};           // which folders are expanded
+const FILES_CACHE = {};        // folder -> listing
+
+async function filesLoad () {
+  const root = await api('/api/files?path=/');
+  FILES_CACHE['/'] = root.files || [];
+  // keep expanded folders fresh
+  for (const f of FILES_CACHE['/']) {
+    if (f.d && FILES_OPEN[f.n]) {
+      try {
+        const r = await api('/api/files?path=/' + encodeURIComponent(f.n));
+        FILES_CACHE[f.n] = r.files || [];
+      } catch (e) { FILES_CACHE[f.n] = []; }
     }
-    r.files.forEach(f => {
-      const li = document.createElement('li');
-      const n = document.createElement('span'); n.className = 'nm';
-      n.textContent = (f.d ? '▸ ' : '') + f.n;
-      n.title = f.d ? 'open folder' : 'show in the viewer';
-      const sz = document.createElement('span'); sz.className = 'sz'; sz.textContent = f.d ? '' : (f.s/1024).toFixed(1) + ' KB';
-      const del = document.createElement('button');
-      del.textContent = '✕'; del.className = 'mini'; del.title = 'delete ' + (f.d ? 'folder (must be empty)' : 'file');
-      del.onclick = async (ev) => {
-        ev.stopPropagation();
-        if (!confirm('Delete ' + (fpath === '/' ? '' : fpath) + '/' + f.n + (f.d ? ' (folder must be empty)' : '') + '?')) return;
-        const res = await api('/api/files?path=' + encodeURIComponent((fpath === '/' ? '' : fpath) + '/' + f.n), {method:'DELETE'});
-        if (!res || !res.ok) alert('Delete failed: ' + ((res && res.msg) || 'unknown'));
-        filesLoad();
-      };
-      li.appendChild(n); li.appendChild(sz); li.appendChild(del);
-      li.onclick = () => {
-        if (f.d) { $('#fpath').textContent = (fpath === '/' ? '' : fpath) + '/' + f.n; filesLoad(); return; }
-        const i = FILES_CHECKED.indexOf(f.n);
-        if (i >= 0) FILES_CHECKED.splice(i, 1); else FILES_CHECKED.push(f.n);
-        filesPaintChecks(r.files);
-      };
-      ul.appendChild(li);
-    });
-    if (!r.files.length) ul.innerHTML = '<li class="muted">empty (no SD card?)</li>';
+  }
+  const tree = $('#flist');
+  tree.className = 'tree';
+  tree.innerHTML = '';
+  if (!FILES_CACHE['/'].length) { tree.innerHTML = '<li class="muted">empty (no SD card?)</li>'; filesPreview(); return; }
 
-    // default: show the copper (or the first G-code) of this folder
-    const codes = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n)).map(f => f.n);
-    const keep = FILES_CHECKED.filter(n => codes.includes(n));
-    FILES_CHECKED = keep.length ? keep : codes.filter(n => /^top/i.test(n));
-    if (!FILES_CHECKED.length && codes.length) FILES_CHECKED = [codes[0]];
-    filesPaintChecks(r.files);
-  } catch (e) { $('#flist').innerHTML = '<li class="muted">error</li>'; }
-}
+  for (const f of FILES_CACHE['/']) {
+    if (!f.d) { tree.appendChild(fileRow('/', f)); continue; }
 
-function filesPaintChecks (files) {
-  const box = $('#fchecks');
-  if (box) box.innerHTML = fileChecksHTML(files, $('#fpath').textContent, FILES_CHECKED);
-  box && box.querySelectorAll('.filchk').forEach(c => c.onchange = () => {
-    const n = c.dataset.name, i = FILES_CHECKED.indexOf(n);
-    if (c.checked && i < 0) FILES_CHECKED.push(n);
-    if (!c.checked && i >= 0) FILES_CHECKED.splice(i, 1);
-    filesPreview();
-  });
+    const open = !!FILES_OPEN[f.n];
+    const dirRow = document.createElement('div');
+    dirRow.className = 'tnode' + (open ? ' sel' : '');
+    dirRow.innerHTML = `<span class="caret">${open ? '▾' : '▸'}</span>${f.n}`;
+    dirRow.onclick = () => { FILES_OPEN[f.n] = !open; filesLoad(); };
+    dirRow.appendChild(delBtn('/' + f.n, 'folder (must be empty)'));
+    tree.appendChild(dirRow);
+
+    if (open) {
+      const files = FILES_CACHE[f.n] || [];
+      for (const c of files) tree.appendChild(fileRow(f.n, c, true));
+      if (!files.length) {
+        const e = document.createElement('div');
+        e.className = 'tfile muted'; e.textContent = 'empty';
+        tree.appendChild(e);
+      }
+    }
+  }
   filesPreview();
 }
 
-let PREVIEW_TOKEN = 0;
+function delBtn (path, what) {
+  const b = document.createElement('button');
+  b.textContent = '✕'; b.className = 'mini'; b.title = 'delete ' + what;
+  b.onclick = async (ev) => {
+    ev.stopPropagation();
+    if (!confirm('Delete ' + path + (what.includes('folder') ? ' (must be empty)' : '') + '?')) return;
+    const res = await api('/api/files?path=' + encodeURIComponent(path), {method:'DELETE'});
+    if (!res || !res.ok) alert('Delete failed: ' + ((res && res.msg) || 'unknown'));
+    filesLoad();
+  };
+  return b;
+}
+
+function fileRow (folder, f, indented) {
+  const row = document.createElement('div');
+  row.className = 'tfile' + (indented ? ' sub' : '');
+  const key = (folder === '/' ? '' : folder + '/') + f.n;
+  const on = FILES_CHECKED.includes(key);
+  const code = /\.(nc|gcode|tap)$/i.test(f.n);
+  row.innerHTML = code
+    ? `<span class="dot" style="background:${on ? layerColor(f.n) : '#3a4653'}"></span>${f.n}`
+      + `<span class="sz" style="float:right">${(f.s/1024).toFixed(1)} KB</span>`
+    : `<span class="dot" style="background:#3a4653"></span>${f.n}`;
+  if (code) row.onclick = () => {
+    FILES_CHECKED = on ? FILES_CHECKED.filter(k => k !== key) : [...FILES_CHECKED, key];
+    filesLoad();
+  };
+  row.appendChild(delBtn('/' + key, 'file'));
+  return row;
+}
 
 async function filesPreview () {
   const token = ++PREVIEW_TOKEN;
@@ -3048,15 +3064,27 @@ async function filesPreview () {
   mountCard('boardview', 'files-slot-board');
   const canvas = document.getElementById('boardcanvas');
   const info = document.getElementById('boardviewinfo');
-  const folder = ($('#fpath').textContent || '/').replace(/^\//, '');
   if (!canvas) return;
-  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file to draw it'; return; }
+
+  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'pick a file on the left to draw it'; return; }
   if (info) info.textContent = 'loading...';
-  const names = FILES_CHECKED.slice();
-  const layers = await loadLayers(folder, names, canvas);
-  if (token !== PREVIEW_TOKEN) return;      // a newer tick won
+
+  const layers = [];
+  for (const key of FILES_CHECKED) {
+    try {
+      const r = await fetch('/api/file?path=/' + key.split('/').map(encodeURIComponent).join('/'), {cache:'no-store'});
+      if (!r.ok) continue;
+      const text = await r.text();
+      if (!text.trim()) { if (info) info.textContent = key + ' is empty (0 B)'; continue; }
+      const tp = parseToolpath(text);
+      if (tp) layers.push({ name: key, color: layerColor(key), ...tp });
+    } catch (e) {}
+  }
+  if (token !== PREVIEW_TOKEN) return;
   paintLayers(canvas, layers, {wcs:{x:0,y:0}});
-  if (info) info.textContent = names.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
+  if (info) info.textContent = layers.length
+    ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'
+    : 'nothing to draw (empty or unreadable)';
 }
 
 async function uploadFile() {
@@ -3239,7 +3267,7 @@ function splitCommands (line) {
 
 // label, command, and whether it is safe to run on a click
 const CONSOLE_CMDS = [
-  { t: 'POS',   c: '?',                  send: true,  h: 'Report the machine position (the DRO already shows it)' },
+  { t: 'POS',   c: '?',    rt: '3f',     send: true,  h: 'Report the machine position (realtime status request)' },
   { t: 'OFFS',  c: '$#',                 send: true,  h: '$# - offsets, probe and home position' },
   { t: 'GSTATE',c: '$G',                 send: true,  h: '$G - parser state (modal groups)' },
   { t: 'SET',   c: '$$',                 send: true,  h: '$$ - all settings' },
@@ -3262,7 +3290,7 @@ function consoleCmdsRender () {
     if (k.send) {
       TERM += '> ' + k.c + '\n';
       const t = $('#term'); t.textContent = TERM; t.scrollTop = t.scrollHeight;
-      cmdLine(k.c);
+      if (k.rt) rt(k.rt); else cmdLine(k.c);
     } else {
       const el = $('#cmd');
       if (el) { el.value = k.c; el.focus(); }

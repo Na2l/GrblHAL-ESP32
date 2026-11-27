@@ -155,8 +155,10 @@ check('page 1 shows the SD card tree', await page.evaluate(() =>
 check('page 1: Continue disabled with no folder chosen', (await footer()).nextDisabled);
 check('page 1: Back disabled on the first page', (await footer()).backDisabled);
 
-await page.click('#wiztree .tnode:nth-child(4)');          // relay4
+const treeNodes = await page.evaluate(() => [...document.querySelectorAll('#wiztree .tnode')].map(n => n.textContent.trim()));
+await page.click(`#wiztree .tnode:has-text("relay4")`);   // pick the project folder
 await page.waitForTimeout(1500);
+check('page 1: the tree lists the card folders', treeNodes.length >= 2, JSON.stringify(treeNodes));
 check('page 1: picking a folder lists its files',
   (await page.evaluate(() => document.querySelectorAll('#wiztree .tfile').length)) >= 3);
 check('page 1: picking a folder enables Continue', !(await footer()).nextDisabled);
@@ -408,12 +410,13 @@ await page.evaluate(() => { go('files'); document.getElementById('fpath').textCo
 await page.waitForTimeout(400);
 await page.evaluate(() => filesLoad());          // go() already started a load of '/'
 await page.waitForTimeout(1800);
-check('files page offers a checkbox per G-code file',
-  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
-await page.evaluate(() => {
-  document.querySelectorAll('#fchecks .filchk').forEach(c => { c.checked = true; c.onchange && c.onchange(); });
-});
-await page.waitForTimeout(1500);
+await page.evaluate(() => { FILES_OPEN['relay4'] = true; filesLoad(); });
+await page.waitForTimeout(1200);
+check('files page shows a tree with the folder expanded',
+  (await page.evaluate(() => document.querySelectorAll('#flist .tnode').length)) >= 1 &&
+  (await page.evaluate(() => document.querySelectorAll('#flist .tfile').length)) >= 3);
+await page.evaluate(() => { FILES_CHECKED = ['relay4/top.nc', 'relay4/drills.nc', 'relay4/profile.nc']; filesLoad(); });
+await page.waitForTimeout(1800);
 const layerInfo = await page.evaluate(() => {
   const c = document.getElementById('boardcanvas');
   return { n: (c.__layers || []).length, colors: (c.__layers || []).map(l => l.color) };
@@ -765,12 +768,13 @@ await page.evaluate(() => { go('files'); document.getElementById('fpath').textCo
 await page.waitForTimeout(400);
 await page.evaluate(() => filesLoad());          // go() already started a load of '/'
 await page.waitForTimeout(1800);
-check('files page offers a checkbox per G-code file',
-  (await page.evaluate(() => document.querySelectorAll('#fchecks .filchk').length)) >= 3);
-await page.evaluate(() => {
-  document.querySelectorAll('#fchecks .filchk').forEach(c => { c.checked = true; c.onchange && c.onchange(); });
-});
-await page.waitForTimeout(1500);
+await page.evaluate(() => { FILES_OPEN['relay4'] = true; filesLoad(); });
+await page.waitForTimeout(1200);
+check('files page shows a tree with the folder expanded',
+  (await page.evaluate(() => document.querySelectorAll('#flist .tnode').length)) >= 1 &&
+  (await page.evaluate(() => document.querySelectorAll('#flist .tfile').length)) >= 3);
+await page.evaluate(() => { FILES_CHECKED = ['relay4/top.nc', 'relay4/drills.nc', 'relay4/profile.nc']; filesLoad(); });
+await page.waitForTimeout(1800);
 const layerInfo = await page.evaluate(() => {
   const c = document.getElementById('boardcanvas');
   return { n: (c.__layers || []).length, colors: (c.__layers || []).map(l => l.color) };
