@@ -275,8 +275,8 @@ sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
 const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
-check('trace: lifts Z first, then draws four sides + closes',
-  traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+check('trace: lifts Z first, then draws the box and returns to the origin',
+  traceCmds[0].includes('Z5') && traceCmds.length === 7, JSON.stringify(traceCmds));
 // work coords are compared in machine space: with a -200 mm offset the box must
 // still pass, and with an offset that would leave travel it must be refused
 sent.length = 0;
@@ -293,9 +293,9 @@ await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
-check('trace: starts and ends at the corner next to the origin',
+check('trace: goes round the box and returns to the origin',
   traceCmds.slice(1).every((c, i) => {
-    const want = [[-10,0],[0,0],[0,-10],[-10,-10],[-10,0]][i];
+    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
 
@@ -670,8 +670,8 @@ sent.length = 0;
 await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
 await page.waitForTimeout(1200);
 const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
-check('trace: lifts Z first, then draws four sides + closes',
-  traceCmds[0].includes('Z5') && traceCmds.length === 6, JSON.stringify(traceCmds));
+check('trace: lifts Z first, then draws the box and returns to the origin',
+  traceCmds[0].includes('Z5') && traceCmds.length === 7, JSON.stringify(traceCmds));
 // work coords are compared in machine space: with a -200 mm offset the box must
 // still pass, and with an offset that would leave travel it must be refused
 sent.length = 0;
@@ -688,9 +688,9 @@ await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
 check('trace: a box that would leave travel is refused and explained',
   /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
-check('trace: starts and ends at the corner next to the origin',
+check('trace: goes round the box and returns to the origin',
   traceCmds.slice(1).every((c, i) => {
-    const want = [[-10,0],[0,0],[0,-10],[-10,-10],[-10,0]][i];
+    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds.slice(1)));
 
