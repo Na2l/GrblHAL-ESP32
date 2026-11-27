@@ -82,9 +82,16 @@ const server = http.createServer((req, res) => {
         if (req.method === 'POST') { if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}'); return json(res, { ok: true }); }
         { const d = q.get('path') || '/';
           return json(res, { ok: true, path: d, files: (folders[d] || []).map(n => ({ n, s: 1, d: !n.includes('.') })) }); }
-      case '/api/file':
-        if (q.get('path') === '/wos.json') return wos ? json(res, wos) : json(res, { ok: false }, 404);
-        res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(gcode.join('\n'));
+      case '/api/file': {
+        const fp = q.get('path') || '';
+        if (/\/wcs\.json$/.test(fp) || /\/wos\.json$/.test(fp))
+          return wos ? json(res, wos) : json(res, { ok: false }, 404);
+        // the CAM mirrors the bottom copper in Y, so the fixture does too
+        const body = /bottom\.nc$/i.test(fp)
+          ? ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0']
+          : gcode;
+        res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body.join('\n'));
+      }
       case '/api/output': res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('');
       case '/api/command': sent.push(body); return json(res, { ok: true });
       case '/api/zero': sent.push('zero ' + q.get('axis')); return json(res, { ok: true });
@@ -305,6 +312,16 @@ check('header no longer shows the firmware build', !(await page.evaluate(() => !
 check('settings/about shows the firmware version and build date',
   await page.evaluate(async () => { await aboutInfo(); const t = document.querySelector('#about').textContent; return /Firmware/.test(t) && /Built/.test(t); }));
 
+// ---- the probe area follows the side on the table -----------------------
+const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
+const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
+check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
+  JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
+check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
+  JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
+check('flip page tells the operator to zero at the opposite corner in Y',
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -377,10 +394,10 @@ for (let i = 0; i < 30 && (await page.evaluate(() => WIZ.step)) !== 8; i++) awai
 check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step)) === 8);
 check('heightmap: probe carries centre and size',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
-check('heightmap: probes the centre of the design',
-  /x=-5\.000/.test(probeQuery) && /y=-5\.000/.test(probeQuery), probeQuery);
+check('heightmap: probes the centre of the current side (bottom, mirrored Y)',
+  /x=-5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
 check('heightmap: the head is moved to that centre',
-  sent.some(c => /G90 G0 X-5\.000 Y-5\.000 F800/.test(c)), sent.join(' | '));
+  sent.some(c => /G90 G0 X-5\.000 Y5\.000 F800/.test(c)), sent.join(' | '));
 check('heightmap: area comes from the copper layer',
   /size=16\.0/.test(probeQuery), probeQuery);
 
@@ -532,6 +549,16 @@ await page.waitForTimeout(600);
 check('header no longer shows the firmware build', !(await page.evaluate(() => !!document.querySelector('#fwbuild'))));
 check('settings/about shows the firmware version and build date',
   await page.evaluate(async () => { await aboutInfo(); const t = document.querySelector('#about').textContent; return /Firmware/.test(t) && /Built/.test(t); }));
+
+// ---- the probe area follows the side on the table -----------------------
+const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
+const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
+check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
+  JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
+check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
+  JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
+check('flip page tells the operator to zero at the opposite corner in Y',
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 8; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 

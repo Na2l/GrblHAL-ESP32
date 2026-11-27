@@ -1595,7 +1595,7 @@ async function wizNext () {
     if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
     const hm = await api('/api/heightmap');
     if (hm.state === 'ready') { WIZ.step = 8; wizRender(); return; }   /* flip */
-    const box = await designBox(WIZ.project);
+    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
     let query = '/api/heightmap?action=probe';
     if (box) {
       // Move to the centre of the copper area ourselves - no need to ask the
@@ -1749,17 +1749,21 @@ function gcodeBounds (text) {
   return isFinite(minx) ? { minx, maxx, miny, maxy } : null;
 }
 
-async function designBox (folder) {
+// side: 'top' (first side), 'bottom' (after the flip) or null for the union.
+// The bottom file is mirrored about X by the CAM, so its box is a different
+// rectangle - the probe must follow the side actually on the table.
+async function designBox (folder, side) {
   if (!folder) return null;
-  if (WIZ.box && WIZ.box.folder === folder) return WIZ.box;
+  const key = folder + (side ? ':' + side : '');
+  if (WIZ.box && WIZ.box.key === key) return WIZ.box;
   let box = null;
   try {
     const r = await api('/api/files?path=' + encodeURIComponent('/' + folder));
     // Only copper is probe-able: drills are holes and the profile is outside
     // the board, so they must not stretch the area (or the grid would probe
     // where there is no copper and fail).
-    const phases = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n) &&
-                                      /^(top|bottom|flip)\b/i.test(f.n));
+    const want = side ? new RegExp('^' + side + '\\b', 'i') : /^(top|bottom|flip)\b/i;
+    const phases = r.files.filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n) && want.test(f.n));
     for (const f of phases) {
       const fr = await fetch(`/api/file?path=/${encodeURIComponent(folder)}/${encodeURIComponent(f.n)}`, {cache:'no-store'});
       if (!fr.ok) continue;
@@ -1771,6 +1775,8 @@ async function designBox (folder) {
   } catch (e) {}
   if (box) {
     box.folder = folder;
+    box.key = key;
+    box.side = side || null;
     box.cx = (box.minx + box.maxx) / 2;
     box.cy = (box.miny + box.maxy) / 2;
     box.size = Math.max(box.maxx - box.minx, box.maxy - box.miny) * 1.1 + 5;
@@ -2001,7 +2007,7 @@ async function wizTraceBoundary () {
   if (!wizHomed()) { alert('Home the machine first - the boundary is drawn in machine coordinates.'); return; }
   if (S.state !== 'Idle') { alert('Machine must be idle.'); return; }
 
-  const box = await designBox(WIZ.project);
+  const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
   let x0, y0, x1, y1, label;
 
   if (box) {
@@ -2168,7 +2174,7 @@ function wizHeightmapStep () {
     const el = $('#hmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
-  designBox(WIZ.project).then(box => {
+  designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').then(box => {
     const el = $('#hmarea');
     if (el) el.textContent = box
       ? box.size.toFixed(0) + ' mm square at X' + box.cx.toFixed(1) + ' Y' + box.cy.toFixed(1)
@@ -2180,8 +2186,10 @@ function wizFlipStep () {
   const need = WIZ.hasBottom;
   const done = WIZ.flipped && WIZ.done.z;
   $('#wizbody').innerHTML = wizStepCard('Flip the board', !!WIZ.flipped,
-    need ? 'Unclamp the board, flip it, re-clamp it on the same corner and re-tighten. The heightmap belongs to ' +
-           'the top side, so it is discarded and Z must be zeroed again for the bottom.'
+    need ? 'Unclamp the board, turn it over about the front edge and re-clamp it. The bottom file is ' +
+           'mirrored in Y, so the origin corner moves to the <b>opposite side in Y</b> - zero X/Y at that ' +
+           'corner, not the one used for the top. The heightmap belongs to the top side: it is discarded ' +
+           'and Z must be zeroed again.'
          : 'This project has no <code>bottom.nc</code>, so there is nothing to flip - continue.',
     need ? `<button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>` : '') +
     `<div class="card"><h3>After flipping</h3>
@@ -2775,7 +2783,7 @@ async function hmLoad() { try { HM = await api('/api/heightmap'); hmRender(); } 
 async function hmAction (a) {
   if (a === 'probe') {
     const btn = $('#hmprobe');
-    const box = await designBox(WIZ.project);
+    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
     let query = '/api/heightmap?action=probe';
     if (box) {
       // Move to the centre of the copper area ourselves - no need to ask the
