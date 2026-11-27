@@ -1586,7 +1586,7 @@ async function wizNext () {
     WIZ.step = 2;
   } else if (step === 3 && !WIZ.done.xy) {
     // Continuing *is* the confirmation: zero X/Y at the current position.
-    await wizZero('xy');
+    if (!(await wizZero('xy'))) return;    // refused: stay here, the page says why
     WIZ.step = 4;
   } else if (step === 5 && !WIZ.done.z) {
     // Continuing is the confirmation here too: probe, zero, lift, then advance.
@@ -2082,7 +2082,8 @@ function wizXYStep () {
     'Jog to the corner of the board you want as X0 Y0, then zero both axes here.',
     `<button class="p" onclick="wizZero('xy')">${ico('cross')}Zero XY</button>
      <button data-need-idle onclick="wizTraceBoundary()">${ico('cross')}Trace boundary</button>` + haltHTML())
-    + jogTemplateHTML('wizxy', 'xyz');   // Z too: lower the tool to aim at the corner
+    + jogTemplateHTML('wizxy', 'xyz')    // Z too: lower the tool to aim at the corner
+    + `<div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>`;
   bindJogTemplate('wizxy');
 }
 
@@ -2265,7 +2266,12 @@ function wizRunStep () {
 function wizHome () { cmdLine('$H'); wizRender(); }
 
 async function wizZero (axis, lift) {
-  zero(axis);
+  const msg = $('#wizzeromsg');
+  if (msg) msg.textContent = 'Setting zero...';
+  if (!(await zero(axis))) {
+    if (msg) msg.textContent = 'Zero was refused (machine busy) - press again.';
+    return false;
+  }
   WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true;
   // Store the origin now, not only when the page is left: these are the
   // machine coordinates the "return to WCS" runs to.
@@ -2275,7 +2281,9 @@ async function wizZero (axis, lift) {
     else await wcsSave({z:+S.mz.toFixed(3), project:WIZ.project});
   }
   if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(5); }
+  if (msg) msg.textContent = axis === 'xy' ? 'X0 Y0 set at this corner.' : 'Z0 set at the surface.';
   wizRender();
+  return true;
 }
 
 function wizRender () {
@@ -2707,7 +2715,16 @@ async function unlockAlarm () {
 }
 function jog(axis, dir) { api(`/api/jog?axis=${axis}&d=${dir*stepVal('xystep')}&feed=${feedVal('xyfeed',800)}`); }
 function jogZ(dir) { api(`/api/jog?axis=z&d=${dir*stepVal('zstep')}&feed=${feedVal('zfeed',300)}`); }
-function zero(axis) { api('/api/zero?axis=' + axis); }
+// Zeroing is a real command the controller can refuse while it is busy; retry
+// until it is accepted and report the result instead of pretending it worked.
+async function zero (axis) {
+  for (let i = 0; i < 12; i++) {
+    const r = await api('/api/zero?axis=' + encodeURIComponent(axis));
+    if (r && r.ok) return true;
+    await new Promise(x => setTimeout(x, 250));
+  }
+  return false;
+}
 
 async function sdMount() {
   const btn = document.querySelector('#p-files button[onclick="filesLoad()"]');

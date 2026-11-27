@@ -357,6 +357,27 @@ await page.waitForTimeout(600);
 check('trace: refuses when the controller reports an unknown position, even with a stale latch',
   /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
 
+// ---- zeroing is retried when the controller is busy ----------------------
+await page.evaluate(() => {
+  window.__zeroTries = 0; window.__zeroBusy = 1;
+  const of = window.fetch;
+  window.__origFetch = window.__origFetch || of;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/zero')) {
+      window.__zeroTries++;
+      if (window.__zeroBusy-- > 0)
+        return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
+    }
+    return window.__origFetch.apply(this, arguments);
+  };
+});
+const zeroed = await page.evaluate(() => zero('xy'));
+check('zero: a refused zero is retried until accepted',
+  zeroed === true && (await page.evaluate(() => window.__zeroTries)) >= 2,
+  'tries ' + await page.evaluate(() => window.__zeroTries));
+check('Continue on the XY step sets the zero itself',
+  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
+
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -629,6 +650,27 @@ await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'
 await page.waitForTimeout(600);
 check('trace: refuses when the controller reports an unknown position, even with a stale latch',
   /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
+
+// ---- zeroing is retried when the controller is busy ----------------------
+await page.evaluate(() => {
+  window.__zeroTries = 0; window.__zeroBusy = 1;
+  const of = window.fetch;
+  window.__origFetch = window.__origFetch || of;
+  window.fetch = function (u, o) {
+    if (String(u).includes('/api/zero')) {
+      window.__zeroTries++;
+      if (window.__zeroBusy-- > 0)
+        return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
+    }
+    return window.__origFetch.apply(this, arguments);
+  };
+});
+const zeroed = await page.evaluate(() => zero('xy'));
+check('zero: a refused zero is retried until accepted',
+  zeroed === true && (await page.evaluate(() => window.__zeroTries)) >= 2,
+  'tries ' + await page.evaluate(() => window.__zeroTries));
+check('Continue on the XY step sets the zero itself',
+  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
 
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
