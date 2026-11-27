@@ -47,7 +47,11 @@
 #define HEIGHTMAP_PROBE_FEED_MMPM 50.0f    // probe feed (mm/min)
 #endif
 #ifndef HEIGHTMAP_PROBE_TRAVEL_MM
-#define HEIGHTMAP_PROBE_TRAVEL_MM 25.0f    // max probe travel below start Z (mm)
+// The grid is probed with Z0 already at the surface, so a couple of mm is all it
+// needs. It used to be 25 mm: any grid point that lands in a gap between traces
+// (most of them, on a real PCB) found no contact and drove the tool 25 mm into
+// the board.
+#define HEIGHTMAP_PROBE_TRAVEL_MM 2.0f     // max probe travel below start Z (mm)
 #endif
 #ifndef HEIGHTMAP_RETRACT_MM
 #define HEIGHTMAP_RETRACT_MM 2.0f          // retract/clearance above surface (mm)
@@ -300,6 +304,17 @@ static void hm_start_probe (void)
 
     if(!hm_preconditions_ok())
         return;
+
+    // Z must be close to the surface (Z0): probing starts a couple of mm above it,
+    // so starting 20 mm up would make every point fail and look like a crash.
+    {
+        float z0 = -gc_get_offset(Z_AXIS, false);      // work Z of the surface
+        float dz = gc_state.position[Z_AXIS] - z0;
+        if(dz < -0.5f || dz > 6.0f) {
+            hm_report_msg("HM: bring Z within 6 mm above the surface (Z0) before probing", Message_Error);
+            return;
+        }
+    }
 
     // The grid must lie inside the homed work envelope (machine coordinates).
     {
