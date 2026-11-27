@@ -1858,15 +1858,14 @@ function drawToolpathPaint (canvas, marks) {
   // the copper box (the board is bigger than its copper), so include whatever we
   // are going to draw before scaling.
   if (marks) {
-    const pts = [];
-    if (marks.wcs) pts.push(marks.wcs);
-    if (marks.head) pts.push(marks.head);
-    for (const q of pts) {
-      if (!isFinite(q.x) || !isFinite(q.y)) continue;
-      minx = Math.min(minx, q.x); maxx = Math.max(maxx, q.x);
-      miny = Math.min(miny, q.y); maxy = Math.max(maxy, q.y);
+    // Only the origin may extend the view (it sits just outside the copper).
+    // The head must NOT: if it is parked far away the whole board would shrink
+    // into a corner - it is clamped to the edge below instead.
+    if (marks.wcs) {
+      minx = Math.min(minx, marks.wcs.x); maxx = Math.max(maxx, marks.wcs.x);
+      miny = Math.min(miny, marks.wcs.y); maxy = Math.max(maxy, marks.wcs.y);
     }
-    const mx = (maxx - minx) * 0.03 + 0.5, my = (maxy - miny) * 0.03 + 0.5;
+    const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
     minx -= mx; maxx += mx; miny -= my; maxy += my;
   }
   canvas.__view = { minx, maxx, miny, maxy };
@@ -1904,13 +1903,20 @@ function drawToolpathPaint (canvas, marks) {
   }
 
   if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
-    const hx = px(marks.head.x), hy = py(marks.head.y);
-    ctx.fillStyle = '#ff5c5c';
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hx = clamp(px(marks.head.x), 6, W - 6), hy = clamp(py(marks.head.y), 6, H - 6);
+    const outside = hx !== px(marks.head.x) || hy !== py(marks.head.y);
+    ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
     ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(255,92,92,0.55)';
     ctx.lineWidth = 0.8;
     ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
     ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+    if (outside) {
+      ctx.fillStyle = 'rgba(255,92,92,0.8)';
+      ctx.font = '10px sans-serif';
+      ctx.fillText('head ' + marks.head.x.toFixed(0) + ',' + marks.head.y.toFixed(0), hx + 8, hy - 6);
+    }
   }
 }
 

@@ -394,6 +394,10 @@ check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('the view includes the origin, so the target is visible',
+  await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
+    return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),
+  JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
@@ -707,6 +711,10 @@ check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
+check('the view includes the origin, so the target is visible',
+  await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
+    return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),
+  JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
