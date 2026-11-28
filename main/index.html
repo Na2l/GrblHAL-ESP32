@@ -500,8 +500,6 @@ canvas{width:100%;height:220px;display:block}
   <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
   <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
   <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
-  <button class="mini" onclick="boardFlipToggle()" title="mirror the view vertically so the head moves the way the gantry does">flip Y</button>
-  <span class="small muted" id="flipystate"></span>
   <span class="small muted">wheel to zoom · drag to pan</span>
  </div>
  <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
@@ -1981,28 +1979,6 @@ function zoomReset (canvas) {
   if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
 }
 
-// The view is drawn in the machine's logical frame. When the Y axis is inverted
-// ($3 bit 1) the gantry moves one way for +Y and the screen shows the other, so
-// the view is mirrored vertically to keep the head dot honest. The button
-// overrides the guess and the choice is remembered per browser.
-function boardFlipY () {
-  try {
-    const o = localStorage.getItem('boardFlipY');
-    if (o === '0' || o === '1') return o === '1';
-  } catch (e) {}                              // private mode: fall back to $3
-  return !!(DIRINV & 2);
-}
-
-function boardFlipToggle () {
-  const on = !boardFlipY();
-  try { localStorage.setItem('boardFlipY', on ? '1' : '0'); } catch (e) {}
-  const c = document.getElementById('boardcanvas');
-  if (c && c.__layers && c.__layers.length) paintBoardMarkers();
-  else if (c && c.__marks) paintLayers(c, c.__layers || [], c.__marks);
-  const st = document.getElementById('flipystate');
-  if (st) st.textContent = on ? 'flip Y on' : '';
-}
-
 function paintLayers (canvas, layers, marks) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -2044,15 +2020,10 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
-  const k = k0 * z.k;                       // mm -> device pixels, zoom included
   const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const flipY = boardFlipY();
-  const py = v => {
-    const y = flipY ? (miny + maxy - v) : v;  // mirror about the view centre, not the data
-    return (H - pad - (y - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
-  };
-  // A mirrored view puts the "max" Y edge at the bottom, so derive the device
-  // rectangle from both corners instead of assuming which one is the top-left.
+  const py = v => (H - pad - (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  // Rectangles arrive as min/max pairs, so the device corner is derived from both
+  // ends instead of assuming which one lands top-left.
   const rectXY = (x0, x1, y0, y1) => {
     const ax = px(x0), bx = px(x1), ay = py(y0), by = py(y1);
     return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
@@ -2107,8 +2078,9 @@ function paintLayers (canvas, layers, marks) {
     ctx.setLineDash([5, 4]);
     // `board` is work coordinates like the traces, so it takes the same offset;
     // drawn raw it used to land outside the bed (work 0..60 in a machine frame).
-    ctx.strokeRect(px(board.minx + offX), py(board.maxy + offY),
-                   (board.maxx - board.minx) * k, (board.maxy - board.miny) * k);
+    const wr = rectXY(board.minx + offX, board.maxx + offX,
+                      board.miny + offY, board.maxy + offY);
+    ctx.strokeRect(wr.x, wr.y, wr.w, wr.h);
     ctx.setLineDash([]);
   }
 
@@ -2204,20 +2176,16 @@ function paintBoardMarkers () {
   if (c && c.__layers) paintLayers(c, c.__layers,
     { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
       machine: {x: S.mx, y: S.my}, board: c.__board, bed: bedRect(), ghost: !WIZ.done.xy });
-  const fs = document.getElementById('flipystate');
-  if (fs) { const t = boardFlipY() ? 'flip Y on' : ''; if (fs.textContent !== t) fs.textContent = t; }
 }
 
 // Machine envelope, in WORK coordinates: machine travel is 0..-300 / 0..-180,
 // work = machine - offset. Everything is drawn inside this frame, so the board's
 // place on the bed is visible instead of floating in an empty canvas.
 let TRAVEL = null;
-let DIRINV = 0;                       // $3 axis direction-invert bits, from /api/settings
 async function travelLoad (tries) {
   for (let i = 0; i < (tries || 4); i++) {
     try {
       const st = await api('/api/settings');
-      if (st && typeof st.dir_invert === 'number') DIRINV = st.dir_invert;
       if (st && Array.isArray(st.axes)) {
         const t = {};
         st.axes.forEach(a => { t[a.letter] = a.travel; });
@@ -2285,8 +2253,6 @@ function browserMarkup (o) {
         <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
         <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
         <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
-  <button class="mini" onclick="boardFlipToggle()" title="mirror the view vertically so the head moves the way the gantry does">flip Y</button>
-  <span class="small muted" id="flipystate"></span>
         <span class="small muted">wheel / pinch to zoom, drag to pan</span>
       </div>
       <div id="${o.slotId}"></div>
