@@ -559,9 +559,14 @@ probeQuery = '';
 sent.length = 0;
 
 await page.click('#wiznext');                              // Continue = probe
-for (let i = 0; i < 30 && (await page.evaluate(() => WIZ.step)) !== 8; i++) await page.waitForTimeout(200);
+await page.waitForTimeout(5500);                           // two watcher polls
 
-check('heightmap: run reaches the Run page', (await page.evaluate(() => WIZ.step)) === 8);
+check('heightmap: the map stays on screen after probing', 
+  (await page.evaluate(() => WIZ.step)) === 7 && (await page.evaluate(() => !!document.getElementById('wizhm'))),
+  'step ' + await page.evaluate(() => WIZ.step));
+check('heightmap: Continue then offers the run',
+  /Run/.test(await page.evaluate(() => document.getElementById('wiznext').textContent)),
+  await page.evaluate(() => document.getElementById('wiznext').textContent));
 check('heightmap: probe carries centre and size',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
 check('heightmap: probes the centre of the current side (bottom, mirrored Y)',
