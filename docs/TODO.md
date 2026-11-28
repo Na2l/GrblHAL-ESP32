@@ -40,10 +40,12 @@ Status snapshot (2026-11-28). The wizard's *preparation* half is real (home, zer
 probe Z, heightmap probe + live map). The *job* half is not: nothing streams a file,
 there is no tool-change/park, and the heightmap is not applied to motion.
 
-Started 2026-11-28: stage 1 (tool table, `N_TOOLS=1`) is in the build and compiles -
-**not flashed**, so nothing is claimed about the machine. Two build facts found on the
-way, both recorded in §3: the "NULL tool entry" diagnosis was wrong, and a setting
-defined in `my_machine.h` never reaches `grbl/*.c`.
+Started 2026-11-28. A tool table in NVS (`N_TOOLS=8`) was built, flashed and then
+**reverted**: it silently reset the board's WiFi configuration (§3 A1). `N_TOOLS` is
+back to 0 and matches the firmware on the machine. Three build facts found on the way,
+all recorded in §3: the "NULL tool entry" diagnosis was wrong, a setting defined in
+`my_machine.h` never reaches `grbl/*.c`, and the driver-settings block sits at "end of
+the tool table" rather than at a fixed address.
 
 ---
 
@@ -182,7 +184,7 @@ not a check**. Mix three sources, each labelled, and never invent a diameter:
 | phase (top / bottom / drills / profile / flatten) | wizard step | — |
 | file to stream | the project folder on the card | ✅ |
 | tool diameter, copper + profile | the file's header comment `(TOOL DIAMETER: … mm)` — what the CAM assumed | ✅ in `top.nc` / `profile.nc` |
-| tool diameter, drilling | the **tool table / Excellon**, not the `T` word; `drills.nc` carries `T1/T2/T3` and changes tool mid-file | numbers exist in the file, table lookup not wired |
+| tool diameter, drilling | the **tool table / Excellon**, not the `T` word; `drills.nc` carries `T1/T2/T3` and changes tool mid-file | numbers exist in the file; the table is a card file (`/linuxcnc/tooltable.tbl`, `TOOLTABLE_ENABLE`), not wired yet |
 | spindle, feeds, depth of cut | the file header (`Feedrate_XY`, `Z_Cut`, `Feedrate rapids`) | ✅ |
 | tool offsets / radius | grblHAL tool table (`tool_data_t`: `radius`, `front_angle`, `back_angle`; `tool_table_entry_t` has a `name`) | exists in the core, unused by us |
 | whether the right bit is fitted | **nobody** — that is why the flow stops and waits | — |
@@ -275,9 +277,18 @@ cause recorded here was wrong:
 is already in the tree (`heightmap_plugin.c:257` chains the hook and installs it from a
 startup task), not a flag flip. Each step is verified before the next:
 
-- [x] **A1. Tool table** - `N_TOOLS=1` as a core-side define: compiles, not flashed.
-      No settings reset should be needed: `sizeof(settings_t)` is unchanged, the tool
-      table has its own NVS area, and invalid entries are zeroed on load.
+- [x] **A1. Tool table - dropped.** `N_TOOLS=8` was built and flashed on 2026-11-28 and
+      **reset the board's WiFi configuration**. The tool region sets the address of the
+      driver-settings block (`nvs.h:81` -> `nvs_alloc()`), so 0 -> 8 slots moved the
+      stored `wifi_settings_t`; the checksum failed at the new address,
+      `wifi_settings_restore()` wrote defaults (Mode = AP, empty SSID/password) and those
+      were pushed into `esp_wifi`, destroying the real credentials - `$RB` could not undo
+      it, only re-entering them did. `$` settings were unaffected (fixed addresses below
+      1024). `N_TOOLS` is back to 0; a tool table is **not** needed for this route
+      (`gcode.c:2411` accepts any `T` while `n_tools == 0`, and `gcode.c:780` handles the
+      empty table at cold start). When one is wanted, it comes from
+      `/linuxcnc/tooltable.tbl` on the card (`TOOLTABLE_ENABLE`,
+      `main/plugins/tooltable.c`) - file-driven, no NVS layout change.
 - [ ] **A2. Flip `CUTTER_COMP_ENABLE=1`** in `main/CMakeLists.txt`, boot with the serial
       cable attached, then one `G0 X1` with the spindle off. Reason 4 is an exception and
       its PC exists only on UART0 - without the cable this is another blind test.

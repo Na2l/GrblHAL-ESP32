@@ -292,12 +292,20 @@ idf_component_register(SRCS "${SRCS}" INCLUDE_DIRS "."
                        PRIV_REQUIRES esp_http_server app_update bootloader_support spi_flash)
 
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC GRBL_ESP32)
-# The core (grbl/*.c) never includes my_machine.h - only main/*.c does, via
-# driver.h - so options it must see are defined here. N_TOOLS gives the tool
-# table one slot: the tool table settings, the drills phase T-word lookup and
-# the cutter compensation entry point all need it. config.h:2470 documents -D
-# as the supported way in.
-target_compile_definitions("${COMPONENT_LIB}" PUBLIC N_TOOLS=1)
+# Defined for the whole component, because the core (grbl/*.c) never includes
+# my_machine.h - only main/*.c does, via driver.h - so options the core must see
+# belong here. config.h:2470 documents -D as the supported way in.
+#
+# N_TOOLS stays 0: the tool table is NOT kept in NVS. Growing it moves the
+# driver-settings block (wifi mode/credentials), which is placed at "end of the
+# tool table" (nvs.h:81) - that silently reset this board's WiFi config once.
+# Tool data comes from /linuxcnc/tooltable.tbl on the card instead
+# (TOOLTABLE_ENABLE, main/plugins/tooltable.c), reloadable with $TTLOAD.
+#
+# CUTTER_COMP_ENABLE: heightmap Z compensation. OFF - it is the one switch that
+# routes G0/G1 through grbl.mc_line, which heightmap_plugin.c chains. Flipped
+# only as part of docs/TODO.md section 3 route A2, with the serial cable on.
+#target_compile_definitions("${COMPONENT_LIB}" PUBLIC CUTTER_COMP_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LITTLEFS_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC STDIO_FS)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LWIP_HTTPD_CUSTOM_FILES=0)
