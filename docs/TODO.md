@@ -114,17 +114,18 @@ was written.
       `CMD_CYCLE_START` (0x81), or `CMD_TOOL_ACK` (0xA3) while a tool change is
       pending (§2); `DELETE /api/job` → `CMD_RESET` (0x18).
       **Exercise on the machine 2026-11-28**: the runner streams, reports `line 6 of 11`
-      and pauses exactly at the `M6` (job state `paused`, 69 %). Two faults came out of it:
-      the UI sent realtime bytes straight to `protocol_enqueue_realtime_command()`,
-      bypassing `hal.stream.enqueue_rt_command` (fixed); and the `0xA3` still does not
-      release the suspended stream over HTTP - the core's ack path
-      (`stream.c:173`, `await_toolchange_ack`) is fed from the *uart* rx buffer, so the
-      byte has to be injected there. Open.
-- [x] `/api/poll` gains `job` (state, file, line, total, percent), built in one
-      function so the poll and the start/stop replies cannot drift.
-- [x] UI Run step: file name, state, line/total, percent bar, Start/Pause/Resume/Stop,
-      rendered only from the poll. Walkthrough still 101/101. Drills/Profile/Flatten
-      are still placeholders.
+      and pauses exactly at the `M6` (job state `paused`, 69 %). Three faults came out of it:
+      `state_t` is a bitmask (`STATE_CYCLE` = bit 3, `STATE_HOLD` = bit 4,
+      `STATE_TOOL_CHANGE` = bit 9) and `ui_status.state` was a `uint8_t`, so a tool change
+      truncated to 0 and the UI showed "Idle" over a suspended job - fixed by widening it
+      and by having `/api/poll` read live state (the snapshot task runs in the grbl loop,
+      which is blocked while the ACK is awaited, so it froze too); the UI also sent realtime
+      bytes straight to `protocol_enqueue_realtime_command()`, bypassing the handler the
+      suspended stream installs (fixed via `stream_inject_rt`, now a local patch). One run
+      of the same file then reached `STATE_TOOL_CHANGE` (512) while the next stayed in
+      `STATE_CYCLE` (8) with `pending tool 1` and never entered the tool change, so `0xA3`
+      has nothing to release. **Open**: instrument `tool_change.c`'s M6 path instead of
+      sampling the state from outside.
 - Known limitation: `job.total` is a line count taken once at start, and percent is byte-based
       (`pos/size`) because that is what the streamer exposes. Report lines instead
       once the plugin counts them.

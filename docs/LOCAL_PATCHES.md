@@ -48,11 +48,30 @@ Commands pushed in by the web UI (`grbl.enqueue_gcode()`) had their status throw
 away, so a bad command from the console produced no output at all — while `$`
 commands did report. Now `error:N` is sent to the stream that asked.
 
+## 5. `main/sdcard/fs_stream.c` - realtime byte injection
+
+```diff
++FLASHMEM bool stream_inject_rt (uint8_t c)
++{
++    io_stream_t *stream = stream_is_file() ? &active_stream : &hal.stream;
++
++    return stream->enqueue_rt_command ? stream->enqueue_rt_command(c)
++                                      : protocol_enqueue_realtime_command(c);
++}
+```
+
+A byte coming from the web UI has to reach whoever owns the input handler. While a
+file is streaming, the tool change suspension installs `await_toolchange_ack` on the
+*saved* stream (`active_stream`), while `hal.stream` is the file stream - so calling
+`protocol_enqueue_realtime_command()` directly, as the UI did, dropped the `0xA3` and
+a tool change could never be released from the browser.
+
 ## Patch files
 
 Ready-to-apply diffs are kept in `patches/`:
 
 ```sh
+git -C main/sdcard apply ../../patches/sdcard-stream-inject-rt.patch
 git -C main/grbl apply ../../patches/grbl-naxis4.patch
 git -C main/networking apply ../../patches/networking-ftpd-sd-mount.patch
 ```

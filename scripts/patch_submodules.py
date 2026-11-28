@@ -15,6 +15,10 @@ Patches:
 4. main/grbl/protocol.c      -> report the status of commands injected through
                                 grbl.enqueue_gcode() (otherwise a bad command
                                 from the web console fails silently)
+5. main/sdcard/fs_stream.c   -> export stream_inject_rt() so a byte from the web UI
+                                can reach the handler a suspended file stream installs
+                                (its await_toolchange_ack) - without it the UI cannot
+                                release a tool change
 """
 import os
 import sys
@@ -63,6 +67,30 @@ def main():
         '#endif',
         "main/networking ftpd.c SD mount race",
     )
+    ok &= patch(
+        "main/sdcard/fs_stream.c",
+        "FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)",
+        "// Deliver a realtime byte the way an input character arrives. While a file is\n"
+        "// streaming the original stream's handler is the one that matters - the tool change\n"
+        "// suspension installs await_toolchange_ack there, and hal.stream is the file stream,\n"
+        "// whose handler would drop it. Without this an HTTP client cannot release a tool change.\n"
+        "FLASHMEM bool stream_inject_rt (uint8_t c)\n"
+        "{\n"
+        "    io_stream_t *stream = stream_is_file() ? &active_stream : &hal.stream;\n"
+        "\n"
+        "    return stream->enqueue_rt_command ? stream->enqueue_rt_command(c)\n"
+        "                                      : protocol_enqueue_realtime_command(c);\n"
+        "}\n"
+        "\n"
+        "FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)",
+        "fs_stream: realtime byte injection")
+
+    ok &= patch(
+        "main/sdcard/fs_stream.h",
+        "stream_job_t *stream_get_job_info (void);\nstatus_code_t stream_file (sys_state_t state, char *fname);",
+        "stream_job_t *stream_get_job_info (void);\nstatus_code_t stream_file (sys_state_t state, char *fname);\nbool stream_inject_rt (uint8_t c);",
+        "fs_stream: declaration")
+
     ok &= patch(
         "main/grbl/protocol.c",
         "            else // Parse and execute g-code block.\n"

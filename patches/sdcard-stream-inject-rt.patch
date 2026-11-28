@@ -1,0 +1,34 @@
+diff --git a/fs_stream.c b/fs_stream.c
+index 9efff6c..094527c 100644
+--- a/fs_stream.c
++++ b/fs_stream.c
+@@ -554,6 +554,18 @@ FLASHMEM static void stream_changed (void)
+         on_stream_changed();
+ }
+ 
++// Deliver a realtime byte the way an input character arrives. While a file is
++// streaming the original stream's handler is the one that matters - the tool change
++// suspension installs await_toolchange_ack there, and hal.stream is the file stream,
++// whose handler would drop it. Without this an HTTP client cannot release a tool change.
++FLASHMEM bool stream_inject_rt (uint8_t c)
++{
++    io_stream_t *stream = stream_is_file() ? &active_stream : &hal.stream;
++
++    return stream->enqueue_rt_command ? stream->enqueue_rt_command(c)
++                                      : protocol_enqueue_realtime_command(c);
++}
++
+ FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)
+ {
+     vfs_stat_t st;
+diff --git a/fs_stream.h b/fs_stream.h
+index 5ea460d..a26fe62 100644
+--- a/fs_stream.h
++++ b/fs_stream.h
+@@ -37,5 +37,6 @@ typedef struct
+ 
+ stream_job_t *stream_get_job_info (void);
+ status_code_t stream_file (sys_state_t state, char *fname);
++bool stream_inject_rt (uint8_t c);
+ 
+ #endif // FS_STREAM_ENABLE
