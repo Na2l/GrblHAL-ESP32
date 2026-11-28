@@ -258,14 +258,26 @@ that was done on 2026-11-26 and every parsed command panicked (`reset_reason 4`)
 enabling the core's `mc_line` indirection also pulls in the tool-table path, and with no
 tool configured the parser dereferences a NULL tool entry.
 
-Options, cheapest first:
+Why A is not just "add a tool": with the flag on, `gc_init()` runs
+`gc_state.tool = grbl.tool_table.get_tool(0)->data;` and then
+`memset(gc_state.tool, 0, ...)` (`gcode.c:770`) - with no table entry, that is a NULL
+dereference, which is the panic. The flag also switches on G40/G41/G42 parsing and
+`grbl.mc_arc` chaining, i.e. a whole cutting mode we do not want.
 
-- [ ] **A. Tool table:** configure at least one tool (`N_TOOLS`/settings) so the cutter
-      compensation path has a valid entry, then enable `CUTTER_COMP_ENABLE` and verify
-      with one POSTed command before anything else (the panic test).
-- [ ] **B. Own hook:** leave the flag off and patch the two `mc_line()` call sites in
-      `gcode.c` (G0/G1) to call a weak hook — needs a submodule patch like the existing
-      three, but no tool table and no cutter compensation code in the build.
+**Recommendation: B**, in this exact shape:
+
+- [ ] keep `CUTTER_COMP_ENABLE 0`;
+- [ ] patch `gcode.c` (submodule patch #4) to assign `grbl.mc_line = mc_line;` and to route
+      the two G0/G1 sites through `grbl.mc_line` under our own guard, e.g.
+      `#if CUTTER_COMP_ENABLE || defined(MC_LINE_HOOK)` (`gcode.c:785`, `:4779`, `:4794`);
+- [ ] define `MC_LINE_HOOK 1` in `my_machine.h`; the plugin's existing chain then works
+      unchanged (it already tests `grbl.mc_line` and falls back to `Status_Unhandled`);
+- [ ] no tool table, no G41/G42, and the patch is recorded like the other three
+      (`scripts/patch_submodules.py` + `patches/`);
+- [ ] keep the guard rails already in the hook: only when the map is `Ready`, only if
+      `fabsf(offset) < 5 mm`, log once that compensation is active.
+
+A stays on the table only if we ever want cutter-radius compensation itself.
 - [ ] Whichever is chosen: apply `heightmap_offset(x, y, wco_z)` to Z, fail closed when
       the map is invalid, and **test it on the machine with the spindle off** (air cut)
       before any real job.
