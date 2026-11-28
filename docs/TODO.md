@@ -126,6 +126,48 @@ Rules:
 
 ---
 
+## 2b. Session state — so a reload resumes the job, not just the dialog
+
+The browser is stateless: today only preferences live in `localStorage` (jog step,
+feeds, console history, the flip-Y flag) and *nothing* records the session. A refresh
+loses the project, the wizard step, the phase and the flip flag; the controller can say
+"Tool change" but not which file it belongs to. The machine state re-arms the *dialog*
+(§2); a **state file on the card** is needed to re-arm the *job*.
+
+- [ ] `/wizard.json` on the SD card (global) plus the project name inside it; written on
+      every step/phase change (a few hundred bytes, one file), read on load.
+- [ ] Schema, versioned, so a future change can migrate or be ignored:
+
+```json
+{ "v": 1,
+  "project": "relay4_1o",
+  "step": 8,
+  "phase": "top",
+  "flipped": false,
+  "done": { "xy": true, "z": true },
+  "hm":   { "top": "ready", "bottom": null },
+  "phases": { "top": "done", "bottom": null, "drills": null, "profile": null },
+  "device": "tablet", "updated": "2026-11-28T01:10:00Z" }
+```
+
+- [ ] Load order on startup: read `/wizard.json` → if the project folder no longer
+      exists, go to Project; else jump to `step`; then `syncUiToState()` overrides what
+      contradicts the controller (e.g. `phase: streaming` but Idle and no job → mark
+      that phase `aborted` and show why).
+- [ ] The file is a **hint; the controller wins.** Rules: an alarm always wins, a
+      running job always wins, a `Tool change` always wins over the stored step.
+- [ ] Write points: step change, phase start/end, flip confirm, heightmap ready/cleared,
+      Z/XY zeroed. On a card that is missing or read-only, fall back to `localStorage`,
+      then to step 1 — never block the wizard on the card.
+- [ ] Two devices: last writer wins, and the other device notices on its next poll by
+      comparing `updated`; the job itself is owned by the controller, so this cannot
+      start two jobs.
+- [ ] Clear `/wizard.json` on Cancel and on "finished", so the next start is clean.
+
+**Acceptance:** mid-phase reload → the same page, same project, same phase, dialog if
+the machine is waiting; reboot the controller mid-phase → same; second tablet opens the
+URL → same page; delete the project folder → a clean fall back to Project.
+
 ## 3. Heightmap compensation (currently decorative)
 
 `CUTTER_COMP_ENABLE` is 0 (`main/my_machine.h:89`). **Do not simply flip it to 1:**
