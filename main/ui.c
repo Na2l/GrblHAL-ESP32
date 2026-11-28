@@ -68,6 +68,7 @@ typedef struct {
     volatile uint8_t alarm;
     volatile uint8_t last_alarm;
     volatile float wco_z;
+    volatile uint8_t tool;               // T number the parser holds (for the tool-change dialog)
     volatile uint32_t uptime_ms;
 } ui_status_t;
 
@@ -146,6 +147,7 @@ static void ui_snapshot_task (void *arg)
     ui_status.homed = sys.homed.mask;
     ui_limits_seen |= (uint8_t)(lim.mask & ~ui_limits_prev);
     ui_limits_prev = lim.mask;
+    ui_status.tool = gc_state.tool ? (uint8_t)gc_state.tool->tool_id : (uint8_t)settings.tool_id;
     ui_status.probe = probe.triggered;
     ui_status.door = ctl.safety_door_ajar;
     ui_status.estop = ctl.e_stop;
@@ -1138,7 +1140,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
-             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,"
+             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,"
              "\"job\":%s,\"out\":\"%s\"}",
              ui_state_name(ui_status.state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
@@ -1157,6 +1159,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_status.spindle ? "true" : "false",
              ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
+             (unsigned)ui_status.tool,
              (ui_job_json(job, sizeof(job)), job),
              esc);
 

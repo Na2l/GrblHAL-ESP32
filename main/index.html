@@ -350,6 +350,13 @@ canvas{width:100%;height:220px;display:block}
   <div class="modal" id="helpmodal" onclick="if(event.target===this)closeHelp()">
    <div class="sheet"><h4 id="helptitle"></h4><div id="helpbody"></div>
     <button class="close" onclick="closeHelp()">Close</button></div></div>
+  <div class="modal" id="toolmodal">
+   <div class="sheet"><h4 id="tooltitle">Tool change</h4>
+    <div id="toolbody"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
+      <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
+    <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div></div>
  </section>
 
  <!-- MACHINE SETUP WIZARD -->
@@ -2420,6 +2427,63 @@ function haltNow () {
   rt('18');
 }
 
+// Tool change (TODO section 2): the dialog is derived from the machine state on
+// every poll, never from a flag set when M6 was sent. A flag would leave a
+// reload - or a second tablet - watching a controller that waits in "Tool
+// change" with nothing on screen to release it.
+let TOOL_ACK_INFLIGHT = false;
+
+function toolDialog () {
+  const el = $('#toolmodal');
+  if (!el) return;
+
+  if (S.state !== 'Tool change') {
+    el.classList.remove('on');
+    TOOL_ACK_INFLIGHT = false;
+    const ok = $('#toolok');
+    if (ok) ok.disabled = false;
+    return;
+  }
+
+  if (!el.classList.contains('on')) {
+    const j = S.job || {};
+    $('#tooltitle').textContent = 'Tool change' + (j.file ? ' \u00b7 ' + j.file : '');
+    $('#toolbody').innerHTML =
+      (j.file ? `<p>File <code>${j.file}</code></p>` : '') +
+      `<p>Tool <b>T${S.tool ?? 0}</b>. Fit that bit, then press OK. The machine is parked and
+        will not move until you answer; Cancel stops the job and leaves it parked.</p>`;
+    el.classList.add('on');
+  }
+}
+
+async function toolChangeAck () {
+  const btn = $('#toolok'), msg = $('#toolmsg');
+  if (TOOL_ACK_INFLIGHT) return;
+  TOOL_ACK_INFLIGHT = true;                 // one press, one byte
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = 'Sending the acknowledge byte (0xA3)...';
+  const r = await api('/api/job?action=resume', { method: 'POST' });
+  if (msg) msg.textContent = (r && r.ok) ? 'Acknowledged - the dialog closes when the controller leaves Tool change.'
+                                         : 'Refused - press OK again.';
+  if (!(r && r.ok)) { TOOL_ACK_INFLIGHT = false; if (btn) btn.disabled = false; }
+}
+
+async function toolChangeCancel () {
+  const msg = $('#toolmsg');
+  if (msg) msg.textContent = 'Stopping...';
+  await api('/api/job', { method: 'DELETE' });   // soft reset: parked, Idle, job gone
+  $('#toolmodal').classList.remove('on');
+  TOOL_ACK_INFLIGHT = false;
+}
+
+// One function that reconciles the screen with the controller; run from render()
+// on load and on every poll. The alarm bar, door/e-stop banner and HAL button are
+// already rendered from state in render() - this adds the dialog that otherwise
+// had no state-driven trigger.
+function syncUiToState () {
+  toolDialog();
+}
+
 // HALT is only useful while something moves; shown from render() on state changes.
 function haltHTML () {
   // visibility, not display: the button keeps its space so the page does not jump
@@ -3191,6 +3255,7 @@ function applyMachineState (r) {
 }
 
 function render() {
+  syncUiToState();              // whatever the controller is waiting for
   jobUpdate();                  // progress card, when one is on screen
   const st = $('#st');
   st.textContent = S.state || '…';

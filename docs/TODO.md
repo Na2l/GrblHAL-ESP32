@@ -69,7 +69,7 @@ real job.
 | # | stage | why it is here | done when |
 |---|---|---|---|
 | 1 | **Decisions in §0** settled on paper: `0xA3` vs `0x7E`, Manual vs SemiAutomatic, park defaults, whether compensation ships now or later | they change the code shape; deciding late means rewriting the UI twice | the four rows in §0 have an answer, no code |
-| 2 | **State exposure** — `/api/poll` reports `tool`, `job` (phase/file/line/total/state) alongside `state` | the dialog, the runner and the session file all read it; nothing else can be built honestly without it | a `M6` from the console shows `state: Tool change` + `tool: 1` in the poll |
+| 2 | **State exposure** — `/api/poll` reports `tool`, `job` (phase/file/line/total/state) alongside `state` | the dialog, the runner and the session file all read it; nothing else can be built honestly without it | poll carries `tool` + `job` (done 2026-11-28); the `M6` half is still to be seen |
 | 3 | **Tool change end-to-end**: park position, parking enabled, `M6` parks, dialog appears, `0xA3` releases, reload re-arms | it is the smallest slice that touches every layer (settings, plugin, firmware byte, UI, state, reload) and it proves the byte | `M6` → dialog → reload → dialog again → OK → state leaves `Tool change`; Cancel leaves it parked |
 | 4 | **Heightmap compensation decision executed** (§3 route A or B) and validated with an **air cut** | an air cut on a build where compensation is still compiled out proves nothing; this must precede §1's runner being called "done" | with a probed map, a Z move over a 0.2 mm step commands 0.2 mm lower; with an invalid map it refuses |
 | 5 | **Job runner** (§1) + progress in the poll | first thing that actually streams; the phases are meaningless before it | a 200-line file runs unattended, pause/resume, stop ⇒ Idle, line count correct |
@@ -134,8 +134,12 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       to `sys.home_position[Z]`. Turning parking on only adds door/sleep/feed-hold
       parking - unwanted on a 3040.
 - [ ] `tool_change.mode = Manual` (`$341` bits above mode), no toolsetter.
-- [ ] UI: on `state == "Tool change"`, show a modal ("fit the isolation bit, then
-      press OK"); OK sends **`0xA3`**; Cancel stops and aborts the phase.
+- [x] UI: on `state == "Tool change"` a modal opens with the file and the `T` number,
+      OK sends **`0xA3`** (via `/api/job?action=resume`, which picks the ACK byte whenever
+      the state carries `STATE_TOOL_CHANGE`) and Cancel soft-resets. It is derived from the
+      poll on every render (`syncUiToState`), so a reload re-arms it; one press, one byte.
+      Code landed 2026-11-28 - **not yet seen against a real `M6`**, which needs the park
+      position and `$341` set.
 - [ ] The wizard's "Change bit" step before every phase: park → prompt → (optionally)
       probe Z → continue.
 - [ ] **Resume byte: `0xA3`, not `0x7E`.** During a tool change `stream.c` swaps the
