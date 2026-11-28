@@ -244,6 +244,7 @@ canvas{width:100%;height:220px;display:block}
    <button id="wizskip" onclick="wizSkip()">Skip</button>
    <button id="wizaction" class="p" data-need-idle style="display:none" onclick="wizTraceBoundary()">Zero XY &amp; trace</button>
    <button id="wizback" onclick="wizBack()">‹ Back</button>
+   <button id="wizprobe" class="p" data-need-idle style="display:none" onclick="wizProbeZ()">Probe Z</button>
    <button id="wiznext" class="p" onclick="wizNext()">Continue →</button>
   </div>
  </section>
@@ -2817,10 +2818,9 @@ function wizXYStep () {
 // probe card, so "move down to the copper" and "probe it" are one thought.
 function wizProbeStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Probe Z', WIZ.done.z,
-    'Jog down to a few millimetres above the copper, then press <b>Probe Z</b> (or just Continue): the machine ' +
+    'Jog down to a few millimetres above the copper, then press <b>Probe Z</b> (next to Continue): the machine ' +
     'moves down slowly until the probe touches, Z is zeroed there and the tool is lifted 5 mm clear.',
-    `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z</button>
-     <button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
+    `<button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
     `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}${haltHTML()}</div>` +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
@@ -3292,7 +3292,8 @@ function wizRender () {
     default:          wizDoneStep();
   }
 
-  const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
+  const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext'), probe = $('#wizprobe');
+  if (probe) probe.style.display = page.key === 'probez' ? '' : 'none';
   // A running job hides everything but Cancel: there is nothing to navigate to.
   const running = S.state === 'Run';
   if (back) { back.disabled = WIZ.step === 1; back.style.display = running ? 'none' : ''; }

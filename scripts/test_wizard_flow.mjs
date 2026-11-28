@@ -527,9 +527,15 @@ check('page 5 is Probe Z0', await waitHeading('Probe Z'), await heading());
 check('page 5: the jog pad lives in the probe card (no separate Jog page)',
   (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 2);
 check('page 5: Continue disabled until the probe has run', (await footer()).nextDisabled);
-check('page 5: Probe Z button offered', await page.evaluate(() =>
-  [...document.querySelectorAll('#wizbody button')].some(b => /Probe Z/.test(b.textContent))));
-await page.click('#wizbody button.p');                     // Probe Z
+check('page 5: Probe Z sits in the footer, between Back and Continue', await page.evaluate(() => {
+  const f = document.querySelector('#p-wizard-pcb .wizfooter');
+  const order = [...f.children].map(c => c.id || c.className);
+  const probe = document.getElementById('wizprobe');
+  return !!probe && getComputedStyle(probe).display !== 'none' &&
+         order.indexOf('wizprobe') === order.indexOf('wizback') + 1 &&
+         order.indexOf('wiznext') === order.indexOf('wizprobe') + 1;
+}));
+await page.click('#wizprobe');                              // Probe Z
 await page.waitForTimeout(1200);
 check('page 5: Continue enabled once the probe finished', !(await footer()).nextDisabled);
 await page.click('#wiznext');
