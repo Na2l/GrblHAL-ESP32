@@ -500,6 +500,11 @@ updated to the new order: 104/104.
       copper: Probe Z0 at the centre, then Heightmap. With a map ready, `G1 Z-0.1 F100` at a
       point 0.2 mm above Z0 must command `Z-0.3` (read `?` MPos); with the map invalid the
       controller must refuse rather than cut. Spindle off throughout.
+      Tool ready: `scripts/air_cut_check.mjs` reads the map, picks the highest and lowest
+      cell, commands the SAME work Z at both (surface + a margin, so the tip stays clear) and
+      checks that the machine Z follows the map - then clears the map with `M104` and repeats
+      one point as the control, which must show no correction. It never probes; the map has
+      to exist first.
 - [ ] A real PCB phase (top.nc end to end with Z motion) - needs a prepared board.
 
 ## 7. Already decided (recorded so it is not re-litigated)
