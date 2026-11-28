@@ -3935,7 +3935,20 @@ function applyMachineState (r) {
   render();
 }
 
+// Any surface map on screen follows the controller, not the moment the page was built:
+// painting only on render left the Heightmap step blank whenever the map became ready (or
+// was already ready) after that single paint - it appeared only when the Run page drew its
+// own copy. Throttled, because this runs from the poll loop.
+let HM_PAINT_AT = 0;
+function hmPaintVisible () {
+  const now = Date.now();
+  if (now - HM_PAINT_AT < 1500) return;
+  if ($('#wizhm')) { HM_PAINT_AT = now; wizHmPaint(); }
+  if ($('#runhm')) { HM_PAINT_AT = now; wizHmPaint('runhm', 'runhminfo', 'runhmlive'); }
+}
+
 function render() {
+  hmPaintVisible();
   syncUiToState();              // whatever the controller is waiting for
   jobUpdate();                  // progress card, when one is on screen
   const st = $('#st');

@@ -662,6 +662,13 @@ await page.waitForTimeout(5500);                           // two watcher polls
 check('heightmap: the map stays on screen after probing', 
   (await page.evaluate(() => WIZ.step)) === 7 && (await page.evaluate(() => !!document.getElementById('wizhm'))),
   'step ' + await page.evaluate(() => WIZ.step));
+await page.waitForTimeout(1800);                   // one throttled repaint of the poll loop
+check('heightmap: the map is painted, not just an empty canvas',
+  await page.evaluate(() => {
+    const c = document.getElementById('wizhm');
+    return !!c && typeof c.__sig === 'string' && c.__sig.indexOf('ready') === 0;
+  }),
+  await page.evaluate(() => (document.getElementById('wizhm') || {}).__sig || 'no canvas'));
 check('heightmap: Continue then offers the run',
   /Run/.test(await page.evaluate(() => document.getElementById('wiznext').textContent)),
   await page.evaluate(() => document.getElementById('wiznext').textContent));
