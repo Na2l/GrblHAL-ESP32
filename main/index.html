@@ -1451,8 +1451,10 @@ function wizReset () {
   WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 }
 
-function wizCancel () {
-  if (!confirm('Cancel the PCB wizard? Nothing will be run.')) return;
+async function wizCancel () {
+  if (!confirm('Cancel the PCB wizard? The machine, if moving, will be stopped.')) return;
+  if (S.state && S.state !== 'Idle') { try { await rt('18'); } catch (e) {} }   // stop it, do not leave it running
+  if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
   wizReset();
   go('wizards');
 }
@@ -2793,6 +2795,9 @@ async function wizHmPaint () {
 
   let hm = null;
   try { hm = await api('/api/heightmap'); } catch (e) { return; }
+  const sig = hm ? (hm.state + '|' + hm.count + '|' + hm.n) : 'none';
+  if (c.__sig === sig) return;                 // nothing new: do not repaint (no blinking)
+  c.__sig = sig;
   const info = document.getElementById('wizhminfo');
   const live = document.getElementById('hmlive');
 

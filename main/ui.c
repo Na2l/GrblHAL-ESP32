@@ -940,6 +940,8 @@ static esp_err_t ui_heightmap_handler (httpd_req_t *req)
     if(buf == NULL)
         return ui_ok(req, false, "oom");
 
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
     if(hm == NULL) {
         snprintf(buf, UI_JSON_MAX, "{\"ok\":true,\"state\":\"%s\"}",
                  heightmap_state_name(heightmap_get_state()));
@@ -968,6 +970,7 @@ static esp_err_t ui_heightmap_handler (httpd_req_t *req)
     pos += (size_t)snprintf(buf + pos, UI_JSON_MAX - pos, "]}");
 
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_send(req, buf, (ssize_t)pos);
     free(buf);
 
