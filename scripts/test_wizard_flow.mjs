@@ -37,6 +37,7 @@ const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my:
                   limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
                   estop: false, spindle: false, wco_z: 0, uptime: 1 };
 let wos = { x: -215, y: -120, z: -90.958, project: 'relay4' };
+let wizard = null;                     // /wizard.json, as the card would hold it
 let hmState = 'empty';
 const sent = [];
 let probeQuery = '';
@@ -79,13 +80,20 @@ const server = http.createServer((req, res) => {
         }
         return json(res, { ok: true, state: hmState });
       case '/api/files':
-        if (req.method === 'POST') { if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}'); return json(res, { ok: true }); }
+        if (req.method === 'POST') {
+          if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}');
+          if (q.get('path') === '/wizard.json') wizard = JSON.parse(body || '{}');
+          return json(res, { ok: true });
+        }
+        if (req.method === 'DELETE' && q.get('path') === '/wizard.json') { wizard = null; return json(res, { ok: true }); }
         { const d = q.get('path') || '/';
           return json(res, { ok: true, path: d, files: (folders[d] || []).map(n => ({ n, s: 1, d: !n.includes('.') })) }); }
       case '/api/file': {
         const fp = q.get('path') || '';
         if (/\/wcs\.json$/.test(fp) || /\/wos\.json$/.test(fp))
           return wos ? json(res, wos) : json(res, { ok: false }, 404);
+        if (/\/wizard\.json$/.test(fp))
+          return wizard ? json(res, wizard) : json(res, { ok: false }, 404);
         // the CAM mirrors the bottom copper in Y, so the fixture does too
         let body = gcode;
         if (/bottom\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0'];
@@ -584,13 +592,30 @@ check('heightmap: the head is moved to that centre',
 check('heightmap: area comes from the copper layer and fits inside it',
   /size=9\.0/.test(probeQuery), probeQuery);   // 10 mm box, short side * 0.9
 
+// -- session file: a reload lands on the same page (section 2b) -----------
+await page.evaluate(async () => {
+  WIZ.project = 'relay4'; WIZ.step = 5; WIZ.done.z = true;
+  await wizSessionSave();
+});
+await page.waitForTimeout(400);
+check('session: the wizard writes /wizard.json', !!wizard, JSON.stringify(wizard));
+await page.reload({ waitUntil: 'domcontentloaded' });
+await page.waitForTimeout(1200);
+await page.evaluate(() => go('wizard-pcb'));      // the operator reopens the app on the wizard
+await page.waitForTimeout(1200);
+check('session: a reload resumes the same project and page',
+  (await page.evaluate(() => WIZ.step)) === 5 && (await page.evaluate(() => WIZ.project)) === 'relay4',
+  'step ' + await page.evaluate(() => WIZ.step) + ' project ' + await page.evaluate(() => WIZ.project));
+
 // -- cancel --------------------------------------------------------------
 page.once('dialog', async d => { try { await d.accept(); } catch (e) {} });                      // Cancel asks first
-await page.click('#p-wizard-pcb button.d');                // Cancel
+await page.click('#p-wizard-pcb .wizfooter button.d');    // Cancel (the card also has a HALT)
 await page.waitForTimeout(600);
 check('Cancel leaves the wizard for the wizards page',
   (await page.evaluate(() => location.hash)).includes('wizards'),
   await page.evaluate(() => location.hash));
+check('session: Cancel clears /wizard.json', wizard === null || wizard.step === 1 || !wizard.project,
+  JSON.stringify(wizard));
 
 // ---- motors page --------------------------------------------------------
 await page.evaluate(() => go('motors'));

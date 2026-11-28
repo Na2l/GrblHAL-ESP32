@@ -1490,6 +1490,7 @@ async function wizCancel () {
   if (!confirm('Cancel the PCB wizard? The machine, if moving, will be stopped.')) return;
   if (S.state && S.state !== 'Idle') { try { await rt('18'); } catch (e) {} }   // stop it, do not leave it running
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
+  await wizSessionClear();
   wizReset();
   go('wizards');
 }
@@ -1758,8 +1759,95 @@ async function wizProbeHeightmap () {
 
 // End of the wizard: nothing is left running and the next start begins clean.
 function wizFinish () {
+  wizSessionClear();
   wizReset();
   go('welcome');
+}
+
+// ---- session file (docs/TODO.md section 2b) --------------------------------
+// The card resumes the browser, the controller owns the machine. Written on every
+// step/flag change, read when the wizard opens; the controller's state overrides
+// whatever the file claims (alarm, running job, pending tool change).
+const SESSION_PATH = '/wizard.json';
+
+function wizSessionBody () {
+  return JSON.stringify({
+    v: 1,
+    project: WIZ.project || null,
+    step: WIZ.step,
+    key: wizKey(),
+    flipped: !!WIZ.flipped,
+    done: {
+      xy: !!WIZ.done.xy, z: !!WIZ.done.z,
+      bitTop: !!WIZ.done.bitTop, bitBottom: !!WIZ.done.bitBottom,
+      run_top: !!WIZ.done.run_top, run_bottom: !!WIZ.done.run_bottom
+    },
+    skipped: { flatten: !!WIZ.skipped.flatten, heightmap: !!WIZ.skipped.heightmap },
+    device: (typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent)) ? 'phone' : 'tablet',
+    updated: new Date().toISOString()
+  });
+}
+
+async function wizSessionSave () {
+  const body = wizSessionBody();
+  try {
+    const r = await fetch('/api/files?path=' + encodeURIComponent(SESSION_PATH), { method: 'POST', body });
+    if (r.ok) return true;
+  } catch (e) {}
+  try { localStorage.setItem('wizard.session', body); } catch (e) {}   // no card / read-only
+  return false;
+}
+
+async function wizSessionClear () {
+  try { await fetch('/api/files?path=' + encodeURIComponent(SESSION_PATH), { method: 'DELETE' }); } catch (e) {}
+  try { localStorage.removeItem('wizard.session'); } catch (e) {}
+}
+
+async function wizSessionRead () {
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(SESSION_PATH), { cache: 'no-store' });
+    if (r.ok) return await r.json();
+  } catch (e) {}
+  try { return JSON.parse(localStorage.getItem('wizard.session') || 'null'); } catch (e) { return null; }
+}
+
+// Bounded, and conservative: anything unexpected falls back to page 1 rather than
+// resuming a page whose prerequisites are no longer true.
+async function wizOpen () {
+  const s = await wizSessionRead();
+
+  if (s && s.v === 1 && s.project) {
+    let names = null;
+    try {
+      const rf = await api('/api/files?path=' + encodeURIComponent('/' + s.project));
+      names = (rf.files || []).filter(f => !f.d).map(f => f.n);
+    } catch (e) {}
+
+    if (names) {
+      WIZ.project = s.project;
+      WIZ.flipped = !!s.flipped;
+      WIZ.done = Object.assign({}, s.done || {});
+      WIZ.skipped = Object.assign({}, s.skipped || {});
+      WIZ.hasBottom = names.some(n => /^bottom\b/i.test(n));
+      WIZ.hasAlign = names.some(n => /^align\b/i.test(n));
+      WIZ.resumed = true;
+      WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
+    } else {
+      await wizSessionClear();                 // the folder is gone: start clean
+      WIZ.step = 1;
+    }
+  }
+
+  // The controller wins over the file: a running job owns the machine, so show the
+  // page that runs it. A pending tool change is handled by syncUiToState's dialog.
+  const j = S.job || {};
+  if (j.state === 'running' || j.state === 'paused') {
+    const side = (j.file || '').toLowerCase().includes('bottom') ? 'bottom' : 'top';
+    const idx = wizPages().findIndex(p => p.run === side);
+    if (idx >= 0) WIZ.step = idx + 1;
+  }
+
+  wizRender();
 }
 
 function wizWatchHeightmap () {
@@ -3185,6 +3273,16 @@ function wizRender () {
     next.textContent = page.key === 'heightmap' && !WIZ.skipped.heightmap ? 'Probe →' : 'Continue →';
     next.disabled = wizNextBlocked();
   }
+
+  // Section 2b: the session file follows the page. Only when something actually
+  // changed - a render happens on every poll-driven job update too.
+  if (WIZ.project) {
+    const body = wizSessionBody();
+    if (body !== WIZ.lastSaved) {
+      WIZ.lastSaved = body;
+      wizSessionSave();
+    }
+  }
 }
 
 function parentRoute (name, from) {
@@ -3332,7 +3430,7 @@ function showPage(name, from) {
   }
   if (name === 'console') { mountCard('consolecmds', 'consolectx'); consoleCmdsRender(); }
   if (name === 'heightmap') { hmLoad(); }
-  if (name === 'wizard-pcb') wizRender();
+  if (name === 'wizard-pcb') wizOpen();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
   if (name === 'settings-machine') { mountMachineCards(); machineLoad(); }
   if (name === 'motors') { const box = document.querySelector('#p-motors .motorsbox'); if (box) box.innerHTML = motorsHTML(); axesPaint(); }

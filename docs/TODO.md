@@ -247,35 +247,35 @@ loses the project, the wizard step, the phase and the flip flag; the controller 
 "Tool change" but not which file it belongs to. The machine state re-arms the *dialog*
 (§2); a **state file on the card** is needed to re-arm the *job*.
 
-- [ ] `/wizard.json` on the SD card (global) plus the project name inside it; written on
-      every step/phase change (a few hundred bytes, one file), read on load.
-- [ ] Schema, versioned, so a future change can migrate or be ignored:
+- [x] `/wizard.json` on the card (global, project name inside), written whenever a page
+      or a flag actually changes and read when the wizard opens. Falls back to
+      `localStorage` when the card is missing or read-only - the wizard never blocks on it.
+- [x] Schema v1: `v`, `project`, `step`, `key`, `flipped`, `done` (xy/z/bits/runs),
+      `skipped`, `device`, `updated`. The `phase`/`hm`/`phases` maps from the sketch below
+      are **not** stored: the controller reports heightmap state and a stale "ready" in a
+      file would be a lie after a re-zero.
+- [x] Load order: read the file -> project folder gone, clear the file and start at
+      Project; else jump to the stored page. Then the controller overrides it: a running
+      or paused job jumps to that side's Run page, a pending tool change opens its dialog.
+      Verified in the walkthrough: save at page 5, reload, reopen -> same project, same
+      page; Cancel clears the file.
+- [x] The file is a hint; the controller wins (running job, tool change, alarm).
+- [ ] Two devices: the other device's `updated` is not compared yet - last writer wins
+      silently. The job itself is controller-owned, so two jobs still cannot start.
+- [x] Cleared on Cancel and on Finish.
+
+**Sketch of the schema (kept for reference):**
 
 ```json
 { "v": 1,
   "project": "relay4_1o",
   "step": 8,
-  "phase": "top",
+  "key": "run_top",
   "flipped": false,
-  "done": { "xy": true, "z": true },
-  "hm":   { "top": "ready", "bottom": null },
-  "phases": { "top": "done", "bottom": null, "drills": null, "profile": null },
+  "done": { "xy": true, "z": true, "bitTop": true },
+  "skipped": { "flatten": true, "heightmap": false },
   "device": "tablet", "updated": "2026-11-28T01:10:00Z" }
 ```
-
-- [ ] Load order on startup: read `/wizard.json` → if the project folder no longer
-      exists, go to Project; else jump to `step`; then `syncUiToState()` overrides what
-      contradicts the controller (e.g. `phase: streaming` but Idle and no job → mark
-      that phase `aborted` and show why).
-- [ ] The file is a **hint; the controller wins.** Rules: an alarm always wins, a
-      running job always wins, a `Tool change` always wins over the stored step.
-- [ ] Write points: step change, phase start/end, flip confirm, heightmap ready/cleared,
-      Z/XY zeroed. On a card that is missing or read-only, fall back to `localStorage`,
-      then to step 1 — never block the wizard on the card.
-- [ ] Two devices: last writer wins, and the other device notices on its next poll by
-      comparing `updated`; the job itself is owned by the controller, so this cannot
-      start two jobs.
-- [ ] Clear `/wizard.json` on Cancel and on "finished", so the next start is clean.
 
 **Acceptance:** mid-phase reload → the same page, same project, same phase, dialog if
 the machine is waiting; reboot the controller mid-phase → same; second tablet opens the
