@@ -289,10 +289,13 @@ startup task), not a flag flip. Each step is verified before the next:
       empty table at cold start). When one is wanted, it comes from
       `/linuxcnc/tooltable.tbl` on the card (`TOOLTABLE_ENABLE`,
       `main/plugins/tooltable.c`) - file-driven, no NVS layout change.
-- [ ] **A2. Flip `CUTTER_COMP_ENABLE=1`** in `main/CMakeLists.txt`, boot with the serial
-      cable attached, then one `G0 X1` with the spindle off. Reason 4 is an exception and
-      its PC exists only on UART0 - without the cable this is another blind test.
-- [ ] **A3.** If it panics: assign `grbl.mc_line` unconditionally in `gc_init()` and guard
+- [x] **A2. `CUTTER_COMP_ENABLE=1`** in `main/CMakeLists.txt` - done 2026-11-28, over
+      OTA, serial attached. Evidence: boot printed `HM: Z compensation active (hook
+      installed)`, `/api/diag` reports `hook_installed:true, orig_set:true`, `[NEWOPT:...CCMP...]`,
+      `G91 G0 X0.5` then `G91 G0 X-0.5` ran `ok` with the spindle off and the position
+      moved and came back, and `uptime` kept climbing - no reset, no reason 4. The 11-26
+      panic did **not** reproduce on a fresh boot, so A3 was not needed.
+- [ ] **A3. Only if it panics** (kept as the fallback, not done): assign `grbl.mc_line` unconditionally in `gc_init()` and guard
       the call site (`if(!grbl.mc_line) return Status_Unhandled;` plus one log line -
       `Status_Unhandled` out of `gc_execute_line` carries no status text of its own, so a
       mute stop would look like a hang). Then retest.

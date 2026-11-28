@@ -415,6 +415,15 @@ static void ota_mark_valid (void *data)
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
 
+    // Reaching the health gate means this boot is healthy: clear the boot-loop
+    // counter BEFORE the early exits below. An image that is already VALID needs
+    // no confirmation, so resetting after them left the counter to accumulate
+    // ordinary resets - three of them made every later boot claim a boot loop.
+    if(ota_rtc_boots != 0) {
+        ota_rtc_boots = 0;
+        ota_rtc_magic = 0x5A17B00Fu;
+    }
+
     if(running == NULL || esp_ota_get_state_partition(running, &state) != ESP_OK)
         return;
 
@@ -428,9 +437,6 @@ static void ota_mark_valid (void *data)
         ota_log("OTA: new image confirmed");
     else
         ota_log("OTA: failed to confirm new image");
-
-    ota_rtc_boots = 0;                     // reached the health gate: not a boot loop
-    ota_rtc_magic = 0x5A17B00Fu;
 }
 
 static void ota_start_server (void *data);

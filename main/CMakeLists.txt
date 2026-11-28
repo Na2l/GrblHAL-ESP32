@@ -302,10 +302,11 @@ target_compile_definitions("${COMPONENT_LIB}" PUBLIC GRBL_ESP32)
 # Tool data comes from /linuxcnc/tooltable.tbl on the card instead
 # (TOOLTABLE_ENABLE, main/plugins/tooltable.c), reloadable with $TTLOAD.
 #
-# CUTTER_COMP_ENABLE: heightmap Z compensation. OFF - it is the one switch that
-# routes G0/G1 through grbl.mc_line, which heightmap_plugin.c chains. Flipped
-# only as part of docs/TODO.md section 3 route A2, with the serial cable on.
-#target_compile_definitions("${COMPONENT_LIB}" PUBLIC CUTTER_COMP_ENABLE=1)
+# CUTTER_COMP_ENABLE: heightmap Z compensation. ON since 2026-11-28 (route A2 in
+# docs/TODO.md section 3): it is the switch that routes G0/G1 through grbl.mc_line,
+# which heightmap_plugin.c chains. Boots, the hook installs and G0/G1 run; G2/G3
+# still bypass it because mc_arc() calls mc_line() directly.
+target_compile_definitions("${COMPONENT_LIB}" PUBLIC CUTTER_COMP_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LITTLEFS_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC STDIO_FS)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LWIP_HTTPD_CUSTOM_FILES=0)
