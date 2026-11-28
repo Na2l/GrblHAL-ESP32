@@ -212,7 +212,7 @@ not a check**. Mix three sources, each labelled, and never invent a diameter:
 |---|---|---|
 | phase (top / bottom / drills / profile / flatten) | wizard step | — |
 | file to stream | the project folder on the card | ✅ |
-| tool diameter, copper + profile | the file's header comment `(TOOL DIAMETER: … mm)` — what the CAM assumed | ✅ in `top.nc` / `profile.nc` |
+| tool diameter, copper + profile | the file's header comment `(TOOL DIAMETER: ... mm)` — what the CAM assumed | ✅ shown on the Change-bit page and in the tool-change dialog |
 | tool diameter, drilling | the **tool table / Excellon**, not the `T` word; `drills.nc` carries `T1/T2/T3` and changes tool mid-file | numbers exist in the file; the table is a card file (`/linuxcnc/tooltable.tbl`, `TOOLTABLE_ENABLE`), not wired yet |
 | spindle, feeds, depth of cut | the file header (`Feedrate_XY`, `Z_Cut`, `Feedrate rapids`) | ✅ |
 | tool offsets / radius | grblHAL tool table (`tool_data_t`: `radius`, `front_angle`, `back_angle`; `tool_table_entry_t` has a `name`) | exists in the core, unused by us |
@@ -372,8 +372,8 @@ Canonical order, with today's state:
 | 10 | Flip | flip, then **re-zero XY → probe Z0 → heightmap** for the second side | ⚠️ page exists; the re-zero is optional prose |
 | 11 | **Change bit** | bottom bit | ❌ missing |
 | 12 | Run `bottom.nc` | stream | ❌ |
-| 13 | Drills | optional | ❌ placeholder |
-| 14 | Profile | optional | ❌ placeholder |
+| 13 | Drills | optional | ✅ runs `drills.nc` (Skip offered; no file means nothing to do) |
+| 14 | Profile | optional | ✅ runs `profile.nc` |
 | 15 | **Done** | wait Idle → finished → Welcome | ❌ missing |
 
 Notes:

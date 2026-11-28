@@ -44,7 +44,7 @@ let probeQuery = '';
 const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
                   '/relay4': ['top.nc', 'bottom.nc', 'drills.nc', 'profile.nc', 'project.json'] };
 // the machine homes at the max end, so work coordinates run negative
-const gcode = ['G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X-10 Y0 F200', 'G1 X-10 Y-10', 'G1 X0 Y-10', 'G1 X0 Y0'];
+const gcode = ['(TOOL DIAMETER: 0.1536 mm)', 'G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X-10 Y0 F200', 'G1 X-10 Y-10', 'G1 X0 Y-10', 'G1 X0 Y0'];
 
 const json = (res, o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 
@@ -512,6 +512,10 @@ check('page 3: Continue is the "bit is fitted" confirmation', !(await footer()).
 sent.length = 0;
 await page.evaluate(() => { WIZ.lifted = {}; wizRender(); });    // entering the page again
 await page.waitForTimeout(500);
+await page.waitForTimeout(300);
+check('change bit shows the diameter the CAM assumed',
+  /0\.1536/.test(await page.evaluate(() => (document.getElementById('bitdia') || {}).textContent || '')),
+  await page.evaluate(() => (document.getElementById('bitdia') || {}).textContent));
 check('change bit lifts Z by itself (no button to forget)',
   sent.some(c => /G91 G0 Z5/.test(c)), sent.join(' | '));
 const liftCount = sent.filter(c => /G91 G0 Z5/.test(c)).length;

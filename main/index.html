@@ -1472,8 +1472,8 @@ function wizPages () {
     { key: 'changebit',  label: 'Change bit (bottom)', bit: 'bottom' },
     { key: 'run_bottom', label: 'Run bottom', run: 'bottom' });
   pages.push(
-    { key: 'drills',  label: 'Drills' },
-    { key: 'profile', label: 'Profile' },
+    { key: 'drills',  label: 'Drills',  optional: true },
+    { key: 'profile', label: 'Profile', optional: true },
     { key: 'done',    label: 'Done' });
   return pages;
 }
@@ -1665,6 +1665,8 @@ function wizNextBlocked () {
     case 'probez':  return !WIZ.done.z;            // the probe must have zeroed Z
     case 'run_top':    return !WIZ.done.run_top;   // the side has to actually run
     case 'run_bottom': return !WIZ.done.run_bottom;
+    case 'drills':     return WIZ.hasDrills ? !WIZ.done.run_drills : false;
+    case 'profile':    return WIZ.hasProfile ? !WIZ.done.run_profile : false;
     case 'flip':    return !WIZ.flipped || !WIZ.done.z;   // flipped and re-zeroed
     case 'done':    return false;
     default:        return false;
@@ -1860,6 +1862,8 @@ async function wizOpen () {
       WIZ.skipped = Object.assign({}, s.skipped || {});
       WIZ.hasBottom = names.some(n => /^bottom\b/i.test(n));
       WIZ.hasAlign = names.some(n => /^align\b/i.test(n));
+      WIZ.hasDrills = names.some(n => /^drills\b/i.test(n));
+      WIZ.hasProfile = names.some(n => /^profile\b/i.test(n));
       WIZ.resumed = true;
       WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
     } else {
@@ -1922,6 +1926,8 @@ async function wizStep1 () {
       files = rf.files.filter(f => !f.d).map(f => f.n);
       WIZ.hasBottom = files.some(n => /^bottom\b/i.test(n));
       WIZ.hasAlign = files.some(n => /^align\b/i.test(n));
+      WIZ.hasDrills = files.some(n => /^drills\b/i.test(n));
+      WIZ.hasProfile = files.some(n => /^profile\b/i.test(n));
     } catch (e) {}
     if (WIZ.step !== 1) return;
   }
@@ -2112,6 +2118,21 @@ function parseToolpath (text) {
   const dia = parseFloat((text.match(/\(TOOL DIAMETER:\s*([\d.]+)/i) || [])[1]);
   return { cuts, rapids, holes, minx, maxx, miny, maxy,
            tool: isFinite(dia) ? dia : 0 };
+}
+
+// The only diameter anyone knows: the one the CAM wrote into the file header. Cached
+// per path, and never invented when the header has none.
+const TOOL_DIA = {};
+async function fileToolDiameter (path) {
+  if (path in TOOL_DIA) return TOOL_DIA[path];
+  TOOL_DIA[path] = null;
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path), { cache: 'no-store' });
+    if (!r.ok) return null;
+    const tp = parseToolpath(await r.text());
+    if (tp && tp.tool > 0) TOOL_DIA[path] = tp.tool;
+  } catch (e) {}
+  return TOOL_DIA[path];
 }
 
 function bindCanvasZoom (canvas) {
@@ -2626,8 +2647,13 @@ function toolDialog () {
     $('#tooltitle').textContent = 'Tool change' + (j.file ? ' \u00b7 ' + j.file : '');
     $('#toolbody').innerHTML =
       (j.file ? `<p>File <code>${j.file}</code></p>` : '') +
-      `<p>Tool <b>T${S.tool ?? 0}</b>. Fit that bit, then press OK. The machine is parked and
-        will not move until you answer; Cancel stops the job and leaves it parked.</p>`;
+      `<p>Tool <b>T${S.tool ?? 0}</b>. Diameter: <b id="tooldia">${j.file ? 'reading the file header...' : 'unknown'}</b>.</p>
+       <p>Fit that bit, then press OK. The machine is parked and will not move until you answer;
+        Cancel stops the job and leaves it parked.</p>`;
+    if (j.file) fileToolDiameter(j.file).then(d => {
+      const el = $('#tooldia');
+      if (el) el.textContent = d ? '\u00d8' + d + ' mm (from the file header)' : 'not recorded in the file header';
+    });
     el.classList.add('on');
   }
 }
@@ -2977,16 +3003,28 @@ function wizHeightmapStep () {
   }).catch(() => {});
 }
 
-function wizPhaseStep (name) {
-  $('#wizbody').innerHTML = wizStepCard(name, false,
-    name === 'Drilling'
-      ? 'Tool change: fit the drill bit, jog to a spot with copper, probe Z and confirm before drilling.'
-      : 'Tool change: fit the endmill for the outline, jog to the corner, zero Z on the surface and confirm before cutting the profile.',
-    `<button class="p" data-need-idle onclick="wizPhaseStart('${name}')">Start ${name.toLowerCase()}</button>`);
-}
+// Drilling and profile use a different tool, so the surface zero from the copper
+// phases no longer applies: the page makes the operator probe again, then streams the
+// file exactly like the Run pages. Both are optional - Skip is offered.
+function wizPhaseStep (kind) {
+  const name = kind === 'Drilling' ? 'Drills' : 'Profile';
+  const file = kind === 'Drilling' ? 'drills.nc' : 'profile.nc';
+  const path = `/${WIZ.project}/${file}`;
+  const exists = kind === 'Drilling' ? WIZ.hasDrills : WIZ.hasProfile;
 
-async function wizPhaseStart (name) {
-  alert(name + ' runs with the job streamer (P2) - this step is the hand-over point.');
+  if (!exists) {
+    $('#wizbody').innerHTML = wizStepCard(name, false,
+      `This project has no <code>${file}</code>, so there is nothing to run here - press Skip.`, '');
+    return;
+  }
+
+  $('#wizbody').innerHTML = wizStepCard(name, false,
+    `Fit the ${kind === 'Drilling' ? 'drill bit' : 'outline endmill'}, then <b>probe Z0 again</b>: it is a ` +
+    `different tool, so the surface zero from the copper phase does not apply. Then run ` +
+    `<code>${file}</code>. File: <code>${path}</code>.`,
+    `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>`) +
+    jobCardHTML(path);
+  jobUpdate();
 }
 
 function wizFlipStep () {
@@ -3110,8 +3148,11 @@ function jobUpdate () {
   // The Run page is only satisfied by a job that actually ran: pressing Continue
   // there must not skip the cut (docs/TODO.md section 4).
   if ((JOB_PREV_STATE === 'running' || JOB_PREV_STATE === 'paused') && !busy) {
-    if (wizKey() === 'run_bottom') WIZ.done.run_bottom = true;
-    else if (wizKey() === 'run_top') WIZ.done.run_top = true;
+    const key = wizKey();
+    if (key === 'run_bottom') WIZ.done.run_bottom = true;
+    else if (key === 'run_top') WIZ.done.run_top = true;
+    else if (key === 'drills') WIZ.done.run_drills = true;
+    else if (key === 'profile') WIZ.done.run_profile = true;
     wizRender();                    // the page is satisfied: enable Continue
   }
   JOB_PREV_STATE = st;
@@ -3212,12 +3253,18 @@ function wizChangeBitStep (bit) {
       : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}>${ico('zdown')}Lift Z 5 mm</button>`) +
     (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
     `<div class="card"><h3>Which bit</h3>
-      <div class="small">The diameter comes from the file header (<code>(TOOL DIAMETER: ...)</code>) - the
-       controller never measures a bit, and this page cannot check that the right one is fitted. If the header
-       has no diameter, the CAM did not record it: check the job before running it.</div></div>
+      <div class="small">Diameter: <b id="bitdia">reading the file header...</b></div>
+      <div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the
+       CAM assumed, not proof of what is in the collet - nothing here can check that.</div></div>
     <div class="small muted" id="bitmsg" style="margin-top:8px"></div>`;
 
   if (movable && !WIZ.lifted[key]) wizBitLift(key);
+
+  fileToolDiameter(file).then(d => {
+    const el = $('#bitdia');
+    if (el) el.textContent = d ? '\u00d8' + d + ' mm (from the file header)'
+                               : 'no TOOL DIAMETER in the file header - check the CAM output';
+  });
 }
 
 // Lift once per visit; the flag stops a re-render from lifting again on every poll.
