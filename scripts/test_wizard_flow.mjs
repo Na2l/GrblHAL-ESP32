@@ -570,6 +570,8 @@ check('change bit: no configuration buttons left on a job step',
 
 await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
+check('page 4: the trace action is offered here, and only here',
+  await page.evaluate(() => getComputedStyle(document.getElementById('wizaction')).display !== 'none'));
 await page.click('#wiznext');                              // Continue applies the zero
 
 check('page 5 is Probe Z0', await waitHeading('Probe Z'), await heading());
@@ -598,6 +600,8 @@ await page.click('#wizskip');
 
 check('page 8 is Run top', await waitHeading('Run the top side'), await heading());
 check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
+check('page 8: the trace action is not offered on a run page',
+  await page.evaluate(() => getComputedStyle(document.getElementById('wizaction')).display === 'none'));
 check('page 8: the probed surface stays on screen while the job runs',
   await page.evaluate(() => !!document.getElementById('runhm')));
 sent.length = 0;
