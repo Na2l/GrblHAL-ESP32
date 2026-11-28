@@ -2910,8 +2910,7 @@ function wizRender () {
   if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
 
   if (next) {
-    next.textContent = WIZ.step === 8 ? 'Start job'
-                     : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
+    next.textContent = WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →';
     next.disabled = wizNextBlocked();
   }
 }
