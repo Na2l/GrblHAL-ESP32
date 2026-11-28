@@ -1608,36 +1608,63 @@ async function wcsGo () {
   if (!wcsValid()) await wcsLoad();       // always re-read: another device may have moved it
   if (!wcsValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
   if (WCS_BUSY) return;
+
+  // An alarm means the position is suspect: moving on it is how the last return
+  // ended in a limit switch.
+  if (S.state === 'Alarm') {
+    alert('The controller is in Alarm. Unlock it (and home if it lost position) before returning to the origin.');
+    return;
+  }
+
   WCS_BUSY = true;
   try {
-    // Z first, always: machine coordinates are only meaningful after homing and
-    // the head must be at a known height before any XY travel.
-    if (!wcsHomed()) {
+    // Machine coordinates are only valid after homing, so trust the CONTROLLER's
+    // homed mask here, not the latch this page watched: a stale latch plus G53 is
+    // a move to a coordinate that means nothing.
+    const need = (1 << 3) - 1;
+    if (((S.homed || 0) & need) !== need) {
       busyOverlay(true, 'Homing all axes...');
       if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
+      await wcsWaitIdle(30000);
     } else {
       busyOverlay(true, 'Homing Z...');
-      if (!(await wcsRun('$HZ'))) {             // needs single-axis homing enabled
+      if (!(await wcsRun('$HZ'))) {
         busyOverlay(true, 'Z homing unavailable - homing all axes...');
         if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
       }
+      await wcsWaitIdle(30000);
     }
+
     busyOverlay(true, 'Moving to X/Y...');
     if (!(await wcsRun(`G90 G53 G0 X${WCS.x.toFixed(3)} Y${WCS.y.toFixed(3)}`)))
       throw new Error('XY move rejected');
+    await wcsWaitIdle(30000);
+
     // The stored point IS the work origin: re-establish the offset here, or the
     // machine sits on the origin while every coordinate still reads otherwise.
     if (!(await wcsRun('G90 G10 L20 P1 X0 Y0')))
       throw new Error('Could not restore the work origin');
+
     if (typeof WCS.z === 'number') {
-      busyOverlay(true, 'Restoring Z zero...');
-      if (!(await wcsRun(`G90 G53 G0 Z${WCS.z.toFixed(3)}`)))
-        throw new Error('Z move rejected');
-      if (!(await wcsRun('G90 G10 L20 P1 Z0')))
+      // Restore the Z zero WITHOUT driving there. The old code plunged to the
+      // stored surface height, which goes through the board as soon as the setup
+      // changed (new bit, new board, other side). Set the offset so the stored
+      // surface reads 0 and leave the head where it is.
+      const p = await livePoll();
+      const mz = typeof p.mz === 'number' ? p.mz : (typeof S.mz === 'number' ? S.mz : null);
+      if (mz === null) throw new Error('No machine Z to work from');
+
+      busyOverlay(true, 'Restoring the Z zero...');
+      if (!(await wcsRun(`G90 G10 L20 P1 Z${(mz - WCS.z).toFixed(3)}`)))
         throw new Error('Could not restore the Z zero');
-      busyOverlay(true, 'Lifting 10 mm above the surface...');
-      if (!(await wcsRun('G90 G0 Z10 F300')))
-        throw new Error('Z lift rejected');
+
+      // Only ever move up: 10 mm above the restored surface if the head is below
+      // that, never down towards a surface that may have changed.
+      if (S.z < 10) {
+        busyOverlay(true, 'Lifting to 10 mm above the origin...');
+        if (!(await wcsRun('G90 G0 Z10 F300')))
+          throw new Error('Z lift rejected');
+      }
     }
   } finally {
     WCS_BUSY = false;
@@ -3185,7 +3212,10 @@ function jobUpdate () {
 
   // The Run page is only satisfied by a job that actually ran: pressing Continue
   // there must not skip the cut (docs/TODO.md section 4).
-  if ((JOB_PREV_STATE === 'running' || JOB_PREV_STATE === 'paused') && !busy) {
+  const was = JOB_PREV_STATE;
+  JOB_PREV_STATE = st;              // record it BEFORE re-rendering: the re-render
+                                    // runs this function again and would recurse
+  if ((was === 'running' || was === 'paused') && !busy) {
     const key = wizKey();
     if (key === 'run_bottom') WIZ.done.run_bottom = true;
     else if (key === 'run_top') WIZ.done.run_top = true;
@@ -3193,7 +3223,6 @@ function jobUpdate () {
     else if (key === 'profile') WIZ.done.run_profile = true;
     wizRender();                    // the page is satisfied: enable Continue
   }
-  JOB_PREV_STATE = st;
   const set = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
   set('#jobstate', st);
   set('#jobline', j.line || 0);

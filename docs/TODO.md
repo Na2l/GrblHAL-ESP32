@@ -112,7 +112,7 @@ was written.
 - [x] UI Run step: file name, state, line/total, percent bar, Start/Pause/Resume/Stop,
       rendered only from the poll. Walkthrough still 101/101. Drills/Profile/Flatten
       are still placeholders.
-- [ ] `job.total` is a line count taken once at start, and percent is byte-based
+- Known limitation: `job.total` is a line count taken once at start, and percent is byte-based
       (`pos/size`) because that is what the streamer exposes. Report lines instead
       once the plugin counts them.
 - [x] On completion or abort: park. Firmware-side, not from the browser: `on_file_end`
@@ -143,7 +143,8 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       `tool_change.c` calls `go_linear_home()` (`:169`), which retracts the linear axis
       to `sys.home_position[Z]`. Turning parking on only adds door/sleep/feed-hold
       parking - unwanted on a 3040.
-- [ ] `tool_change.mode = Manual` (`$341` bits above mode), no toolsetter.
+- [x] `tool_change.mode = Manual`, no toolsetter - verified live: the poll reports
+      `tc_mode:0` (Manual) and `tc_flags:1` (change-at-G30 off until the page enables it).
 - [x] The park position is configurable from the Change-bit page: `Set park here (G30.1)`
       and `Use it for M6` (sets bit `0b010` of `$341` while keeping the other bits, read from
       the poll as `tc_flags`). It shows whether parking is on instead of making the operator
@@ -160,7 +161,9 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       resting on the copper is how bits break. In Alarm the page offers Unlock instead of
       a button that would be refused. Park/`G30` is not automated yet (needs the park
       position set on the machine).
-- [ ] **Resume byte: `0xA3`, not `0x7E`.** During a tool change `stream.c` swaps the
+- [x] **Resume byte: `0xA3`, not `0x7E`.** `/api/job?action=resume` sends the ACK byte
+      whenever the state carries `STATE_TOOL_CHANGE` and cycle start otherwise (on-machine
+      check still pending). The original note follows: During a tool change `stream.c` swaps the
       input handler to `await_toolchange_ack()`, which restores normal input only on
       `CMD_TOOL_ACK` (`grbl.h:151`, `stream.c:175`, documented in `stream.h:314`).
       A premature `0x7E` is *not* silent: `state_await_toolchanged`
@@ -170,10 +173,12 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       dead end, but it shows as a status flicker - that is what to grep for in the log.
       `block_cycle_start` (`tool_change.c:468`) is a *different* guard: it traps the
       `tool_change.c` cycle-start hooks (`:362`, `:387`), not this byte.
-- [ ] `ToolChange_SemiAutomatic` is the one exception: `0x7E` is allowed and runs the
+- SemiAutomatic is the one exception (`0x7E` would run the toolsetter probe) - not used
+      here, there is no toolsetter: `0x7E` is allowed and runs the
       toolsetter probe (`execute_probe`). We do not have a toolsetter, so stay on
       `Manual` and send `0xA3`.
-- [ ] Whatever the UI sends must be visible in the job log ("tool change ack 0xA3") so a
+- [x] Whatever the UI sends is visible in the log: a resume reports `Tool change ack 0xA3`
+      or `Cycle start 0x81` on the active stream, so a hang is diagnosable. ("tool change ack 0xA3") so a
       hang is diagnosable.
 
 **Acceptance:** M6 from the console parks and waits; the dialog appears; OK resumes and

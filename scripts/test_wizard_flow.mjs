@@ -103,6 +103,20 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body2.join('\n'));
       }
       case '/api/output': res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('');
+      case '/api/job': {
+        if (req.method === 'POST') {
+          sent.push('job?' + q.toString());
+          if (q.get('action')) return json(res, { ok: true, job: machine.job });
+          machine.job = { state: 'running', file: q.get('path'), line: 1, total: 10, percent: 10 };
+          return json(res, { ok: true, job: machine.job });
+        }
+        if (req.method === 'DELETE') {
+          sent.push('job stop');
+          machine.job = { state: 'idle', line: 0, total: 0, percent: 0 };
+          return json(res, { ok: true, job: machine.job });
+        }
+        return json(res, { ok: true });
+      }
       case '/api/command': sent.push(body); return json(res, { ok: true });
       case '/api/zero': sent.push('zero ' + q.get('axis')); return json(res, { ok: true });
       case '/api/jog': sent.push('jog ' + q.toString()); return json(res, { ok: true });
@@ -321,9 +335,11 @@ await page.waitForTimeout(5000);
 check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
 check('WCS: then moves to the stored origin in machine coordinates',
   sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
-check('WCS: restores the work origin at the stored point',
-  sent.includes('G90 G10 L20 P1 X0 Y0') && sent.includes('G90 G10 L20 P1 Z0'), JSON.stringify(sent));
-check('WCS: then lifts 10 mm above the surface',
+check('WCS: restores the X/Y origin at the stored point',
+  sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
+check('WCS: restores the Z zero by offset, never by plunging to the old surface',
+  sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+check('WCS: only lifts, never moves down towards the work',
   sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
 
 // ---- probe: a refused retract must be retried, not dropped ---------------
@@ -563,6 +579,21 @@ check('page 8 is Run top', await waitHeading('Run the top side'), await heading(
 check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
 check('page 8: the probed surface stays on screen while the job runs',
   await page.evaluate(() => !!document.getElementById('runhm')));
+sent.length = 0;
+await page.click('#jobstart');
+await page.waitForTimeout(600);
+check('run page: Start asks the controller to run the file',
+  sent.some(c => /job\?path=/.test(c) && /top\.nc/.test(c)), sent.join(' | '));
+check('run page: the card reports the controller\'s progress, not a guess',
+  /running/.test(await page.evaluate(() => (document.getElementById('jobstate') || {}).textContent || '')),
+  await page.evaluate(() => (document.getElementById('jobstate') || {}).textContent));
+sent.length = 0;
+await page.evaluate(() => jobPauseClick());
+check('run page: Pause asks for a feed hold', sent.some(c => /action=pause/.test(c)), sent.join(' | '));
+sent.length = 0;
+await page.evaluate(() => jobStopClick());
+await page.waitForTimeout(400);
+check('run page: Stop asks the controller to stop', sent.some(c => /job stop/.test(c)), sent.join(' | '));
 await page.evaluate(() => { WIZ.done.run_top = true; wizRender(); });   // as if the job had finished
 check('page 8: Continue unlocks once the side has run', !(await footer()).nextDisabled);
 sent.length = 0;
@@ -794,9 +825,11 @@ await page.waitForTimeout(5000);
 check('WCS: homes Z before any XY move', sent[0] === '$HZ', JSON.stringify(sent.slice(0, 3)));
 check('WCS: then moves to the stored origin in machine coordinates',
   sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent));
-check('WCS: restores the work origin at the stored point',
-  sent.includes('G90 G10 L20 P1 X0 Y0') && sent.includes('G90 G10 L20 P1 Z0'), JSON.stringify(sent));
-check('WCS: then lifts 10 mm above the surface',
+check('WCS: restores the X/Y origin at the stored point',
+  sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
+check('WCS: restores the Z zero by offset, never by plunging to the old surface',
+  sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+check('WCS: only lifts, never moves down towards the work',
   sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
 
 // ---- probe: a refused retract must be retried, not dropped ---------------

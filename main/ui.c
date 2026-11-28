@@ -710,10 +710,20 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     if(ui_query_str(req, "action", action, sizeof(action))) {
         if(!strcmp(action, "pause"))
             return ui_ok_job(req, protocol_enqueue_realtime_command(CMD_FEED_HOLD), "busy");
-        if(!strcmp(action, "resume"))
+        if(!strcmp(action, "resume")) {
             // While a tool change is pending only the ack byte releases the stream;
-            // cycle start there is silently ignored (docs/TODO.md section 2).
-            return ui_ok_job(req, protocol_enqueue_realtime_command((state_get() & STATE_TOOL_CHANGE) ? CMD_TOOL_ACK : CMD_CYCLE_START), "busy");
+            // cycle start there is silently ignored (docs/TODO.md section 2). Say which
+            // one was sent: a hang must be diagnosable from the job log.
+            bool ack = (state_get() & STATE_TOOL_CHANGE) != 0;
+            bool ok = protocol_enqueue_realtime_command(ack ? CMD_TOOL_ACK : CMD_CYCLE_START);
+            if(ok) {
+                if(ack)
+                    report_message("Tool change ack 0xA3", Message_Info);
+                else
+                    report_message("Cycle start 0x81", Message_Info);
+            }
+            return ui_ok_job(req, ok, "busy");
+        }
         return ui_ok_job(req, false, "unknown action");
     }
 
