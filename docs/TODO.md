@@ -128,13 +128,18 @@ was written.
       `TC: enter -> retracting -> retracted -> sync -> synced`. Two earlier runs had stayed
       in `STATE_CYCLE` (8) with a pending tool instead; that difference is **not explained**
       yet - with the current build it engaged on both attempts.
-      **Still open: the release.** Neither `0xA3`, nor `0x7E`, nor both in sequence resume
-      it from HTTP. `state_await_toolchanged` (`state_machine.c:465`) leaves the state on
-      `EXEC_CYCLE_START` only when `gc_state.flags.tool_change` is already cleared, which is
-      `grbl.on_toolchange_ack`'s job - and `await_toolchange_ack` (`stream.c:173`) refuses the
-      byte unless `!stream.rxbuffer->backup`, which the plugin's own suspension does not
-      arrange. Next: give `stream.c` an explicit `stream_ack_toolchange()` (submodule patch)
-      or make `stream_inject_rt()` clear that gate, then verify the whole sequence.
+      **Release - solved and verified on the machine 2026-11-28.** What actually releases a
+      tool change is a **cycle start**: `protocol.c:1043` clears `gc_state.flags.tool_change`
+      on `EXEC_CYCLE_START`, then `state_await_toolchanged` restores the stream
+      (`hal.stream.suspend_read(false)`) and applies the tool. The `0xA3` byte only restores
+      the input handler a suspended stream may have swapped; it does nothing on its own.
+      `/api/job?action=resume` therefore sends cycle start first, then the ack. Two more
+      traps found: realtime bytes must go to the dispatcher (`protocol_enqueue_realtime_command`),
+      never through the stream handler (only `0xA3` belongs there), and `M6 T<n>` is a no-op
+      when `T<n>` is already the current tool - that is what made some runs look stuck.
+      Verified: `M6 T2` mid-file -> Z retracts, parks at G30 (the board centre), state
+      `Tool change`, poll says `Tool change`, resume -> tool 2, file continues 6 -> 11,
+      `end_line 11`, then the job-end park returns to the origin.
 - Known limitation: `job.total` is a line count taken once at start, and percent is byte-based
       (`pos/size`) because that is what the streamer exposes. Report lines instead
       once the plugin counts them.
@@ -142,8 +147,11 @@ was written.
       arms it and the grbl-task snapshot runs one command per tick while Idle -
       `G90` / `G91G0Z5` (relative, so it does not depend on where the file stopped) /
       `G90` / `G53G0X..Y..` to the origin (work zero + offset). It stands down if the
-      machine is not homed (after the retract) or in alarm. Landed 2026-11-28, **not yet
-      exercised with a real job**.
+      machine is not homed (after the retract) or in alarm. The retract is clamped to the
+      homed Z position so it cannot push past the top of travel. **Verified 2026-11-28**:
+      after a job that included an M6, `end_line` reported 11 and the park ran
+      `G90` -> `G53 G0 X-209.349 Y-118.594` (the origin), with the log lines `PARK n: <cmd>`
+      as evidence.
 - [x] Errors: `/api/poll` carries `last_error` (the parser status the file ended with)
       and `end_line`; the Run card shows "Stopped at line N - error:X" instead of
       "failed". Live on the board as `last_error:0, end_line:0` when idle.

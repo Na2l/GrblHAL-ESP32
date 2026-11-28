@@ -69,6 +69,7 @@ typedef struct {
     volatile uint8_t alarm;
     volatile uint8_t last_alarm;
     volatile float wco_z;
+    volatile uint32_t job_line;           // last line the stream reported, for the verdict
     volatile uint8_t tool;               // T number the parser holds (for the tool-change dialog)
     volatile uint8_t tc_flags;           // $341, so the UI can toggle one bit without clobbering others
     volatile uint8_t tc_mode;            // $342 tool change mode (0 = Manual)
@@ -86,6 +87,8 @@ static volatile uint8_t ui_park_step;        // 0 = idle, 1..4 = G90 / retract /
 static uint8_t ui_job_error;                 // last_error of the file that ended
 static uint32_t ui_job_end_line;
 static on_file_end_ptr ui_on_file_end;
+static on_program_completed_ptr ui_on_program_completed;
+static volatile bool ui_job_verdict_done;    // one verdict per job, whoever reports it first
 static volatile uint8_t ui_limits_seen;      // limit inputs seen since last clear
 static uint8_t ui_limits_prev;
 
@@ -133,6 +136,14 @@ static void ui_park_tick (void)
         return;
 
     if(state_get() != STATE_IDLE || hal.stream.file != NULL) {
+        if(state_get() & STATE_ALARM) {
+            report_message("PARK: cancelled by alarm", Message_Warning);
+            ui_park_step = 0;
+        }
+        return;
+    }
+
+    if(state_get() != STATE_IDLE || hal.stream.file != NULL) {
         if(state_get() & STATE_ALARM)
             ui_park_step = 0;               // an alarm outranks parking
         return;
@@ -143,12 +154,34 @@ static void ui_park_tick (void)
             strcpy(line, "G90");
             break;
         case Job_Park_Retract:
-            strcpy(line, "G91G0Z5");
+            {
+                // A blind relative retract jams the axis when the head is already at the
+                // top of travel: clamp it to the homed Z position.
+                float mpos[N_AXIS];
+                float up = 5.0f;
+
+                system_convert_array_steps_to_mpos(mpos, sys.position);
+
+                if(mpos[Z_AXIS] + up > sys.home_position[Z_AXIS])
+                    up = sys.home_position[Z_AXIS] - mpos[Z_AXIS];
+
+                if(up < 0.05f) {                 // no room left: nothing to retract
+                    ui_park_step = 3;
+                    return;
+                }
+                snprintf(line, sizeof(line), "G91G0Z%.3f", (double)up);
+            }
             break;
         case Job_Park_Origin:
-            if(sys.homed.mask != (((uint8_t)1 << X_AXIS) | ((uint8_t)1 << Y_AXIS))) {
-                ui_park_step = 0;           // no machine frame: stop after the retract
-                return;
+            {
+                // Contains, not equals: homed is a mask of every axis (X, Y and Z here),
+                // so comparing it to X|Y cancelled the move on a fully homed machine.
+                uint8_t need = (uint8_t)(((uint8_t)1 << X_AXIS) | ((uint8_t)1 << Y_AXIS));
+                if((sys.homed.mask & need) != need) {
+                    report_message("PARK: X/Y not homed, staying retracted", Message_Warning);
+                    ui_park_step = 0;
+                    return;
+                }
             }
             snprintf(line, sizeof(line), "G53G0X%.3fY%.3f",
                      (double)gc_get_offset(X_AXIS, false), (double)gc_get_offset(Y_AXIS, false));
@@ -160,22 +193,29 @@ static void ui_park_tick (void)
 
     // enqueue_gcode refuses while the previous command is still queued, so a slow
     // move just retries on the next tick.
-    if(grbl.enqueue_gcode(line))
+    if(grbl.enqueue_gcode(line)) {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "PARK %u: %s", (unsigned)ui_park_step, line);
+        report_message(msg, Message_Info);
         ui_park_step = ui_park_step >= JOB_PARK_STEPS ? 0 : (uint8_t)(ui_park_step + 1);
+    }
 }
 
-// Chained: the SD plugin may have its own end-of-file handler; ours only notes
-// what happened and arms the park, never changes the status.
-static status_code_t ui_job_end (vfs_file_t *handle, status_code_t status)
+// The verdict and the park, recorded once per job. Two paths can end a program - the
+// stream reaching EOF and M2/M30 completing it - and which one fires depends on the
+// file, so both report here.
+static void ui_job_finished (void)
 {
-    if(ui_on_file_end != NULL)
-        status = ui_on_file_end(handle, status);
+    if(ui_job_verdict_done)
+        return;
 
-    // The verdict is recorded whatever happens next: a job that ends unhomed or in
-    // alarm still stopped somewhere, and the UI must be able to say where.
+    ui_job_verdict_done = true;
+
     {
+        // The stream has usually released its job info by the time a program completes,
+        // so the last line the snapshot saw is the reliable number here.
         stream_job_t *job = stream_get_job_info();
-        ui_job_end_line = job ? (uint32_t)job->line_number : 0;
+        ui_job_end_line = job ? (uint32_t)job->line_number : ui_status.job_line;
         ui_job_error = gc_state.last_error != Status_OK ? (uint8_t)gc_state.last_error : 0;
     }
 
@@ -183,8 +223,25 @@ static status_code_t ui_job_end (vfs_file_t *handle, status_code_t status)
     // a move to a meaningless number.
     if(ui_park_step == 0 && (sys.homed.mask != 0) && (state_get() & STATE_ALARM) == 0)
         ui_park_step = 1;
+}
+
+// Chained: the SD plugin may have its own handlers; ours only notes what happened.
+static status_code_t ui_job_end (vfs_file_t *handle, status_code_t status)
+{
+    if(ui_on_file_end != NULL)
+        status = ui_on_file_end(handle, status);
+
+    ui_job_finished();
 
     return status;
+}
+
+static void ui_program_completed (program_flow_t program_flow, bool check_mode)
+{
+    ui_job_finished();
+
+    if(ui_on_program_completed != NULL)
+        ui_on_program_completed(program_flow, check_mode);
 }
 
 static void ui_snapshot_task (void *arg)
@@ -224,6 +281,11 @@ static void ui_snapshot_task (void *arg)
     ui_status.homed = sys.homed.mask;
     ui_limits_seen |= (uint8_t)(lim.mask & ~ui_limits_prev);
     ui_limits_prev = lim.mask;
+    {
+        stream_job_t *job = stream_get_job_info();
+        if(job != NULL)
+            ui_status.job_line = (uint32_t)job->line_number;
+    }
     ui_status.tool = gc_state.tool ? (uint8_t)gc_state.tool->tool_id : (uint8_t)settings.tool_id;
     ui_status.tc_flags = (uint8_t)((settings.flags.no_restore_position_after_M6 ? 0 : 0b001) |
                                    (settings.flags.tool_change_at_g30 ? 0b010 : 0) |
@@ -654,7 +716,16 @@ static esp_err_t ui_command_handler (httpd_req_t *req)
 // could not be released from the UI at all.
 static bool ui_rt_command (uint8_t c)
 {
-    return stream_inject_rt(c);
+    // CMD_TOOL_ACK is a stream-level byte: only a suspended stream consumes it, and it
+    // restores the input handler. Everything else belongs to the realtime dispatcher,
+    // which is also what clears a pending tool change on cycle start (protocol.c:1043) -
+    // sending 0x7E through the stream handler instead meant it never got there.
+    if(c == CMD_TOOL_ACK)
+        return stream_inject_rt(c);
+
+    bool ok = protocol_enqueue_realtime_command(c);
+
+    return ok || stream_inject_rt(c);      // streams that redirect input still see it
 }
 
 static esp_err_t ui_realtime_handler (httpd_req_t *req)
@@ -742,14 +813,21 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
             // While a tool change is pending only the ack byte releases the stream;
             // cycle start there is silently ignored (docs/TODO.md section 2). Say which
             // one was sent: a hang must be diagnosable from the job log.
-            bool ack = (state_get() & STATE_TOOL_CHANGE) != 0;
-            bool ok = ui_rt_command(ack ? CMD_TOOL_ACK : CMD_CYCLE_START);
-            if(ok) {
-                if(ack)
-                    report_message("Tool change ack 0xA3", Message_Info);
-                else
-                    report_message("Cycle start 0x81", Message_Info);
+            bool tc = (state_get() & STATE_TOOL_CHANGE) != 0 || gc_state.flags.tool_change;
+            bool ok;
+
+            if(tc) {
+                // Cycle start is what clears the pending tool change (and it resumes the
+                // stream); the ack byte then restores an input handler a streaming build
+                // may have swapped out. Order matters: flag first, then the byte.
+                ok = ui_rt_command(CMD_CYCLE_START);
+                stream_inject_rt(CMD_TOOL_ACK);
+                report_message("Tool change: cycle start + ack 0xA3", Message_Info);
+            } else {
+                ok = ui_rt_command(CMD_CYCLE_START);
+                report_message("Cycle start 0x81", Message_Info);
             }
+
             return ui_ok_job(req, ok, "busy");
         }
         return ui_ok_job(req, false, "unknown action");
@@ -772,6 +850,7 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     ui_job_error = 0;
     ui_job_end_line = 0;
     ui_park_step = 0;
+    ui_job_verdict_done = false;
 
     snprintf(line, sizeof(line), "$F=%s", path);
 
@@ -1485,6 +1564,9 @@ void ui_init (void)
 
     ui_on_file_end = grbl.on_file_end;
     grbl.on_file_end = ui_job_end;
+
+    ui_on_program_completed = grbl.on_program_completed;
+    grbl.on_program_completed = ui_program_completed;
 
     task_run_on_startup(ui_start_deferred, NULL);
     task_add_delayed(ui_snapshot_task, NULL, 500);
