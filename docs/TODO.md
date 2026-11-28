@@ -70,21 +70,29 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
 
 ## 2. Park position and tool change
 
-- [ ] A park position (X, Y, Z) stored in NVS, defaults e.g. `X0 Y0 Z+20`, with a
-      "park now" action in the UI.
-- [ ] Enable grblHAL parking (`settings.parking`) and `tool_change.mode = Manual`
-      (`$341`), so `M6` parks, raises Z and enters `STATE_TOOL_CHANGE`.
+- [x] **No new park setting: it already exists as `G30`.** Move to the change position,
+      `G30.1`, then set `$341` bit `0b010` (`settings.flags.tool_change_at_g30`,
+      `settings.c:1353`) and the change returns there (`tool_change.c:497`). This is
+      configuration, not code.
+- [ ] **Do not enable `settings.parking` for this.** It is not what raises Z on `M6`:
+      `tool_change.c` calls `go_linear_home()` (`:169`), which retracts the linear axis
+      to `sys.home_position[Z]`. Turning parking on only adds door/sleep/feed-hold
+      parking - unwanted on a 3040.
+- [ ] `tool_change.mode = Manual` (`$341` bits above mode), no toolsetter.
 - [ ] UI: on `state == "Tool change"`, show a modal ("fit the isolation bit, then
       press OK"); OK sends **`0xA3`**; Cancel stops and aborts the phase.
 - [ ] The wizard's "Change bit" step before every phase: park → prompt → (optionally)
       probe Z → continue.
 - [ ] **Resume byte: `0xA3`, not `0x7E`.** During a tool change `stream.c` swaps the
       input handler to `await_toolchange_ack()`, which restores normal input only on
-      `CMD_TOOL_ACK` (`grbl.h:151`, `stream.c:175`, documented in `stream.h:314`). Cycle
-      start is deliberately inert there: `block_cycle_start = mode != SemiAutomatic`
-      (`tool_change.c:468`) guards both cycle-start paths (`tool_change.c:362`, `:387`).
-      An `M6` answered with `0x7E` therefore hangs forever, in a streamed job and from
-      the console alike.
+      `CMD_TOOL_ACK` (`grbl.h:151`, `stream.c:175`, documented in `stream.h:314`).
+      A premature `0x7E` is *not* silent: `state_await_toolchanged`
+      (`state_machine.c:470`) sees `gc_state.flags.tool_change` still set, skips both the
+      unsuspend and `gc_tool_changed()`, and the state bounces
+      `Tool change -> Idle/Cycle -> Tool change` (`state_machine.c:479`, `:504`). Same
+      dead end, but it shows as a status flicker - that is what to grep for in the log.
+      `block_cycle_start` (`tool_change.c:468`) is a *different* guard: it traps the
+      `tool_change.c` cycle-start hooks (`:362`, `:387`), not this byte.
 - [ ] `ToolChange_SemiAutomatic` is the one exception: `0x7E` is allowed and runs the
       toolsetter probe (`execute_probe`). We do not have a toolsetter, so stay on
       `Manual` and send `0xA3`.
