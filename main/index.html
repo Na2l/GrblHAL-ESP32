@@ -3294,7 +3294,8 @@ function wizChangeBitStep (bit) {
       <div class="small">Diameter: <b id="bitdia">reading the file header...</b></div>
       <div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the
        CAM assumed, not proof of what is in the collet - nothing here can check that.</div></div>
-    <div class="small muted" id="bitmsg" style="margin-top:8px"></div>`;
+    <div class="small muted" id="bitmsg" style="margin-top:8px"></div>` +
+    parkCardHTML();
 
   if (movable && !WIZ.lifted[key]) wizBitLift(key);
 
@@ -3317,6 +3318,37 @@ async function wizBitLift (key, manual) {
   if (msg) msg.textContent = ok === false ? 'Lift refused - raise Z by hand before touching the bit.'
                                           : 'Z lifted 5 mm. Fit the bit, then press Continue.';
   return !!ok;
+}
+
+// Park for the bit change (section 2): M6 goes to the G30 position when
+// settings.flags.tool_change_at_g30 is set. Both are configurable from here, so the
+// operator never has to remember which $ number holds which bit.
+function parkCardHTML () {
+  const flags = S.tc_flags || 0;
+  const on = (flags & 0b010) !== 0;
+  return `<div class="card"><h3>Park position for M6</h3>
+    <div class="small">Before a tool change the machine retracts Z and moves to its park
+      position: <b id="parkstate">${on ? 'at the stored G30 position' : 'not configured - M6 stays where it is'}</b>.
+      Mode: <b>${(S.tc_mode || 0) === 0 ? 'Manual' : 'SemiAutomatic'}</b>.</div>
+    <div class="row" style="margin-top:10px">
+      <button data-need-idle onclick="wizParkSet()" title="Store the current position as G30">Set park here (G30.1)</button>
+      <button data-need-idle onclick="wizParkEnable()" ${on ? 'disabled' : ''}>Use it for M6</button></div>
+    <div class="small muted" id="parkmsg" style="margin-top:8px"></div></div>`;
+}
+
+async function wizParkSet () {
+  const msg = $('#parkmsg');
+  if (msg) msg.textContent = 'Storing the current position as the park position...';
+  const r = await cmdLine('G30.1');
+  if (msg) msg.textContent = (r && r.ok) ? 'Stored. Now press "Use it for M6".' : 'Refused - is the machine Idle?';
+}
+
+async function wizParkEnable () {
+  const msg = $('#parkmsg');
+  const flags = (S.tc_flags || 0) | 0b010;          // keep the other bits as they are
+  if (msg) msg.textContent = 'Enabling M6 parking...';
+  const r = await cmdLine('$341=' + flags);
+  if (msg) msg.textContent = (r && r.ok) ? 'M6 will park there. Verify with M6 before trusting it.' : 'Refused.';
 }
 
 // Alignment drills: two holes through the registration pattern so the flipped board
@@ -3648,6 +3680,8 @@ function applyMachineState (r) {
   if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
   if (typeof r.last_error === 'number') S.last_error = r.last_error;
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
+  if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
+  if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;
   render();
 }
 

@@ -69,6 +69,8 @@ typedef struct {
     volatile uint8_t last_alarm;
     volatile float wco_z;
     volatile uint8_t tool;               // T number the parser holds (for the tool-change dialog)
+    volatile uint8_t tc_flags;           // $341, so the UI can toggle one bit without clobbering others
+    volatile uint8_t tc_mode;            // $342 tool change mode (0 = Manual)
     volatile uint32_t uptime_ms;
 } ui_status_t;
 
@@ -217,6 +219,10 @@ static void ui_snapshot_task (void *arg)
     ui_limits_seen |= (uint8_t)(lim.mask & ~ui_limits_prev);
     ui_limits_prev = lim.mask;
     ui_status.tool = gc_state.tool ? (uint8_t)gc_state.tool->tool_id : (uint8_t)settings.tool_id;
+    ui_status.tc_flags = (uint8_t)((settings.flags.no_restore_position_after_M6 ? 0 : 0b001) |
+                                   (settings.flags.tool_change_at_g30 ? 0b010 : 0) |
+                                   (settings.flags.tool_change_fast_pulloff ? 0b100 : 0));
+    ui_status.tc_mode = (uint8_t)settings.tool_change.mode;
     ui_status.probe = probe.triggered;
     ui_status.door = ctl.safety_door_ajar;
     ui_status.estop = ctl.e_stop;
@@ -1215,6 +1221,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,"
+             "\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
              ui_state_name(ui_status.state),
@@ -1235,6 +1242,8 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
              (unsigned)ui_status.tool,
+             (unsigned)ui_status.tc_flags,
+             (unsigned)ui_status.tc_mode,
              (unsigned)ui_job_error,
              (unsigned long)ui_job_end_line,
              (ui_job_json(job, sizeof(job)), job),

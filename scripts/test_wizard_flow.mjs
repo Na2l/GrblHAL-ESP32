@@ -35,7 +35,7 @@ const LIVE = liveArg > 0 ? (process.argv[liveArg + 1] || 'http://192.168.1.66').
 let axesMask = 7;
 const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my: -120, mz: -90.958,
                   limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
-                  estop: false, spindle: false, wco_z: 0, uptime: 1 };
+                  estop: false, spindle: false, wco_z: 0, uptime: 1, tool: 0, tc_flags: 1, tc_mode: 0 };
 let wos = { x: -215, y: -120, z: -90.958, project: 'relay4' };
 let wizard = null;                     // /wizard.json, as the card would hold it
 let hmState = 'empty';
@@ -523,6 +523,14 @@ await page.evaluate(() => { wizRender(); wizRender(); });
 await page.waitForTimeout(400);
 check('change bit: the lift is not repeated on every render',
   sent.filter(c => /G91 G0 Z5/.test(c)).length === liftCount, 'sends: ' + liftCount);
+check('change bit: the park position is explained, not just a $ number',
+  /not configured/.test(await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent || '')),
+  await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent));
+sent.length = 0;
+await page.evaluate(() => wizParkEnable());
+await page.waitForTimeout(300);
+check('change bit: enabling M6 parking keeps the other $341 bits', sent.includes('$341=3'), sent.join(' | '));
+
 await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
 await page.click('#wiznext');                              // Continue applies the zero

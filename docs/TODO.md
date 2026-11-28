@@ -136,11 +136,18 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       `G30.1`, then set `$341` bit `0b010` (`settings.flags.tool_change_at_g30`,
       `settings.c:1353`) and the change returns there (`tool_change.c:497`). This is
       configuration, not code.
-- [ ] **Do not enable `settings.parking` for this.** It is not what raises Z on `M6`:
+- [x] **Do not enable `settings.parking` for this.** It is not what raises Z on `M6`:
+      `tool_change.c` calls `go_linear_home()` (`:169`), which retracts the linear axis to
+      `sys.home_position[Z]`. Parking on would only add door/sleep/feed-hold parking -
+      unwanted on a 3040.
       `tool_change.c` calls `go_linear_home()` (`:169`), which retracts the linear axis
       to `sys.home_position[Z]`. Turning parking on only adds door/sleep/feed-hold
       parking - unwanted on a 3040.
 - [ ] `tool_change.mode = Manual` (`$341` bits above mode), no toolsetter.
+- [x] The park position is configurable from the Change-bit page: `Set park here (G30.1)`
+      and `Use it for M6` (sets bit `0b010` of `$341` while keeping the other bits, read from
+      the poll as `tc_flags`). It shows whether parking is on instead of making the operator
+      remember a `$` number.
 - [x] UI: on `state == "Tool change"` a modal opens with the file and the `T` number,
       OK sends **`0xA3`** (via `/api/job?action=resume`, which picks the ACK byte whenever
       the state carries `STATE_TOOL_CHANGE`) and Cancel soft-resets. It is derived from the
