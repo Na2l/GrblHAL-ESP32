@@ -170,12 +170,18 @@ static status_code_t ui_job_end (vfs_file_t *handle, status_code_t status)
     if(ui_on_file_end != NULL)
         status = ui_on_file_end(handle, status);
 
-    if(ui_park_step == 0 && (sys.homed.mask != 0) && (state_get() & STATE_ALARM) == 0) {
+    // The verdict is recorded whatever happens next: a job that ends unhomed or in
+    // alarm still stopped somewhere, and the UI must be able to say where.
+    {
         stream_job_t *job = stream_get_job_info();
         ui_job_end_line = job ? (uint32_t)job->line_number : 0;
         ui_job_error = gc_state.last_error != Status_OK ? (uint8_t)gc_state.last_error : 0;
-        ui_park_step = 1;
     }
+
+    // Parking needs a machine frame; without one, retracting to a coordinate would be
+    // a move to a meaningless number.
+    if(ui_park_step == 0 && (sys.homed.mask != 0) && (state_get() & STATE_ALARM) == 0)
+        ui_park_step = 1;
 
     return status;
 }

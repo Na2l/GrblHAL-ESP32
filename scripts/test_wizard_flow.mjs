@@ -38,6 +38,7 @@ const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my:
                   estop: false, spindle: false, wco_z: 0, uptime: 1, tool: 0, tc_flags: 1, tc_mode: 0 };
 let wos = { x: -215, y: -120, z: -90.958, project: 'relay4' };
 let wizard = null;                     // /wizard.json, as the card would hold it
+let wizardWrites = 0;                  // how often the UI wrote it
 let hmState = 'empty';
 const sent = [];
 let probeQuery = '';
@@ -82,7 +83,7 @@ const server = http.createServer((req, res) => {
       case '/api/files':
         if (req.method === 'POST') {
           if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}');
-          if (q.get('path') === '/wizard.json') wizard = JSON.parse(body || '{}');
+          if (q.get('path') === '/wizard.json') { wizard = JSON.parse(body || '{}'); wizardWrites++; }
           return json(res, { ok: true });
         }
         if (req.method === 'DELETE' && q.get('path') === '/wizard.json') { wizard = null; return json(res, { ok: true }); }
@@ -667,6 +668,12 @@ await page.waitForTimeout(1200);
 check('session: a reload resumes the same project and page',
   (await page.evaluate(() => WIZ.step)) === 5 && (await page.evaluate(() => WIZ.project)) === 'relay4',
   'step ' + await page.evaluate(() => WIZ.step) + ' project ' + await page.evaluate(() => WIZ.project));
+
+// -- session: the file is written on change, not on every poll -----------
+wizardWrites = 0;
+await page.evaluate(() => { wizRender(); wizRender(); wizRender(); });
+await page.waitForTimeout(900);                     // several automatic polls run in here
+check('session: re-rendering does not rewrite the file', wizardWrites === 0, 'writes ' + wizardWrites);
 
 // -- session: a second tablet moves the wizard on ------------------------
 await page.evaluate(() => { WIZ.step = 4; WIZ.updated = new Date(Date.now() - 60000).toISOString(); wizRender(); });

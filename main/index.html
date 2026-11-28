@@ -1866,7 +1866,9 @@ const DEVICE_ID = (() => {
   } catch (e) { return 'dev-?'; }
 })();
 
-function wizSessionBody () {
+// Pure: the timestamp is passed in, never stamped here. Stamping inside made every
+// comparison below "changed", which wrote the file on every poll.
+function wizSessionBody (updated) {
   return JSON.stringify({
     v: 1,
     project: WIZ.project || null,
@@ -1880,12 +1882,14 @@ function wizSessionBody () {
     },
     skipped: { flatten: !!WIZ.skipped.flatten, heightmap: !!WIZ.skipped.heightmap },
     device: DEVICE_ID,
-    updated: WIZ.updated = new Date().toISOString()
+    updated: updated || WIZ.updated || ''
   });
 }
 
 async function wizSessionSave () {
-  const body = wizSessionBody();
+  WIZ.updated = new Date().toISOString();      // one stamp per actual write
+  const body = wizSessionBody(WIZ.updated);
+  WIZ.lastSaved = body;                        // exactly what is on the card now
   try {
     const r = await fetch('/api/files?path=' + encodeURIComponent(SESSION_PATH), { method: 'POST', body });
     if (r.ok) return true;
@@ -3347,8 +3351,11 @@ async function wizBitLift (key, manual) {
   if (msg) msg.textContent = manual ? 'Lifting Z 5 mm...' : 'Lifting Z 5 mm so the bit can be changed...';
 
   const ok = await wizLiftZ(5);
-  if (msg) msg.textContent = ok === false ? 'Lift refused - raise Z by hand before touching the bit.'
-                                          : 'Z lifted 5 mm. Fit the bit, then press Continue.';
+  // A refused lift must stay retryable: clearing the flag is what allows the button
+  // to try again instead of sitting there having failed silently.
+  if (!ok) WIZ.lifted[key] = false;
+  if (msg) msg.textContent = ok ? 'Z lifted 5 mm. Fit the bit, then press Continue.'
+                               : 'Lift refused - raise Z by hand before touching the bit.';
   return !!ok;
 }
 
@@ -3497,11 +3504,9 @@ function wizRender () {
   // Section 2b: the session file follows the page. Only when something actually
   // changed - a render happens on every poll-driven job update too.
   if (WIZ.project && !WIZ.adopting) {       // adopting is not a change of our own
-    const body = wizSessionBody();
-    if (body !== WIZ.lastSaved) {
-      WIZ.lastSaved = body;
-      wizSessionSave();
-    }
+    const body = wizSessionBody(WIZ.updated);   // stable between writes
+    if (body !== WIZ.lastSaved)
+      wizSessionSave();                         // stamps the time and records the body
   }
 }
 
