@@ -57,6 +57,8 @@ h2{font-size:15px;margin:0 0 10px}
 .wide{grid-column:span 3;flex-direction:row;justify-content:space-between;text-align:left;padding:12px 14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
 .card h3{margin:0 0 8px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
+.prog{height:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:var(--ok)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 button,select,input[type=text],input[type=password]{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-size:13px;font-weight:600}
 button:active{border-color:var(--acc)}
@@ -2841,19 +2843,79 @@ async function wizHmPaint () {
   if (live) live.textContent = hm.state === 'probing' ? 'probing…' : hm.state;
 }
 
+// --- job runner ------------------------------------------------------------
+// The controller streams the file from the card ($F=...) and reports progress in
+// /api/poll (S.job). These handlers only forward the operator's intent; what is
+// shown is always what the controller says, never a local guess.
+function jobCardHTML (path) {
+  const j = S.job || {};
+  const st = j.state || 'idle';
+  const busy = st === 'running' || st === 'paused';
+  return `<div class="card" id="jobcard"><h3>Job</h3>
+    <div class="small">File <code>${path}</code></div>
+    <div class="small" style="margin-top:6px">State <b id="jobstate">${st}</b> · line <b id="jobline">${j.line || 0}</b><span id="jobtotal">${j.total ? ' of ' + j.total : ''}</span> · <span id="jobpercent">${j.percent || 0}</span>%</div>
+    <div class="prog"><i id="jobbar"></i></div>
+    <div class="row" style="margin-top:10px">
+      <button class="p" id="jobstart" onclick="jobStartClick('${path}')" ${busy ? 'disabled' : ''}>${ico('play')}Start</button>
+      <button id="jobpause" onclick="jobPauseClick()" ${st === 'running' ? '' : 'disabled'}>Pause</button>
+      <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
+      <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
+    <div class="small muted" id="jobmsg" style="margin-top:8px"></div></div>`;
+}
+
+function jobUpdate () {
+  const j = S.job;
+  if (!j || !$('#jobcard')) return;
+  const st = j.state || 'idle';
+  const busy = st === 'running' || st === 'paused';
+  const set = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
+  set('#jobstate', st);
+  set('#jobline', j.line || 0);
+  set('#jobtotal', j.total ? ' of ' + j.total : '');
+  set('#jobpercent', j.percent || 0);
+  const bar = $('#jobbar');
+  if (bar) bar.style.width = Math.max(0, Math.min(100, j.percent || 0)) + '%';
+  const dis = (sel, d) => { const el = $(sel); if (el) el.disabled = !!d; };
+  dis('#jobstart', busy);
+  dis('#jobpause', st !== 'running');
+  dis('#jobresume', st !== 'paused');
+  dis('#jobstop', !busy);
+}
+
+async function jobStartClick (path) {
+  const msg = $('#jobmsg');
+  if (msg) msg.textContent = 'Starting ' + path + '...';
+  const r = await api('/api/job?path=' + encodeURIComponent(path), { method: 'POST' });
+  if (msg) msg.textContent = (r && r.ok) ? 'Job started - the controller is streaming it.' : ('Refused: ' + ((r && r.msg) || 'no answer'));
+  if (r && r.job) { S.job = r.job; jobUpdate(); }
+}
+
+async function jobPauseClick () {
+  const r = await api('/api/job?action=pause', { method: 'POST' });
+  const msg = $('#jobmsg');
+  if (msg && !(r && r.ok)) msg.textContent = 'Pause refused.';
+}
+
+async function jobResumeClick () {
+  const r = await api('/api/job?action=resume', { method: 'POST' });
+  const msg = $('#jobmsg');
+  if (msg && !(r && r.ok)) msg.textContent = 'Resume refused.';
+}
+
+async function jobStopClick () {
+  const r = await api('/api/job', { method: 'DELETE' });
+  const msg = $('#jobmsg');
+  if (msg) msg.textContent = 'Stopped - the machine returns to Idle.';
+  if (r && r.job) { S.job = r.job; jobUpdate(); }
+}
+
 function wizRunStep () {
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Run</h3>
-    <div class="small">Sequence: top → flip → bottom → drills → profile.<br>
-     Flatten: ${WIZ.skipped[6] ? 'skipped' : 'run'} · Heightmap: ${WIZ.skipped[7] ? 'skipped' : 'applied if probed'}${WIZ.hasBottom ? (WIZ.flipped ? ' · flipped, bottom measured separately' : ' · flip pending') : ''}.</div>
-    <div class="card"><h3>Before drilling and profile</h3>
-     <div class="small">Those two phases use a different tool, so the probed surface no longer applies. The job stops
-      before each one and asks you to <b>jog to a spot with copper, probe and confirm</b> - the same prompt appears
-      after a tool change.</div>
-     <div class="small muted" style="margin-top:6px">Waiting for the operator: drilling · profile (not the copper phases).</div></div>
-    <div class="small" style="margin-top:8px"><b>Job streaming arrives with P2.</b> This step will start the job when the
-     streamer is in place.</div>
-    <div class="row" style="margin-top:10px"><button onclick="go('console')">${ico('play')}Open console</button></div></div>`;
+  const path = `/${WIZ.project}/top.nc`;
+  $('#wizbody').innerHTML = wizStepCard('Run', false,
+    'The controller streams the file from the card. Pause holds the machine where it is, Resume continues, ' +
+    'Stop ends the job and leaves it Idle. Nothing moves until you press Start.',
+    '') + jobCardHTML(path);
+  jobUpdate();
 }
 
 function wizHome () { cmdLine('$H'); wizRender(); }
@@ -3124,10 +3186,12 @@ function applyMachineState (r) {
   });
   if (typeof r.state === 'string') S.state = r.state;
   if (typeof r.homed === 'number') S.homed = r.homed;
+  if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
   render();
 }
 
 function render() {
+  jobUpdate();                  // progress card, when one is on screen
   const st = $('#st');
   st.textContent = S.state || '…';
   st.className = 'pill ' + ((S.state === 'Idle') ? 'ok' : (S.state === 'Alarm' || S.state === 'Door') ? 'err' : 'warn');

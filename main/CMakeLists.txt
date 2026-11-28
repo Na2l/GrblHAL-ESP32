@@ -22,6 +22,7 @@ set(SRCS
  ioports.c
  ioports_analog.c
  i2c.c
+ job.c
  spi.c
  neopixel_rmt.c
  neopixel_spi.c
@@ -308,6 +309,10 @@ target_compile_definitions("${COMPONENT_LIB}" PUBLIC GRBL_ESP32)
 # still bypass it because mc_arc() calls mc_line() directly.
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC CUTTER_COMP_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LITTLEFS_ENABLE=1)
+# The SD card plugin's streaming API (stream_get_job_info/stream_is_file) is
+# declared under FS_STREAM_ENABLE in sdcard/fs_stream.h; fs_stream.c compiles its
+# implementation under FS_ENABLE, so declaring it here is what lets ui.c see it.
+target_compile_definitions("${COMPONENT_LIB}" PUBLIC FS_STREAM_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC STDIO_FS)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LWIP_HTTPD_CUSTOM_FILES=0)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LWIP_HTTPD_DYNAMIC_HEADERS=1)

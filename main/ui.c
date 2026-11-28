@@ -42,8 +42,11 @@
 #include "grbl/task.h"
 #include "grbl/vfs.h"
 
+#include "sdcard/fs_stream.h"
+
 #include "build_stamp.h"
 #include "heightmap.h"
+#include "job.h"
 #include "ota.h"
 #include "ui.h"
 #include "log.h"
@@ -557,6 +560,110 @@ static esp_err_t ui_realtime_handler (httpd_req_t *req)
     return ui_ok(req, protocol_enqueue_realtime_command((char)strtol(value, NULL, 16)), "busy");
 }
 
+// ---------------------------------------------------------------------------
+// Job runner. The streaming itself is the SD card plugin ($F=<file>); these
+// endpoints expose it and report progress. One function builds the job JSON so
+// the poll and the start/stop replies cannot drift apart.
+
+static size_t ui_job_total_lines;     // line count of the file being run, 0 if unknown
+
+static size_t ui_job_count_lines (const char *path)
+{
+    vfs_file_t *file;
+    char c;
+    size_t lines = 0;
+
+    // Files here are a few hundred lines; counting once at start is cheaper than
+    // carrying a second reader through the stream.
+    if(path == NULL || (file = vfs_open(path, "r")) == NULL)
+        return 0;
+
+    while(vfs_read(&c, 1, 1, file) == 1) {
+        if(c == '\n')
+            lines++;
+    }
+
+    vfs_close(file);
+
+    return lines;
+}
+
+static int ui_job_json (char *buf, size_t len)
+{
+    stream_job_t *job = stream_get_job_info();
+    sys_state_t state = state_get();
+    job_state_t js = job_state_from(job != NULL,
+                                    (state & (STATE_HOLD|STATE_TOOL_CHANGE)) != 0,
+                                    (state & STATE_ALARM) != 0);
+
+    if(job == NULL)
+        return snprintf(buf, len, "{\"state\":\"%s\",\"line\":0,\"total\":%u,\"percent\":0}",
+                        job_state_name(js), (unsigned)ui_job_total_lines);
+
+    return snprintf(buf, len,
+                    "{\"state\":\"%s\",\"file\":\"%s\",\"line\":%lu,\"total\":%u,\"percent\":%u}",
+                    job_state_name(js), job->name,
+                    (unsigned long)job->line_number, (unsigned)ui_job_total_lines,
+                    job_percent(job->pos, job->size));
+}
+
+static esp_err_t ui_ok_job (httpd_req_t *req, bool ok, const char *msg)
+{
+    char job[192], buf[320];
+
+    ui_job_json(job, sizeof(job));
+
+    if(ok || msg == NULL)
+        snprintf(buf, sizeof(buf), "{\"ok\":%s,\"job\":%s}", ok ? "true" : "false", job);
+    else
+        snprintf(buf, sizeof(buf), "{\"ok\":false,\"msg\":\"%s\",\"job\":%s}", msg, job);
+
+    return ui_send_json(req, buf);
+}
+
+// POST /api/job?path=/<project>/<file>   start
+// POST /api/job?action=pause|resume      hold / cycle start (tool change: ack byte)
+static esp_err_t ui_job_handler (httpd_req_t *req)
+{
+    char path[JOB_PATH_MAX], action[8], line[JOB_PATH_MAX + 4];
+    vfs_stat_t st;
+
+    if(ui_query_str(req, "action", action, sizeof(action))) {
+        if(!strcmp(action, "pause"))
+            return ui_ok_job(req, protocol_enqueue_realtime_command(CMD_FEED_HOLD), "busy");
+        if(!strcmp(action, "resume"))
+            // While a tool change is pending only the ack byte releases the stream;
+            // cycle start there is silently ignored (docs/TODO.md section 2).
+            return ui_ok_job(req, protocol_enqueue_realtime_command((state_get() & STATE_TOOL_CHANGE) ? CMD_TOOL_ACK : CMD_CYCLE_START), "busy");
+        return ui_ok_job(req, false, "unknown action");
+    }
+
+    if(!ui_query_str(req, "path", path, sizeof(path)))
+        return ui_ok_job(req, false, "missing path");
+    if(!job_path_ok(path))
+        return ui_ok_job(req, false, "bad path");
+    if(stream_is_file())
+        return ui_ok_job(req, false, "job already running");
+    if(state_get() != STATE_IDLE)
+        return ui_ok_job(req, false, "machine not idle");
+    if(sys.homed.mask == 0)
+        return ui_ok_job(req, false, "not homed");
+    if(vfs_stat(path, &st) != 0 || st.st_mode.directory)
+        return ui_ok_job(req, false, "file not found");
+
+    ui_job_total_lines = ui_job_count_lines(path);
+
+    snprintf(line, sizeof(line), "$F=%s", path);
+
+    return ui_ok_job(req, grbl.enqueue_gcode(line), "busy");
+}
+
+// DELETE /api/job - soft reset: ends the stream and leaves the machine Idle.
+static esp_err_t ui_job_stop_handler (httpd_req_t *req)
+{
+    return ui_ok_job(req, protocol_enqueue_realtime_command(CMD_RESET), "busy");
+}
+
 
 // Snapshot of what the controller knows, appended to command responses so the
 // caller never has to guess (or read a poll that has not caught up).
@@ -1005,7 +1112,7 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 static esp_err_t ui_poll_handler (httpd_req_t *req)
 {
     static char buf[2048];
-    char out[768], esc[1024];
+    char out[768], esc[1024], job[192];
     size_t len = 0;
     char val[8];
     bool with_console = ui_query_str(req, "console", val, sizeof(val)) && val[0] == '1';
@@ -1032,7 +1139,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,"
-             "\"out\":\"%s\"}",
+             "\"job\":%s,\"out\":\"%s\"}",
              ui_state_name(ui_status.state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
@@ -1050,6 +1157,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_status.spindle ? "true" : "false",
              ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
+             (ui_job_json(job, sizeof(job)), job),
              esc);
 
     httpd_resp_set_type(req, "application/json");
@@ -1146,6 +1254,8 @@ static void ui_start (void *arg)
         { .uri = "/api/info",      .method = HTTP_GET,    .handler = ui_info_handler },
         { .uri = "/api/command",   .method = HTTP_POST,   .handler = ui_command_handler },
         { .uri = "/api/realtime",  .method = HTTP_GET,    .handler = ui_realtime_handler },
+        { .uri = "/api/job",       .method = HTTP_POST,   .handler = ui_job_handler },
+        { .uri = "/api/job",       .method = HTTP_DELETE, .handler = ui_job_stop_handler },
         { .uri = "/api/jog",       .method = HTTP_GET,    .handler = ui_jog_handler },
         { .uri = "/api/zero",      .method = HTTP_GET,    .handler = ui_zero_handler },
         { .uri = "/api/home",      .method = HTTP_GET,    .handler = ui_home_handler },

@@ -1,0 +1,179 @@
+{
+  "meta": {
+    "captured": "2026-11-25",
+    "base": "http://192.168.1.66",
+    "build": "3018-pro-95c8fa0-dirty (95c8fa0, built Nov 25 2026 21:26:35 UTC (+0000))"
+  },
+  "screens": [
+    {
+      "name": "main",
+      "section": "Main page",
+      "file": "docs/screens/main.png",
+      "desc": "Main page: live DRO, state pill and build stamp, tiles for Move, Wizards, Files, Console, Settings, plus the Job strip.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 61047
+    },
+    {
+      "name": "main-mobile",
+      "section": "Main page",
+      "file": "docs/screens/main-mobile.png",
+      "desc": "Main page on a phone (390 px): same tiles, bottom tab bar.",
+      "w": 390,
+      "h": 844,
+      "full": true,
+      "size": 54259
+    },
+    {
+      "name": "move",
+      "section": "Move",
+      "file": "docs/screens/move.png",
+      "desc": "Move page: work-position actions, XY jog pad, Z column and feed fields.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 43841
+    },
+    {
+      "name": "move-mobile",
+      "section": "Move",
+      "file": "docs/screens/move-mobile.png",
+      "desc": "Move page on a phone.",
+      "w": 390,
+      "h": 844,
+      "full": true,
+      "size": 39116
+    },
+    {
+      "name": "wizards",
+      "section": "Wizards",
+      "file": "docs/screens/wizards.png",
+      "desc": "Wizard landing page: first-time setup, calibration, PCB, flatten.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 33989
+    },
+    {
+      "name": "wizard-pcb",
+      "section": "Wizards",
+      "file": "docs/screens/wizard-pcb.png",
+      "desc": "PCB wizard: project folder, setup, heightmap and run sequence.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 44740
+    },
+    {
+      "name": "heightmap",
+      "section": "Heightmap",
+      "file": "docs/screens/heightmap.png",
+      "desc": "Heightmap page: probe grid, compensation and probe status.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 30185
+    },
+    {
+      "name": "files",
+      "section": "Files",
+      "file": "docs/screens/files.png",
+      "desc": "Files page with the SD card mounted: project folders, upload, delete.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 40058
+    },
+    {
+      "name": "job",
+      "section": "Job",
+      "file": "docs/screens/job.png",
+      "desc": "Job page (SD streaming still a placeholder).",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 41565
+    },
+    {
+      "name": "console",
+      "section": "Console",
+      "file": "docs/screens/console.png",
+      "desc": "Console: controller output plus a command entry field.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 39738
+    },
+    {
+      "name": "settings",
+      "section": "Settings & machine",
+      "file": "docs/screens/settings.png",
+      "desc": "Settings hub: machine, setup, calibration, view, firmware, backup.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 44944
+    },
+    {
+      "name": "settings-machine",
+      "section": "Settings & machine",
+      "file": "docs/screens/settings-machine.png",
+      "desc": "Machine parameters: steps/mm, rates, acceleration, travel and the limit/probe/steps test cards.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 232360
+    },
+    {
+      "name": "machine-menu",
+      "section": "Settings & machine",
+      "file": "docs/screens/machine-menu.png",
+      "desc": "Machine menu: parameters, limit switches, probe, steps/backlash, homing.",
+      "w": 1280,
+      "h": 900,
+      "full": false,
+      "size": 50670
+    },
+    {
+      "name": "machine-setup",
+      "section": "First-time setup",
+      "file": "docs/screens/machine-setup.png",
+      "desc": "First-time setup wizard: limit switch step with the wiring diagram and the limits card.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 163029
+    },
+    {
+      "name": "calibration",
+      "section": "Calibration",
+      "file": "docs/screens/calibration.png",
+      "desc": "Calibration wizard: home, steps/mm, rates, limits, travel.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 39321
+    },
+    {
+      "name": "settings-view",
+      "section": "Settings & machine",
+      "file": "docs/screens/settings-view.png",
+      "desc": "All settings view with the $$ dump.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 46149
+    },
+    {
+      "name": "firmware",
+      "section": "Settings & machine",
+      "file": "docs/screens/firmware.png",
+      "desc": "Firmware & About: A/B slots, build, OTA upload and rollback.",
+      "w": 1280,
+      "h": 900,
+      "full": true,
+      "size": 68200
+    }
+  ]
+}

@@ -91,16 +91,30 @@ Notes on the order:
 
 ## 1. Job runner (blocks everything else)
 
-- [ ] Add to `ui.c`: open the file through `fs_stream`/`stream_file`, feed with flow
-      control, and keep `job.state` (`idle|running|paused|error|done`), `job.line`,
-      `job.total`, `job.file`.
-- [ ] `POST /api/job?path=...` — start; refuse unless `state_get() == IDLE`, homed,
-      and the file exists; answer `409` with the reason otherwise.
-- [ ] `POST /api/job?action=pause` → feed hold (0x21); `...resume` → cycle start (0x7E) **for a plain pause**; during a tool change the stream is stalled in `await_toolchange_ack` and only `0xA3` releases it (see §2);
-      `DELETE /api/job` → soft reset (0x18) and report the last line.
-- [ ] `/api/poll` gains `job` (name, line, total, state, last error).
-- [ ] UI Run/Drills/Profile/Flatten steps: progress bar, pause/resume/stop, and the
-      file name on screen.
+The streaming itself already exists: the SD plugin runs a file with `$F=<file>`
+(`main/sdcard/fs_stream.c`) and reports `name`/`size`/`pos`/`line_number` through
+`stream_get_job_info()`. What was missing was exposing it - so no second streamer
+was written.
+
+- [x] Streaming + job fields: `sdcard/fs_stream.h` is gated by `FS_STREAM_ENABLE`,
+      now a component define, so `ui.c` can read the streamer's job info.
+- [x] `POST /api/job?path=...` - start; refuses with a reason unless the path is
+      absolute and sane, the machine is Idle, homed, and the file exists. (This API
+      answers `{ok:false,msg}` everywhere else, so it does that rather than `409`.)
+      Verified live 2026-11-28: `bad path` and `not homed` refused, `/api/poll`
+      carries `job`.
+- [x] `POST /api/job?action=pause` → `CMD_FEED_HOLD` (0x82); `...resume` →
+      `CMD_CYCLE_START` (0x81), or `CMD_TOOL_ACK` (0xA3) while a tool change is
+      pending (§2); `DELETE /api/job` → `CMD_RESET` (0x18). Wired, **not yet
+      exercised with a running job**.
+- [x] `/api/poll` gains `job` (state, file, line, total, percent), built in one
+      function so the poll and the start/stop replies cannot drift.
+- [x] UI Run step: file name, state, line/total, percent bar, Start/Pause/Resume/Stop,
+      rendered only from the poll. Walkthrough still 101/101. Drills/Profile/Flatten
+      are still placeholders.
+- [ ] `job.total` is a line count taken once at start, and percent is byte-based
+      (`pos/size`) because that is what the streamer exposes. Report lines instead
+      once the plugin counts them.
 - [ ] On completion or abort: retract Z, `G90 G53 G0 X.. Y..` to the park position.
 - [ ] Errors: report the failing line number and the controller's `error:N`, not "failed".
 
