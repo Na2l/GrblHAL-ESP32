@@ -3141,8 +3141,10 @@ function wizFlattenStep () {
 function wizHeightmapStep () {
   const skipped = WIZ.skipped.heightmap ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
   $('#wizbody').innerHTML = wizStepCard('Probe the PCB surface?', false,
-    'Install the Z endmill and connect the probe clip. The grid is placed automatically over the copper ' +
-    'area of this project, centred on the design - the head is moved there for you when you continue.',
+    // The bit and the clip were dealt with on the Probe Z0 page - repeating that here read like
+    // an un-done step. This page does something specific: it re-zeros at the centre and runs.
+    'Press Continue: the head moves to the centre of the design, probes Z0 again there - that contact ' +
+    'is the reference for this side - and then measures the grid over the copper. Nothing to jog.',
     `<button onclick="go('heightmap','wizard-pcb')">${ico('grid')}Open heightmap page</button>`) +
     `<div class="card"><h3>Probe area</h3>
       <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="hmstate"><b>unknown</b></span></div>
