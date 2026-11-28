@@ -40,7 +40,10 @@ Status snapshot (2026-11-28). The wizard's *preparation* half is real (home, zer
 probe Z, heightmap probe + live map). The *job* half is not: nothing streams a file,
 there is no tool-change/park, and the heightmap is not applied to motion.
 
-Written to be reviewed, not started. Nothing here is implemented.
+Started 2026-11-28: stage 1 (tool table, `N_TOOLS=1`) is in the build and compiles -
+**not flashed**, so nothing is claimed about the machine. Two build facts found on the
+way, both recorded in §3: the "NULL tool entry" diagnosis was wrong, and a setting
+defined in `my_machine.h` never reaches `grbl/*.c`.
 
 ---
 
@@ -51,7 +54,7 @@ Written to be reviewed, not started. Nothing here is implemented.
 | One route or several? | `POST /api/job?path=/<project>/<file>` (start), `DELETE /api/job` (stop), `POST /api/job?action=pause\|resume`, and job fields inside `/api/poll` | one streamer, one state, no second mechanism to keep in sync |
 | Tool change: plugin or core? | **core**: M6 + `settings.tool_change.mode = Manual` + parking; the UI shows the dialog on `state == "Tool change"` and resumes with **`0xA3` (CMD_TOOL_ACK), never `0x7E`** | grblHAL already has `STATE_TOOL_CHANGE`, `gc_tool_changed()` and parking. A plugin would duplicate it and lose the planner/state integration |
 | What is a "phase"? | a file + its own Z zero + its own tool prompt: `top.nc`, `bottom.nc`, `align.nc`, `drills.nc`, `profile.nc`, `flatten.nc` | each changes the tool, so each needs its own surface |
-| Heightmap compensation | **not** a flag flip — see §3 | enabling it as-is panicked the board |
+| Heightmap compensation | **route A, staged** (turn the core path on one step at a time) — see §3 | the "it panicked, leave it off" note rested on a misdiagnosis; route B is a four-site submodule patch, not the two lines it looks like |
 
 ---
 
@@ -253,34 +256,51 @@ URL → same page; delete the project folder → a clean fall back to Project.
 
 ## 3. Heightmap compensation (currently decorative)
 
-`CUTTER_COMP_ENABLE` is 0 (`main/my_machine.h:89`). **Do not simply flip it to 1:**
-that was done on 2026-11-26 and every parsed command panicked (`reset_reason 4`) because
-enabling the core's `mc_line` indirection also pulls in the tool-table path, and with no
-tool configured the parser dereferences a NULL tool entry.
+`CUTTER_COMP_ENABLE` is off, and it cannot be switched from `main/my_machine.h`: the
+core (`grbl/*.c`) never includes that header - only `main/*.c` does, via `driver.h` - so
+the flag defined there compiled `heightmap_plugin.c`'s hook while the core kept calling
+`mc_line()` directly, i.e. silently nothing. It is a `target_compile_definitions` entry
+in `main/CMakeLists.txt` now, one value for both sides.
 
-Why A is not just "add a tool": with the flag on, `gc_init()` runs
-`gc_state.tool = grbl.tool_table.get_tool(0)->data;` and then
-`memset(gc_state.tool, 0, ...)` (`gcode.c:770`) - with no table entry, that is a NULL
-dereference, which is the panic. The flag also switches on G40/G41/G42 parsing and
-`grbl.mc_arc` chaining, i.e. a whole cutting mode we do not want.
+The 11-26 attempt (`reset_reason 4`, every parsed command) is **unexplained**, and the
+cause recorded here was wrong:
 
-**Recommendation: B**, in this exact shape:
+- the cited dereference (`gcode.c:770`) is under `#if COMPATIBILITY_LEVEL > 1`, which
+  this build does not compile (`COMPATIBILITY_LEVEL` is 0);
+- `settings_get_tool_data()` returns `&tool` on every path (`settings.c:2918`, `:2972`),
+  and with `n_tools == 0` the live cold-start path memsets a valid zeroed entry
+  (`gcode.c:780`) - a stub tool config does not produce a NULL tool.
 
-- [ ] keep `CUTTER_COMP_ENABLE 0`;
-- [ ] patch `gcode.c` (submodule patch #4) to assign `grbl.mc_line = mc_line;` and to route
-      the two G0/G1 sites through `grbl.mc_line` under our own guard, e.g.
-      `#if CUTTER_COMP_ENABLE || defined(MC_LINE_HOOK)` (`gcode.c:785`, `:4779`, `:4794`);
-- [ ] define `MC_LINE_HOOK 1` in `my_machine.h`; the plugin's existing chain then works
-      unchanged (it already tests `grbl.mc_line` and falls back to `Status_Unhandled`);
-- [ ] no tool table, no G41/G42, and the patch is recorded like the other three
-      (`scripts/patch_submodules.py` + `patches/`);
-- [ ] keep the guard rails already in the hook: only when the map is `Ready`, only if
-      `fabsf(offset) < 5 mm`, log once that compensation is active.
+**Decision: route A - enable the core path, staged.** It is configuration plus code that
+is already in the tree (`heightmap_plugin.c:257` chains the hook and installs it from a
+startup task), not a flag flip. Each step is verified before the next:
 
-A stays on the table only if we ever want cutter-radius compensation itself.
-- [ ] Whichever is chosen: apply `heightmap_offset(x, y, wco_z)` to Z, fail closed when
-      the map is invalid, and **test it on the machine with the spindle off** (air cut)
-      before any real job.
+- [x] **A1. Tool table** - `N_TOOLS=1` as a core-side define: compiles, not flashed.
+      No settings reset should be needed: `sizeof(settings_t)` is unchanged, the tool
+      table has its own NVS area, and invalid entries are zeroed on load.
+- [ ] **A2. Flip `CUTTER_COMP_ENABLE=1`** in `main/CMakeLists.txt`, boot with the serial
+      cable attached, then one `G0 X1` with the spindle off. Reason 4 is an exception and
+      its PC exists only on UART0 - without the cable this is another blind test.
+- [ ] **A3.** If it panics: assign `grbl.mc_line` unconditionally in `gc_init()` and guard
+      the call site (`if(!grbl.mc_line) return Status_Unhandled;` plus one log line -
+      `Status_Unhandled` out of `gc_execute_line` carries no status text of its own, so a
+      mute stop would look like a hang). Then retest.
+- [ ] **A4. Air cut** with a probed map: `G1 Z-0.1` at a point 0.2 mm above Z0 must
+      command `Z-0.3`; an invalid map must refuse.
+
+**Known gap, both routes: arcs.** `mc_arc()` emits its segments with a direct `mc_line()`
+call (`motion_control.c:374`, `:380`), so G2/G3 bypass the hook even with the flag on.
+Settle it from a real job file rather than by assumption: if the isolation and profile
+output contain G2/G3, patch those two calls under `CUTTER_COMP_ENABLE`; if not, document
+it. Either way the job runner counts `G2`/`G3` on open and warns when compensation is
+active, so the limitation cannot ship silently.
+
+**Route B** (own hook, no cutter compensation code in the build) is the fallback if
+A2/A3 will not work. It is not the two-line change it looks like: the `grbl.mc_line`
+member exists only under `#if CUTTER_COMP_ENABLE` (`core_handlers.h:286`), so B edits
+that header and the plugin's own `#if CUTTER_COMP_ENABLE` blocks
+(`heightmap_plugin.c:261`, `:517`) as well - four sites across three files, one of them
+the parser.
 
 **Acceptance:** with a probed map, a `G1 Z-0.1` move at a point 0.2 mm higher than Z0
 commands `Z-0.3`; with the map invalid the controller refuses instead of cutting.

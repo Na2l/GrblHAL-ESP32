@@ -292,6 +292,12 @@ idf_component_register(SRCS "${SRCS}" INCLUDE_DIRS "."
                        PRIV_REQUIRES esp_http_server app_update bootloader_support spi_flash)
 
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC GRBL_ESP32)
+# The core (grbl/*.c) never includes my_machine.h - only main/*.c does, via
+# driver.h - so options it must see are defined here. N_TOOLS gives the tool
+# table one slot: the tool table settings, the drills phase T-word lookup and
+# the cutter compensation entry point all need it. config.h:2470 documents -D
+# as the supported way in.
+target_compile_definitions("${COMPONENT_LIB}" PUBLIC N_TOOLS=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LITTLEFS_ENABLE=1)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC STDIO_FS)
 target_compile_definitions("${COMPONENT_LIB}" PUBLIC LWIP_HTTPD_CUSTOM_FILES=0)

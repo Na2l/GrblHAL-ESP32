@@ -82,11 +82,10 @@
 #define HEIGHTMAP_ENABLE        1 // Probed surface grid: M102 probe, M103 report, M104 clear.
 #define OTA_ENABLE              1 // A/B firmware update over WiFi (POST /ota, GET /ota/status).
 #define UI_ENABLE               1 // Built-in web UI on port 80 (docs/WEBUI_DESIGN.md).
-// DISABLED: enabling the core's mc_line/mc_arc indirection (for the heightmap
-// hook) also pulls in the tool-table path, and with no tool configured every
-// parsed line dereferences a NULL tool -> panic on any command. The heightmap
-// compensation is therefore inactive until this is reworked.
-#define CUTTER_COMP_ENABLE      0
+// CUTTER_COMP_ENABLE (heightmap Z compensation) has to be set in
+// main/CMakeLists.txt, not here: grbl/gcode.c never includes this file, so
+// defining it here compiles heightmap_plugin.c's mc_line hook while the core
+// still calls mc_line() directly - silently no gain.
 #define LOG_ENABLE              1 // Mirror the console to /logs/session.log on the SD card
 #define BUZZER_ENABLE           1 // M300 beep on the onboard buzzer (GPIO 42)
 #define BUZZER_PIN              42          // MKS DLC32 MAX beeper (AUXOUTPUT3 / MIST header)
