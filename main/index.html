@@ -1479,11 +1479,11 @@ function wizPages () {
 
 function wizPage () { return wizPages()[WIZ.step - 1] || { key: 'done' }; }
 function wizKey ()  { return wizPage().key; }
-let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
+let WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null };
 
 function wizReset () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
-  WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
+  WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null };
 }
 
 async function wizCancel () {
@@ -1679,8 +1679,8 @@ async function wizNext () {
 
     case 'changebit':
       // Continuing is the confirmation: the operator says the bit is fitted.
-      if (wizPage().bit === 'bottom') WIZ.done.bitBottom = true;
-      else WIZ.done.bitTop = true;
+      if (wizPage().bit === 'bottom') { WIZ.done.bitBottom = true; delete WIZ.lifted.bottom; }
+      else { WIZ.done.bitTop = true; delete WIZ.lifted.top; }
       WIZ.step++;
       break;
 
@@ -3147,21 +3147,53 @@ function wizRunStep (side) {
   jobUpdate();
 }
 
-// One component, two pages (docs/TODO.md section 4). Deliberately narrow: lift Z and
-// prompt - it does not jog to the copper, that is the probe page's business.
+// One component, two pages (docs/TODO.md section 4). Deliberately narrow: it lifts Z
+// by itself and then prompts - it does not jog to the copper, that is the probe page.
 function wizChangeBitStep (bit) {
   const top = bit !== 'bottom';
-  const file = `/${WIZ.project}/${top ? 'top' : 'bottom'}.nc`;
+  const key = top ? 'top' : 'bottom';
+  const file = `/${WIZ.project}/${key}.nc`;
   const done = top ? WIZ.done.bitTop : WIZ.done.bitBottom;
+  const alarm = S.state === 'Alarm';
+  const movable = S.state === 'Idle' && wizHomed();
 
-  $('#wizbody').innerHTML = wizStepCard(top ? 'Change bit - top side' : 'Change bit - bottom side', !!done,
-    `Fit the ${top ? 'isolation' : 'bottom-side'} bit, then press Continue. The machine does not move on this ` +
-    `page; if the head is low, lift it first. File: <code>${file}</code>.`,
-    `<button data-need-idle onclick="wizLiftZ(5)" title="Raise Z 5 mm so the bit can be changed">${ico('zdown')}Lift Z 5 mm</button>`) +
+  // The lift is automatic - a head resting on the copper is how bits break, and
+  // asking the operator to press a button for it is asking them to forget.
+  const hint = alarm
+    ? 'The controller is in <b>Alarm</b>: it will not move until you unlock.'
+    : !movable
+      ? `The controller is in <b>${S.state || '...'}</b>: it cannot lift Z right now.`
+      : '';
+
+  $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard(
+    top ? 'Change bit - top side' : 'Change bit - bottom side', !!done,
+    `Fit the ${top ? 'isolation' : 'bottom-side'} bit, then press Continue. Z is lifted 5 mm first, so the ` +
+    `head is clear of the work. File: <code>${file}</code>.`,
+    alarm
+      ? `<button class="p" onclick="unlockAlarm()">Unlock ($X)</button>`
+      : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}>${ico('zdown')}Lift Z 5 mm</button>`) +
+    (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
     `<div class="card"><h3>Which bit</h3>
       <div class="small">The diameter comes from the file header (<code>(TOOL DIAMETER: ...)</code>) - the
        controller never measures a bit, and this page cannot check that the right one is fitted. If the header
-       has no diameter, the CAM did not record it: check the job before running it.</div></div>`;
+       has no diameter, the CAM did not record it: check the job before running it.</div></div>
+    <div class="small muted" id="bitmsg" style="margin-top:8px"></div>`;
+
+  if (movable && !WIZ.lifted[key]) wizBitLift(key);
+}
+
+// Lift once per visit; the flag stops a re-render from lifting again on every poll.
+async function wizBitLift (key, manual) {
+  if (WIZ.lifted[key] || S.state !== 'Idle' || !wizHomed()) return false;
+  WIZ.lifted[key] = true;
+
+  const msg = $('#bitmsg');
+  if (msg) msg.textContent = manual ? 'Lifting Z 5 mm...' : 'Lifting Z 5 mm so the bit can be changed...';
+
+  const ok = await wizLiftZ(5);
+  if (msg) msg.textContent = ok === false ? 'Lift refused - raise Z by hand before touching the bit.'
+                                          : 'Z lifted 5 mm. Fit the bit, then press Continue.';
+  return !!ok;
 }
 
 // Alignment drills: two holes through the registration pattern so the flipped board

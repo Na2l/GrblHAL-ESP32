@@ -147,8 +147,12 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
       poll on every render (`syncUiToState`), so a reload re-arms it; one press, one byte.
       Code landed 2026-11-28 - **not yet seen against a real `M6`**, which needs the park
       position and `$341` set.
-- [ ] The wizard's "Change bit" step before every phase: park → prompt → (optionally)
-      probe Z → continue.
+- [x] The wizard's "Change bit" pages exist (top before page 4, bottom after the flip) and
+      **lift Z by themselves** - one relative 5 mm move per visit, then the prompt. Asking
+      the operator to press a "lift" button first is asking them to forget, and a head
+      resting on the copper is how bits break. In Alarm the page offers Unlock instead of
+      a button that would be refused. Park/`G30` is not automated yet (needs the park
+      position set on the machine).
 - [ ] **Resume byte: `0xA3`, not `0x7E`.** During a tool change `stream.c` swaps the
       input handler to `await_toolchange_ack()`, which restores normal input only on
       `CMD_TOOL_ACK` (`grbl.h:151`, `stream.c:175`, documented in `stream.h:314`).

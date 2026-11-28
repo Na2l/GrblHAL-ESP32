@@ -509,6 +509,16 @@ await page.click('#wiznext');
 
 check('page 3 is Change bit (top)', await waitHeading('Change bit - top side'), await heading());
 check('page 3: Continue is the "bit is fitted" confirmation', !(await footer()).nextDisabled);
+sent.length = 0;
+await page.evaluate(() => { WIZ.lifted = {}; wizRender(); });    // entering the page again
+await page.waitForTimeout(500);
+check('change bit lifts Z by itself (no button to forget)',
+  sent.some(c => /G91 G0 Z5/.test(c)), sent.join(' | '));
+const liftCount = sent.filter(c => /G91 G0 Z5/.test(c)).length;
+await page.evaluate(() => { wizRender(); wizRender(); });
+await page.waitForTimeout(400);
+check('change bit: the lift is not repeated on every render',
+  sent.filter(c => /G91 G0 Z5/.test(c)).length === liftCount, 'sends: ' + liftCount);
 await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
 await page.click('#wiznext');                              // Continue applies the zero
