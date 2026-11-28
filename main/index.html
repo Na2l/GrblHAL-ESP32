@@ -3021,7 +3021,22 @@ async function wizProbeZ () {
   // Approach at speed before probing: probing from the top of travel at probe feed takes
   // minutes. Bounded at 10 mm above Z0 - the plane the operator just zeroed on.
   if (S.z > 12) {
-    if (msg) msg.textContent = 'Approaching 10 mm above Z0...';
+    // Probe over COPPER. The work origin is the board corner, which on this job is ~3.6 mm
+  // outside the copper: the probe would descend its full travel on bare FR4 and alarm.
+  // Move to the design centre at the current Z first.
+  try {
+    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
+    if (box && (Math.abs(S.x - box.cx) > 2 || Math.abs(S.y - box.cy) > 2)) {
+      if (msg) msg.textContent = `Moving over the design centre (X${box.cx.toFixed(1)} Y${box.cy.toFixed(1)})...`;
+      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+        if (msg) msg.textContent = 'Could not move over the design centre.';
+        return false;
+      }
+      await wizWaitState(['Idle', 'Alarm'], 20000);
+    }
+  } catch (e) {}
+
+  if (msg) msg.textContent = 'Approaching 10 mm above Z0...';
     if (await wizCmd('G90 G0 Z10 F600')) {
       await wizWaitState(['Idle', 'Alarm'], 20000);
       if (!wizHomed() || (S.state === 'Alarm')) {

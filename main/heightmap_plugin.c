@@ -113,6 +113,10 @@ static float hm_work_z (void)
 }
 static bool hm_move_sync_failed = false;
 
+// Machine Z of the surface the current run started from: the floor a rapid move may not
+// go below. Set when a run begins, so the clearance moves know where "safe" is.
+static float hm_surface_machine;
+
 // Absolute move to (x, y[, z]) in WORK coordinates; z == NAN keeps Z.
 // mc_line() takes MACHINE coordinates (gc_execute_line() normally adds the
 // offsets, this bypasses the parser), so the offsets are added here. Without
@@ -133,15 +137,16 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     if(!isnan(z))
         target[Z_AXIS] = z + gc_get_offset(Z_AXIS, false);
 
-    // Refuse a rapid descent, comparing the target with the machine's ACTUAL Z.
-    // The parser's cached position is not reliable here (it is restored around a probe
-    // cycle), and comparing against it made every post-probe retract look like a descent
-    // - which aborted the map after the second point.
+    // Refuse a rapid descent INTO the work. The clearance moves legitimately descend a few
+    // mm (the head waits 5 mm above the surface, the clearance line is 2 mm above it), so
+    // the line that matters is the surface itself, not the current position: only a target
+    // below surface + half the retract margin is a plunge.
     if(rapid && !isnan(z)) {
         float mz_now = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
         float mz_target = z + gc_get_offset(Z_AXIS, false);
+        float floor_mz = hm_surface_machine + HEIGHTMAP_RETRACT_MM * 0.5f;
 
-        if(mz_target < mz_now - 0.01f) {
+        if(mz_target < floor_mz && mz_target < mz_now - 0.01f) {
             snprintf(hm_msg_buf, sizeof(hm_msg_buf),
                      "HM: refusing a rapid Z descent (to %.3f, now %.3f, work %.3f)",
                      (double)mz_target, (double)mz_now, (double)z);
@@ -369,6 +374,8 @@ static void hm_start_probe (void)
         hm_report_msg("HM: cannot start probing", Message_Error);
         return;
     }
+
+    hm_surface_machine = gc_get_offset(Z_AXIS, false);   // work Z0 in machine coordinates
 
     hm_report_msg("HM: probing started", Message_Info);
 

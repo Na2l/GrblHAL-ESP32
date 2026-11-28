@@ -189,13 +189,17 @@ await shot(page, 'probe-page');
   if (await maxField.count()) await maxField.fill(String(Math.ceil(workZ + 10)));
   console.log(`      work Z ${workZ.toFixed(1)} mm -> probe max ${Math.ceil(workZ + 10)} mm`);
   await page.locator('#wizprobe').click();          // footer action, next to Continue
+  // Watch the app's own state, not a message element: a re-render after the probe removes
+  // the message, which made a successful probe look like a failure.
   const t0 = Date.now();
   let ok = false;
-  while (Date.now() - t0 < 60000) {
-    const msg = await page.evaluate(() => (document.getElementById('wizprobemsg') || {}).textContent || '');
-    if (/zeroed at the surface/i.test(msg)) { ok = true; break; }
-    if (/did not find|No contact|refused/i.test(msg)) { await fail(page, `probe: ${msg}`); }
-    await page.waitForTimeout(400);
+  while (Date.now() - t0 < 90000) {
+    const st = await page.evaluate(() => ({ done: !!WIZ.done.z,
+      msg: (document.getElementById('wizprobemsg') || {}).textContent || '', state: S.state }));
+    if (st.done) { ok = true; break; }
+    if (/did not find|No contact|refused/i.test(st.msg)) await fail(page, `probe: ${st.msg}`);
+    if (st.state === 'Alarm') await fail(page, 'probe alarmed');
+    await page.waitForTimeout(500);
   }
   await shot(page, 'probed');
   if (!ok) await fail(page, `probe did not report contact (state: ${await state(page)})`);
@@ -205,7 +209,18 @@ if (THROUGH === 'probe') { await browser.close(); process.exit(0); }
 
 // --- 6. heightmap: moves to the centre, probes Z0 there, then the grid -----
 await clickContinue(page);                          // Continue on the probe page
-await page.waitForTimeout(1500);
+await page.waitForTimeout(1200);
+
+// Flatten sits between Probe Z0 and Heightmap and is optional here
+if ((await heading(page)).includes('Flatten')) {
+  await shot(page, 'flatten-page');
+  const skip = page.locator('#wizskip');
+  if (!(await skip.isEnabled().catch(() => false))) await fail(page, 'Flatten page offers no Skip');
+  await skip.click();
+  await page.waitForTimeout(1000);
+  console.log('PASS  Flatten skipped');
+}
+
 if (!(await waitHeading(page, 'Probe the PCB surface'))) await fail(page, `expected Heightmap, saw "${await heading(page)}"`);
 await shot(page, 'heightmap-page');
 await clickContinue(page);                          // probe -> moves to centre, probes, starts the grid
