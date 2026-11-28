@@ -481,7 +481,10 @@ updated to the new order: 104/104.
    corner) while the real zero was at machine `-210, -118` - a "return to WCS" from that
    file drives the head to the corner instead of the work.
 2. **Home first** (`$H`), always. Nothing about machine coordinates means anything until
-   the homed mask is complete.
+   the homed mask is complete. The firmware now does this itself: `AUTO_HOME_ON_BOOT`
+   (`my_machine.h`) enqueues `$H` once the controller is idle after a reboot and skips it if
+   it booted into an alarm. Verified 2026-11-28: a flash reboot went `Homing` -> `Idle` with
+   `homed:7` with no command sent.
 3. **Go to the backed-up WCS** (the "Return to WCS" tile) and check the DRO reads
    `X0 Y0` with Z about 5 mm above Z0 before touching anything else.
 4. Only then probe, jog or run - and never a blind relative Z move near the top of travel

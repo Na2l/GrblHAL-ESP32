@@ -3413,6 +3413,30 @@ static void wdt_tickler (sys_state_t state)
 
 // Initialize HAL pointers, setup serial comms and enable EEPROM
 // NOTE: grblHAL is not yet configured (from EEPROM data), driver_setup() will be called when done
+#if AUTO_HOME_ON_BOOT
+
+// Home by itself after a reboot (see AUTO_HOME_ON_BOOT). Retries while the controller
+// settles, gives up quietly if it boots into an alarm, and does nothing once homed.
+static void auto_home_task (void *arg)
+{
+    static uint_fast8_t tries = 0;
+
+    if(sys.homed.mask != 0)
+        return;
+
+    if(state_get() != STATE_IDLE || (sys.rt_exec_state & (EXEC_MOTION_CANCEL|EXEC_MOTION_CANCEL_FAST))) {
+        if(++tries < 40)
+            task_add_delayed(auto_home_task, NULL, 500);
+        return;
+    }
+
+    if(settings.homing.flags.enabled) {
+        report_message("Homing on boot", Message_Info);
+        grbl.enqueue_gcode("$H");
+    }
+}
+#endif
+
 bool driver_init (void)
 {
     // Enable EEPROM and serial port here for grblHAL to be able to configure itself and report any errors
@@ -3844,6 +3868,10 @@ bool driver_init (void)
 
 #if HEIGHTMAP_ENABLE
     heightmap_plugin_init();
+#endif
+
+#if AUTO_HOME_ON_BOOT
+    task_run_on_startup(auto_home_task, NULL);
 #endif
 
 #if BUZZER_ENABLE
