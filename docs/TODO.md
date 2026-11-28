@@ -271,12 +271,24 @@ Notes:
   prompt can and cannot know);
 - page 10 must be *forced*: flip → re-zero → probe → heightmap, not "the buttons are
   there if you want them";
-- `Jog Z` (today's page 4) is not in the list above: its job — bring Z near the surface —
-  belongs to the Probe Z0 page (or to the Change bit page's "Z up + jog" prompt). Decide
-  which when page 3 is built; keeping both risks a page nobody uses;
-- the array in `index.html` has to change with this table, including the single-sided
-  case: without `bottom.nc`, pages 9, 10, 11 and 12 disappear (Project → … → Run → Drills
-  → Profile → Done).
+- **Jog is a component, not a page.** The `Jog Z` page is deleted from the array; its
+  content (jog pad + "move over the copper") becomes a shared component embedded in the
+  Probe Z0 card and in every phase's probe prompt. Change bit stays narrow: Z up → park →
+  prompt for the bit → Continue. It does **not** end with a jog - the bit is in, the tool
+  is high, and moving to the copper is the probe step's business. Order is then clean:
+  Change bit → Set WCS (`X0 Y0` at the corner) → Probe Z0 (jog to the centre, probe, lift);
+- the array is one edit, in the same commit that adds Change bit and Done:
+
+```js
+['Project','Home','Change bit','Set WCS','Probe Z0','Flatten','Heightmap',
+ 'Run','Alignment','Flip','Change bit','Run','Drills','Profile','Done']
+```
+
+  with **pages 9-12 dropped** when there is no `bottom.nc` (Project → Home → Change bit →
+  Set WCS → Probe Z0 → Flatten → Heightmap → Run → Drills → Profile → Done).
+- because the labels repeat (`Change bit` twice, `Run` twice), the code must key pages by
+  **index**, not label, and the chips should disambiguate for the operator: `Change bit
+  (top)` / `Change bit (bottom)`, `Run top` / `Run bottom`.
 
 ## 5. Done page
 
