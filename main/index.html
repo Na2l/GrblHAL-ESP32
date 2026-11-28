@@ -2866,9 +2866,13 @@ async function wizTraceBoundary () {
     return;
   }
   if (S.state !== 'Idle') { alert('Machine must be idle.'); return; }
-  if (Math.abs((S.mx ?? 0) - (S.x ?? 0)) < 0.01 && Math.abs((S.my ?? 0) - (S.y ?? 0)) < 0.01) {
-    alert('No work origin yet: jog to the board corner and press Zero XY first - otherwise the ' +
-          'design box would be traced past the machine limits.');
+  // The head must be AT the corner. The old test compared machine with work coordinates,
+  // which only matches when there is no offset at all - so it never fired, this action
+  // zeroed X0 Y0 wherever the head happened to be (the design centre, after the heightmap)
+  // and the trace then ran tens of mm off the corner into a limit switch.
+  if (Math.abs(S.x ?? 99) > 5 || Math.abs(S.y ?? 99) > 5) {
+    alert(`The head is at X${(S.x ?? 0).toFixed(1)} Y${(S.y ?? 0).toFixed(1)}, not at the work origin. ` +
+          'Jog to the corner first - zeroing here would move the origin, and the trace would leave the table.');
     return;
   }
 

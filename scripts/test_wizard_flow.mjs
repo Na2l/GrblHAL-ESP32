@@ -411,6 +411,20 @@ page.once('dialog', async d => { try { msg = d.message(); await d.dismiss(); } c
 sent.length = 0;
 await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
 await page.waitForTimeout(600);
+// the bug that left the table: the old guard compared machine with work coordinates (which
+// only match when there is no offset), so it zeroed X0 Y0 at the design centre and traced
+// 40-76 mm off the corner into a limit switch
+{
+  let msg2 = '';
+  page.once('dialog', async d => { try { msg2 = d.message(); await d.dismiss(); } catch (e) {} });
+  sent.length = 0;
+  await page.evaluate(() => { S.homed = 7; WIZ.homedLatch = true; S.state = 'Idle';
+    S.x = 39.9; S.y = 31.3; S.mx = -170.1; S.my = -87.3; wizTraceBoundary(); });
+  await page.waitForTimeout(600);
+  check('trace: refuses to zero from the design centre',
+    /not at the work origin/.test(msg2) && !sent.some(c => /G10 L20/.test(c)), msg2 || '(no dialog)');
+}
+
 check('trace: refuses when the controller reports an unknown position, even with a stale latch',
   /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
 
