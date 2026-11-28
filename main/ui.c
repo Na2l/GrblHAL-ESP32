@@ -548,7 +548,11 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu}",
-             ui_state_name(ui_status.state),
+             // Live state, not ui_status: the snapshot is 100 ms old, and a tool change
+             // that started in between made the UI show "Idle" over a suspended job - so
+             // the dialog never opened.
+             (gc_state.flags.tool_change || (state_get() & STATE_TOOL_CHANGE)) ? "Tool change"
+                                                                              : ui_state_name((uint8_t)state_get()),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
              ui_num(ui_status.pos[3]),
@@ -628,10 +632,28 @@ static esp_err_t ui_command_handler (httpd_req_t *req)
     if(len == 0)
         return ui_ok(req, false, "empty");
 
+    // Every command the UI sends is echoed to the log with its arguments: when a
+    // command "does nothing", the first question is whether it arrived intact.
+    {
+        char echo[208];
+        snprintf(echo, sizeof(echo), "> %s" ASCII_EOL, line);
+        log_write(echo);
+    }
+
     // grbl.enqueue_gcode() refuses while the controller is in ALARM, which made
     // the UI's own Unlock ($X) button useless exactly when it is needed. System
     // commands are run in the grbl task instead.
     return ui_ok(req, grbl.enqueue_gcode(line), "busy");
+}
+
+// Feed a byte the way an input character is fed. NOT straight to
+// protocol_enqueue_realtime_command(): while a tool change is pending the active stream
+// installs its own handler (stream.c:237, await_toolchange_ack), and calling the protocol
+// handler directly bypassed it - the 0xA3 never reached the stream, so a tool change
+// could not be released from the UI at all.
+static bool ui_rt_command (uint8_t c)
+{
+    return stream_inject_rt(c);
 }
 
 static esp_err_t ui_realtime_handler (httpd_req_t *req)
@@ -641,7 +663,7 @@ static esp_err_t ui_realtime_handler (httpd_req_t *req)
     if(!ui_query_str(req, "c", value, sizeof(value)))
         return ui_ok(req, false, "missing c");
 
-    return ui_ok(req, protocol_enqueue_realtime_command((char)strtol(value, NULL, 16)), "busy");
+    return ui_ok(req, ui_rt_command((uint8_t)strtol(value, NULL, 16)), "busy");
 }
 
 // ---------------------------------------------------------------------------
@@ -714,13 +736,13 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 
     if(ui_query_str(req, "action", action, sizeof(action))) {
         if(!strcmp(action, "pause"))
-            return ui_ok_job(req, protocol_enqueue_realtime_command(CMD_FEED_HOLD), "busy");
+            return ui_ok_job(req, ui_rt_command(CMD_FEED_HOLD), "busy");
         if(!strcmp(action, "resume")) {
             // While a tool change is pending only the ack byte releases the stream;
             // cycle start there is silently ignored (docs/TODO.md section 2). Say which
             // one was sent: a hang must be diagnosable from the job log.
             bool ack = (state_get() & STATE_TOOL_CHANGE) != 0;
-            bool ok = protocol_enqueue_realtime_command(ack ? CMD_TOOL_ACK : CMD_CYCLE_START);
+            bool ok = ui_rt_command(ack ? CMD_TOOL_ACK : CMD_CYCLE_START);
             if(ok) {
                 if(ack)
                     report_message("Tool change ack 0xA3", Message_Info);
@@ -758,7 +780,7 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 // DELETE /api/job - soft reset: ends the stream and leaves the machine Idle.
 static esp_err_t ui_job_stop_handler (httpd_req_t *req)
 {
-    return ui_ok_job(req, protocol_enqueue_realtime_command(CMD_RESET), "busy");
+    return ui_ok_job(req, ui_rt_command(CMD_RESET), "busy");
 }
 
 

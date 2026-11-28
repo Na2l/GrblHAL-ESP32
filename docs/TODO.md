@@ -112,8 +112,14 @@ was written.
       carries `job`.
 - [x] `POST /api/job?action=pause` → `CMD_FEED_HOLD` (0x82); `...resume` →
       `CMD_CYCLE_START` (0x81), or `CMD_TOOL_ACK` (0xA3) while a tool change is
-      pending (§2); `DELETE /api/job` → `CMD_RESET` (0x18). Wired, **not yet
-      exercised with a running job**.
+      pending (§2); `DELETE /api/job` → `CMD_RESET` (0x18).
+      **Exercise on the machine 2026-11-28**: the runner streams, reports `line 6 of 11`
+      and pauses exactly at the `M6` (job state `paused`, 69 %). Two faults came out of it:
+      the UI sent realtime bytes straight to `protocol_enqueue_realtime_command()`,
+      bypassing `hal.stream.enqueue_rt_command` (fixed); and the `0xA3` still does not
+      release the suspended stream over HTTP - the core's ack path
+      (`stream.c:173`, `await_toolchange_ack`) is fed from the *uart* rx buffer, so the
+      byte has to be injected there. Open.
 - [x] `/api/poll` gains `job` (state, file, line, total, percent), built in one
       function so the poll and the start/stop replies cannot drift.
 - [x] UI Run step: file name, state, line/total, percent bar, Start/Pause/Resume/Stop,
@@ -153,8 +159,11 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
 - [x] `tool_change.mode = Manual`, no toolsetter - verified live: the poll reports
       `tc_mode:0` (Manual) and `tc_flags:1` (change-at-G30 off until the page enables it).
 - [x] The park position is configurable from the Change-bit page: `Set park here (G30.1)`
-      and `Use it for M6` (sets bit `0b010` of `$341` while keeping the other bits, read from
-      the poll as `tc_flags`). It shows whether parking is on instead of making the operator
+      and `Use it for M6`. **Correction, measured on the machine**: the parking bits are in
+      `$346` (options: restore position / change at G30 / fast pull-off), not `$341` -
+      `$341` is the tool change *mode* (`0` Disabled, `1` Manual, `2` Manual @ G59.3,
+      `3` SemiAutomatic, `4` Ignore). Mode `1` and `$346=3` are what this machine runs.
+      The UI card must be pointed at `$346`. It shows whether parking is on instead of making the operator
       remember a `$` number.
 - [x] UI: on `state == "Tool change"` a modal opens with the file and the `T` number,
       OK sends **`0xA3`** (via `/api/job?action=resume`, which picks the ACK byte whenever

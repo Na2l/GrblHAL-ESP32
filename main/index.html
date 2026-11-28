@@ -3427,7 +3427,8 @@ async function wizParkEnable () {
   const msg = $('#parkmsg');
   const flags = (S.tc_flags || 0) | 0b010;          // keep the other bits as they are
   if (msg) msg.textContent = 'Enabling M6 parking...';
-  const r = await cmdLine('$341=' + flags);
+  // $346 holds the tool change OPTIONS (park bits); $341 is the mode (0..4).
+  const r = await cmdLine('$346=' + flags);
   if (msg) msg.textContent = (r && r.ok) ? 'M6 will park there. Verify with M6 before trusting it.' : 'Refused.';
 }
 

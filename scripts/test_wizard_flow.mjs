@@ -546,7 +546,7 @@ check('change bit: the park position is explained, not just a $ number',
 sent.length = 0;
 await page.evaluate(() => wizParkEnable());
 await page.waitForTimeout(300);
-check('change bit: enabling M6 parking keeps the other $341 bits', sent.includes('$341=3'), sent.join(' | '));
+check('change bit: enabling M6 parking sets the option bit in $346, not the mode', sent.includes('$346=3'), sent.join(' | '));
 
 await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
