@@ -13,7 +13,7 @@ Written to be reviewed, not started. Nothing here is implemented.
 | question | proposal | why |
 |---|---|---|
 | One route or several? | `POST /api/job?path=/<project>/<file>` (start), `DELETE /api/job` (stop), `POST /api/job?action=pause\|resume`, and job fields inside `/api/poll` | one streamer, one state, no second mechanism to keep in sync |
-| Tool change: plugin or core? | **core**: M6 + `settings.tool_change.mode = Manual` + parking; the UI shows the dialog on `state == "Tool change"` and resumes with `0x7E` | grblHAL already has `STATE_TOOL_CHANGE`, `gc_tool_changed()` and parking. A plugin would duplicate it and lose the planner/state integration |
+| Tool change: plugin or core? | **core**: M6 + `settings.tool_change.mode = Manual` + parking; the UI shows the dialog on `state == "Tool change"` and resumes with **`0xA3` (CMD_TOOL_ACK), never `0x7E`** | grblHAL already has `STATE_TOOL_CHANGE`, `gc_tool_changed()` and parking. A plugin would duplicate it and lose the planner/state integration |
 | What is a "phase"? | a file + its own Z zero + its own tool prompt: `top.nc`, `bottom.nc`, `align.nc`, `drills.nc`, `profile.nc`, `flatten.nc` | each changes the tool, so each needs its own surface |
 | Heightmap compensation | **not** a flag flip — see §3 | enabling it as-is panicked the board |
 
@@ -26,7 +26,7 @@ Written to be reviewed, not started. Nothing here is implemented.
       `job.total`, `job.file`.
 - [ ] `POST /api/job?path=...` — start; refuse unless `state_get() == IDLE`, homed,
       and the file exists; answer `409` with the reason otherwise.
-- [ ] `POST /api/job?action=pause` → feed hold (0x21); `...resume` → cycle start (0x7E);
+- [ ] `POST /api/job?action=pause` → feed hold (0x21); `...resume` → cycle start (0x7E) **for a plain pause**; during a tool change the stream is stalled in `await_toolchange_ack` and only `0xA3` releases it (see §2);
       `DELETE /api/job` → soft reset (0x18) and report the last line.
 - [ ] `/api/poll` gains `job` (name, line, total, state, last error).
 - [ ] UI Run/Drills/Profile/Flatten steps: progress bar, pause/resume/stop, and the
@@ -46,11 +46,21 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
 - [ ] Enable grblHAL parking (`settings.parking`) and `tool_change.mode = Manual`
       (`$341`), so `M6` parks, raises Z and enters `STATE_TOOL_CHANGE`.
 - [ ] UI: on `state == "Tool change"`, show a modal ("fit the isolation bit, then
-      press OK"); OK sends `0x7E`; Cancel stops and aborts the phase.
+      press OK"); OK sends **`0xA3`**; Cancel stops and aborts the phase.
 - [ ] The wizard's "Change bit" step before every phase: park → prompt → (optionally)
       probe Z → continue.
-- [ ] Verify what `0x7E` does in this build when the machine is parked (it resumes the
-      tool-change state, it does not start motion on its own).
+- [ ] **Resume byte: `0xA3`, not `0x7E`.** During a tool change `stream.c` swaps the
+      input handler to `await_toolchange_ack()`, which restores normal input only on
+      `CMD_TOOL_ACK` (`grbl.h:151`, `stream.c:175`, documented in `stream.h:314`). Cycle
+      start is deliberately inert there: `block_cycle_start = mode != SemiAutomatic`
+      (`tool_change.c:468`) guards both cycle-start paths (`tool_change.c:362`, `:387`).
+      An `M6` answered with `0x7E` therefore hangs forever, in a streamed job and from
+      the console alike.
+- [ ] `ToolChange_SemiAutomatic` is the one exception: `0x7E` is allowed and runs the
+      toolsetter probe (`execute_probe`). We do not have a toolsetter, so stay on
+      `Manual` and send `0xA3`.
+- [ ] Whatever the UI sends must be visible in the job log ("tool change ack 0xA3") so a
+      hang is diagnosable.
 
 **Acceptance:** M6 from the console parks and waits; the dialog appears; OK resumes and
 nothing moves until then; Cancel leaves the machine parked and idle.
@@ -68,12 +78,12 @@ The controller holds the pause; the browser holds nothing. So the dialog must be
   and `job`: the phase and file. Then the UI has one rule: *if `state == "Tool change"`
   and no dialog is open, open it.* No stored flag anywhere.
 - the dialog is then identical after a reload: phase, file, tool (from §"Where the tool
-  values…"), and the same buttons. Resuming sends `0x7E`; the state leaves
+  values…"), and the same buttons. Resuming sends `0xA3`; the state leaves
   `Tool change`, so a second tab's dialog disappears on its next poll by itself.
-- double-press guard: disable the OK button while the `0x7E` request is in flight and
+- double-press guard: disable the OK button while the `0xA3` request is in flight and
   ignore further presses until the state changes - the state, not a flag, is the guard.
 - every tab shows it; that is fine, since all of them reflect the same state. Only one
-  `0x7E` is needed and a second one is harmless (it asks the controller to continue an
+  `0xA3` is needed and a second one is harmless (it asks the controller to continue an
   already-continuing job), but the in-flight guard keeps it to one.
 - if nobody comes back, nothing burns: the machine is parked, `Tool change` holds the
   planner, and Cancel (or `0x18`) ends it. Worth stating in the dialog: "the machine
