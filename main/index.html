@@ -1684,6 +1684,7 @@ async function wizNext () {
     // run: the top side (or the only side); a double-sided board goes to the flip
     WIZ.step = (WIZ.hasBottom && !WIZ.flipped) ? 9 : 10;
   } else if (step === 9) {
+    if (!WIZ.hasBottom) { WIZ.step = 10; return; }   // nothing to flip on a single-sided board
     // flip confirmed: measure and run the second side before drilling and profiling
     WIZ.step = 7;
   } else if (step === 10) {
@@ -2795,8 +2796,12 @@ async function wizHmPaint () {
   const info = document.getElementById('wizhminfo');
   const live = document.getElementById('hmlive');
 
-  if (!hm || !hm.n || !hm.z) {
-    if (info) info.textContent = hm ? 'state: ' + hm.state : 'no map yet';
+  if (!hm || !hm.n || !hm.z || hm.count === 0) {
+    ctx.fillStyle = 'rgba(139,152,165,0.75)';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(hm ? 'state: ' + hm.state + ' - waiting for the first point…' : 'no map yet',
+                 18, 30);                       // pad is declared further down
+    if (info) info.textContent = hm ? 'state: ' + hm.state + ' · 0 points' : 'no map yet';
     if (live) live.textContent = '';
     return;
   }
@@ -2905,7 +2910,8 @@ function wizRender () {
   if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
 
   if (next) {
-    next.textContent = WIZ.step === 9 ? 'Start job' : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
+    next.textContent = WIZ.step === 8 ? 'Start job'
+                     : (WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →');
     next.disabled = wizNextBlocked();
   }
 }
@@ -3172,6 +3178,7 @@ function render() {
     WIZ.homedLatch = false;
 
   paintBoardMarkers();                 // live head on the XY step, no re-parse
+  if (document.getElementById('wizhm')) wizHmPaint();   // live surface map while probing
 
   if (parseRoute().name === 'wizard-pcb') {
     const ws = $('#wizstate');
