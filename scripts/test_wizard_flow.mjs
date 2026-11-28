@@ -268,7 +268,7 @@ check('console: split output shows the commands', (await page.evaluate(() => doc
 // ---- trace boundary -----------------------------------------------------
 await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
@@ -360,7 +360,7 @@ check('probe area: top side uses the top file', topBox && topBox.miny === -10 &&
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
 check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';
@@ -390,10 +390,10 @@ check('zero: a refused zero is retried until accepted',
   zeroed === true && (await page.evaluate(() => window.__zeroTries)) >= 2,
   'tries ' + await page.evaluate(() => window.__zeroTries));
 check('Continue on the XY step sets the zero itself',
-  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
+  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 4; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 5; }));
 
 // ---- XY step: board view with the WCS target and the head -----------------
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(1500);
 check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
 check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),
@@ -499,13 +499,15 @@ check('page 2 chip active', (await activeStep()) === '2 Home', await activeStep(
 check('page 2: no Skip', !(await footer()).skipShown);
 await page.click('#wiznext');
 
-check('page 3 is Zero XY', await waitHeading('Zero X and Y'), await heading());
-await page.click('#wiznext');                              // Continue applies the zero
-check('page 4 is Jog Z', await waitHeading('Jog Z near the surface'), await heading());
-check('page 4: Z jog buttons present', (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 2);
+check('page 3 is Change bit (top)', await waitHeading('Change bit - top side'), await heading());
+check('page 3: Continue is the "bit is fitted" confirmation', !(await footer()).nextDisabled);
 await page.click('#wiznext');
+check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
+await page.click('#wiznext');                              // Continue applies the zero
 
-check('page 5 is Probe Z', await waitHeading('Probe Z'), await heading());
+check('page 5 is Probe Z0', await waitHeading('Probe Z'), await heading());
+check('page 5: the jog pad lives in the probe card (no separate Jog page)',
+  (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 2);
 check('page 5: Continue disabled until the probe has run', (await footer()).nextDisabled);
 check('page 5: Probe Z button offered', await page.evaluate(() =>
   [...document.querySelectorAll('#wizbody button')].some(b => /Probe Z/.test(b.textContent))));
@@ -521,31 +523,37 @@ check('page 7 is Heightmap', await waitHeading('Probe the PCB surface'), await h
 check('page 7: Skip offered', (await footer()).skipShown);
 await page.click('#wizskip');
 
-check('page 8 is Run', await waitHeading('Run'), await heading());
-check('page 8: Continue available (run is a placeholder)', !(await footer()).nextDisabled);
+check('page 8 is Run top', await waitHeading('Run the top side'), await heading());
+check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
+await page.evaluate(() => { WIZ.done.run_top = true; wizRender(); });   // as if the job had finished
+check('page 8: Continue unlocks once the side has run', !(await footer()).nextDisabled);
 sent.length = 0;
-await page.click('#wiznext');                              // Run -> Flip
+await page.click('#wiznext');                              // Run top -> Alignment
 await page.waitForTimeout(600);
-check('page 9 is Flip', await waitHeading('Flip the board'), await heading());
-check('page 9: Continue blocked until the board is flipped', (await footer()).nextDisabled);
+check('page 9 is Alignment drills', await waitHeading('Alignment drills'), await heading());
+await page.click('#wiznext');                              // Alignment -> Flip
+await page.waitForTimeout(600);
+check('page 10 is Flip', await waitHeading('Flip the board'), await heading());
+check('page 10: Continue blocked until the board is flipped', (await footer()).nextDisabled);
 await page.click('#wizbody button.p');                     // "Board is flipped"
 await page.waitForTimeout(600);
-check('page 9: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
+check('page 10: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
 await page.evaluate(() => { WIZ.done.z = true; wizRender(); });   // re-zeroed on the flipped side
-check('page 9: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
+check('page 10: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
 await page.click('#wiznext');
-check('after the flip the wizard returns to the heightmap for side 2',
-  await waitHeading('Probe the PCB surface'), await heading());
+check('after the flip the next page changes the bit for the bottom side',
+  await waitHeading('Change bit - bottom side'), await heading());
 
 // -- walk back ------------------------------------------------------------
-// Run is the end: no Back there, only Cancel.
-await page.click('#wizback');                                // Heightmap (side 2) -> Flatten
+await page.evaluate(() => { WIZ.step = 7; wizRender(); });    // the heightmap page
+await page.waitForTimeout(400);
+await page.click('#wizback');
 await page.waitForTimeout(600);
 check('Back from the heightmap returns to Flatten', (await page.evaluate(() => WIZ.step)) === 6,
   'step ' + await page.evaluate(() => WIZ.step));
 await page.click('#wizback');
 await page.waitForTimeout(600);
-check('Back from Flatten returns to Probe Z', (await page.evaluate(() => WIZ.step)) === 5,
+check('Back from Flatten returns to Probe Z0', (await page.evaluate(() => WIZ.step)) === 5,
   'step ' + await page.evaluate(() => WIZ.step));
 
 // -- heightmap path: Continue probes the design area ----------------------
@@ -676,7 +684,7 @@ check('console: split output shows the commands', (await page.evaluate(() => doc
 // ---- trace boundary -----------------------------------------------------
 await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 3; wizRender(); });
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
@@ -768,7 +776,7 @@ check('probe area: top side uses the top file', topBox && topBox.miny === -10 &&
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
 check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 let msg = '';
@@ -798,10 +806,10 @@ check('zero: a refused zero is retried until accepted',
   zeroed === true && (await page.evaluate(() => window.__zeroTries)) >= 2,
   'tries ' + await page.evaluate(() => window.__zeroTries));
 check('Continue on the XY step sets the zero itself',
-  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 3; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 4; }));
+  await page.evaluate(async () => { WIZ.done.xy = false; WIZ.step = 4; wizRender(); await wizNext(); return WIZ.done.xy === true && WIZ.step === 5; }));
 
 // ---- XY step: board view with the WCS target and the head -----------------
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 3; wizRender(); });
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(1500);
 check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
 check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),

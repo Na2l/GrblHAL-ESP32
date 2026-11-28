@@ -1451,8 +1451,34 @@ async function machineSave () {
 // ---------------------------------------------------------------------------
 // PCB wizard: steps with Back / Skip / Continue- Next / Cancel
 // ---------------------------------------------------------------------------
-const PCB_STEPS = ['Project', 'Home', 'Zero XY', 'Jog Z', 'Probe Z', 'Flatten', 'Heightmap',
-                   'Run', 'Flip', 'Drills', 'Profile'];
+// Canonical page order (docs/TODO.md section 4). Keyed, not indexed: the labels
+// repeat ("Change bit" twice, "Run" twice), so a label can never identify a page.
+// A single-sided project drops the four bottom-side pages.
+function wizPages () {
+  const pages = [
+    { key: 'project',   label: 'Project' },
+    { key: 'home',      label: 'Home' },
+    { key: 'changebit', label: 'Change bit (top)', bit: 'top' },
+    { key: 'wcs',       label: 'Set WCS' },
+    { key: 'probez',    label: 'Probe Z0' },
+    { key: 'flatten',   label: 'Flatten',   optional: true },
+    { key: 'heightmap', label: 'Heightmap', optional: true },
+    { key: 'run_top',   label: 'Run top', run: 'top' }
+  ];
+  if (WIZ.hasBottom) pages.push(
+    { key: 'align',      label: 'Alignment drills' },
+    { key: 'flip',       label: 'Flip' },
+    { key: 'changebit',  label: 'Change bit (bottom)', bit: 'bottom' },
+    { key: 'run_bottom', label: 'Run bottom', run: 'bottom' });
+  pages.push(
+    { key: 'drills',  label: 'Drills' },
+    { key: 'profile', label: 'Profile' },
+    { key: 'done',    label: 'Done' });
+  return pages;
+}
+
+function wizPage () { return wizPages()[WIZ.step - 1] || { key: 'done' }; }
+function wizKey ()  { return wizPage().key; }
 let WIZ = { step: 1, project: null, skipped: {}, done: {}, hmPoll: null };
 
 function wizReset () {
@@ -1472,8 +1498,8 @@ function wizBack () { if (WIZ.step > 1) { WIZ.step--; wizRender(); } }
 
 function wizSkip () {
   if (!wizCanSkip()) return;
-  WIZ.skipped[WIZ.step] = true;
-  WIZ.step = Math.min(PCB_STEPS.length, WIZ.step + 1);
+  WIZ.skipped[wizKey()] = true;             // keyed: flatten / heightmap only
+  WIZ.step = Math.min(wizPages().length, WIZ.step + 1);
   wizRender();
 }
 
@@ -1618,7 +1644,7 @@ async function wcsGo () {
   }
 }
 
-function wizCanSkip () { return WIZ.step === 6 || WIZ.step === 7; }   // flatten and heightmap are optional
+function wizCanSkip () { return !!wizPage().optional; }   // flatten and heightmap
 
 // Which axes must be homed before the wizard continues past the Home step.
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
@@ -1631,81 +1657,109 @@ function wizHomed () {
 }
 
 function wizNextBlocked () {
-  if (WIZ.step === 1) return !WIZ.project;
-  if (WIZ.step === 2) return !wizHomed();          // real homing, not the click
-  if (WIZ.step === 5) return !WIZ.done.z;          // the probe must have zeroed Z
-  if (WIZ.step === 9) {                            // flip: only for double sided
-    if (!WIZ.hasBottom) return false;
-    return !WIZ.flipped || !WIZ.done.z;            // must be flipped and re-zeroed
+  switch (wizKey()) {
+    case 'project': return !WIZ.project;
+    case 'home':    return !wizHomed();            // real homing, not the click
+    case 'probez':  return !WIZ.done.z;            // the probe must have zeroed Z
+    case 'run_top':    return !WIZ.done.run_top;   // the side has to actually run
+    case 'run_bottom': return !WIZ.done.run_bottom;
+    case 'flip':    return !WIZ.flipped || !WIZ.done.z;   // flipped and re-zeroed
+    case 'done':    return false;
+    default:        return false;
   }
-  if (WIZ.step === 8) return false;                 // run (streaming is P2)
-  if (WIZ.step === 10 || WIZ.step === 11) return false;  // drills / profile
-  return false;
 }
 
 async function wizNext () {
-  const step = WIZ.step;
+  switch (wizKey()) {
+    case 'project':
+      if (!WIZ.project) return;
+      WIZ.step++;
+      break;
 
-  if (step === 1) {
-    if (!WIZ.project) return;
-    WIZ.step = 2;
-  } else if (step === 3 && !WIZ.done.xy) {
-    // Continuing *is* the confirmation: zero X/Y at the current position.
-    if (!(await wizZero('xy'))) return;    // refused: stay here, the page says why
-    WIZ.step = 4;
-  } else if (step === 5 && !WIZ.done.z) {
-    // Continuing is the confirmation here too: probe, zero, lift, then advance.
-    if (!(await wizProbeZ())) return;
-    if (typeof (WIZ.wosZ ?? S.mz) === 'number')
-      await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
-    WIZ.step = 6;
-  } else if (step >= 2 && step <= 6) {
-    if (step === 3 && WIZ.done.xy && typeof S.mx === 'number')
-      await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
-    if (step === 5 && WIZ.done.z && typeof (WIZ.wosZ ?? S.mz) === 'number')
-      await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
-    WIZ.step++;                        // home, zero XY, jog Z, probe, flatten
-  } else if (step === 7) {
-    if (WIZ.skipped[7]) { WIZ.step = 8; wizRender(); return; }
-    const hm = await api('/api/heightmap');
-    if (hm.state === 'ready') { WIZ.step = WIZ.hasBottom ? 8 : 9; wizRender(); return; }
-    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
-    let query = '/api/heightmap?action=probe';
-    if (box) {
-      // Move to the centre of the copper area ourselves - no need to ask the
-      // operator to jog there. Z is already 5 mm up from the probe step; only
-      // lift if it is lower.
-      if (S.z < 2) {
-        if (!(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
-      }
-      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
-        alert('Could not move to the centre of the design.');
-        return;
-      }
-      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
-    }
-    const r = await api(query, {method:'POST'});
-    if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
-    setBusy($('#wiznext'), true, 'Probing...');
-    wizWatchHeightmap();
-    return;                       // wizRender() would clear the poll timer below
-  } else if (step === 8) {
-    WIZ.step = 9;                      // flip confirmed: run the bottom side
-  } else if (step === 8) {
-    // run: the top side (or the only side); a double-sided board goes to the flip
-    WIZ.step = (WIZ.hasBottom && !WIZ.flipped) ? 9 : 10;
-  } else if (step === 9) {
-    if (!WIZ.hasBottom) { WIZ.step = 10; return; }   // nothing to flip on a single-sided board
-    // flip confirmed: measure and run the second side before drilling and profiling
-    WIZ.step = 7;
-  } else if (step === 10) {
-    WIZ.step = 11;
-  } else if (step === 11) {
-    alert('Job complete. The PCB wizard has nothing left to do.');
-    return;
+    case 'changebit':
+      // Continuing is the confirmation: the operator says the bit is fitted.
+      if (wizPage().bit === 'bottom') WIZ.done.bitBottom = true;
+      else WIZ.done.bitTop = true;
+      WIZ.step++;
+      break;
+
+    case 'wcs':
+      // Continuing *is* the confirmation: zero X/Y where the head is.
+      if (!(await wizZero('xy'))) return;
+      if (typeof S.mx === 'number')
+        await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
+      WIZ.step++;
+      break;
+
+    case 'probez':
+      if (!WIZ.done.z && !(await wizProbeZ())) return;
+      if (typeof (WIZ.wosZ ?? S.mz) === 'number')
+        await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
+      WIZ.step++;
+      break;
+
+    case 'heightmap':
+      if (!(await wizProbeHeightmap())) return;     // it started a background probe
+      WIZ.step++;
+      break;
+
+    case 'flip':
+      if (!WIZ.flipped || !WIZ.done.z) return;      // the gate says so
+      WIZ.step++;
+      break;
+
+    case 'done':
+      wizFinish();
+      return;
+
+    default:
+      WIZ.step++;
   }
 
   wizRender();
+}
+
+// Probe the grid over the copper area. false = a probe run was started and the
+// page must wait for it (the poll repaints when it finishes).
+async function wizProbeHeightmap () {
+  if (WIZ.skipped.heightmap) return true;
+
+  const hm = await api('/api/heightmap');
+  if (hm.state === 'ready') return true;
+
+  const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
+  let query = '/api/heightmap?action=probe';
+
+  if (box) {
+    // Move to the centre of the copper ourselves - the operator should not have to
+    // jog there. Z is 5 mm up from the probe step; only lift if it is lower.
+    if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) {
+      alert('Could not raise Z safely.');
+      return true;
+    }
+    if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
+      alert('Could not move to the centre of the design.');
+      return true;
+    }
+    query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+  }
+
+  const r = await api(query, {method:'POST'});
+  if (!r.ok) {
+    alert('Cannot start probing: ' + (r.msg || 'machine not idle?'));
+    return true;
+  }
+
+  setBusy($('#wiznext'), true, 'Probing...');
+  wizWatchHeightmap();
+
+  return false;
+}
+
+// End of the wizard: nothing is left running and the next start begins clean.
+function wizFinish () {
+  wizReset();
+  go('welcome');
 }
 
 function wizWatchHeightmap () {
@@ -1746,6 +1800,7 @@ async function wizStep1 () {
       const rf = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
       files = rf.files.filter(f => !f.d).map(f => f.n);
       WIZ.hasBottom = files.some(n => /^bottom\b/i.test(n));
+      WIZ.hasAlign = files.some(n => /^align\b/i.test(n));
     } catch (e) {}
     if (WIZ.step !== 1) return;
   }
@@ -2670,26 +2725,22 @@ function wizXYStep () {
   wizXYPreview();
 }
 
-function wizJogZStep () {
-  $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Jog Z near the surface', false,
-    'Move the tool down until it is a few millimetres above the copper. Do not touch the board yet - ' +
-    'the next step probes it slowly.', haltHTML())
-    + jogTemplateHTML('wizz', 'z');
-  bindJogTemplate('wizz');
-}
-
+// Jog is a component, not a page (docs/TODO.md section 4): the pad lives inside the
+// probe card, so "move down to the copper" and "probe it" are one thought.
 function wizProbeStep () {
-  $('#wizbody').innerHTML = wizStepCard('Probe Z', WIZ.done.z,
-    'Press <b>Probe Z</b> (or just Continue): the machine moves down slowly until the probe touches, Z is zeroed there ' +
-    'and the tool is lifted 5 mm clear.',
+  $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Probe Z', WIZ.done.z,
+    'Jog down to a few millimetres above the copper, then press <b>Probe Z</b> (or just Continue): the machine ' +
+    'moves down slowly until the probe touches, Z is zeroed there and the tool is lifted 5 mm clear.',
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z</button>
      <button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
+    `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}${haltHTML()}</div>` +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
         <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
         <div class="joggrp"><span class="muted">feed</span><input id="wizprobe-feed" value="50" size="4"><span class="muted">mm/min</span></div>
       </div>
       <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>`;
+  bindJogTemplate('wizz');
 }
 
 // Probe, zero and lift. Resolves true when Z was zeroed.
@@ -2770,7 +2821,7 @@ function wizWaitState (wanted, timeout) {
 }
 
 function wizFlattenStep () {
-  const skipped = WIZ.skipped[6]
+  const skipped = WIZ.skipped.flatten
     ? '<div class="small" style="color:var(--warn)">Skipped - the board is assumed flat.</div>' : '';
   $('#wizbody').innerHTML = `
    <div class="card"><h3>Flatten the spoil board (optional)</h3>
@@ -2781,7 +2832,7 @@ function wizFlattenStep () {
 }
 
 function wizHeightmapStep () {
-  const skipped = WIZ.skipped[7] ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
+  const skipped = WIZ.skipped.heightmap ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
   $('#wizbody').innerHTML = wizStepCard('Probe the PCB surface?', false,
     'Install the Z endmill and connect the probe clip. The grid is placed automatically over the copper ' +
     'area of this project, centred on the design - the head is moved there for you when you continue.',
@@ -2928,11 +2979,22 @@ function jobCardHTML (path) {
     <div class="small muted" id="jobmsg"></div></div>`;
 }
 
+let JOB_PREV_STATE = 'idle';
+
 function jobUpdate () {
   const j = S.job;
   if (!j || !$('#jobcard')) return;
   const st = j.state || 'idle';
   const busy = st === 'running' || st === 'paused';
+
+  // The Run page is only satisfied by a job that actually ran: pressing Continue
+  // there must not skip the cut (docs/TODO.md section 4).
+  if ((JOB_PREV_STATE === 'running' || JOB_PREV_STATE === 'paused') && !busy) {
+    if (wizKey() === 'run_bottom') WIZ.done.run_bottom = true;
+    else if (wizKey() === 'run_top') WIZ.done.run_top = true;
+    wizRender();                    // the page is satisfied: enable Continue
+  }
+  JOB_PREV_STATE = st;
   const set = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
   set('#jobstate', st);
   set('#jobline', j.line || 0);
@@ -2987,13 +3049,67 @@ async function jobStopClick () {
   if (r && r.job) { S.job = r.job; jobUpdate(); }
 }
 
-function wizRunStep () {
-  const path = `/${WIZ.project}/top.nc`;
-  $('#wizbody').innerHTML = wizStepCard('Run', false,
+function wizRunStep (side) {
+  const top = side !== 'bottom';
+  const path = `/${WIZ.project}/${top ? 'top' : 'bottom'}.nc`;
+  $('#wizbody').innerHTML = wizStepCard(top ? 'Run the top side' : 'Run the bottom side', false,
     'The controller streams the file from the card. Pause holds the machine where it is, Resume continues, ' +
     'Stop ends the job and leaves it Idle. Nothing moves until you press Start.',
     '') + jobCardHTML(path);
   jobUpdate();
+}
+
+// One component, two pages (docs/TODO.md section 4). Deliberately narrow: lift Z and
+// prompt - it does not jog to the copper, that is the probe page's business.
+function wizChangeBitStep (bit) {
+  const top = bit !== 'bottom';
+  const file = `/${WIZ.project}/${top ? 'top' : 'bottom'}.nc`;
+  const done = top ? WIZ.done.bitTop : WIZ.done.bitBottom;
+
+  $('#wizbody').innerHTML = wizStepCard(top ? 'Change bit - top side' : 'Change bit - bottom side', !!done,
+    `Fit the ${top ? 'isolation' : 'bottom-side'} bit, then press Continue. The machine does not move on this ` +
+    `page; if the head is low, lift it first. File: <code>${file}</code>.`,
+    `<button data-need-idle onclick="wizLiftZ(5)" title="Raise Z 5 mm so the bit can be changed">${ico('zdown')}Lift Z 5 mm</button>`) +
+    `<div class="card"><h3>Which bit</h3>
+      <div class="small">The diameter comes from the file header (<code>(TOOL DIAMETER: ...)</code>) - the
+       controller never measures a bit, and this page cannot check that the right one is fitted. If the header
+       has no diameter, the CAM did not record it: check the job before running it.</div></div>`;
+}
+
+// Alignment drills: two holes through the registration pattern so the flipped board
+// lands on the same pins. Runs align.nc only when the project has one.
+function wizAlignmentStep () {
+  const path = `/${WIZ.project}/align.nc`;
+
+  if (!WIZ.hasAlign) {
+    $('#wizbody').innerHTML = wizStepCard('Alignment drills', false,
+      `This project has no <code>align.nc</code>, so there are no registration holes to drill. ` +
+      'Flip the board onto the same corner and continue.', '');
+    return;
+  }
+
+  $('#wizbody').innerHTML = wizStepCard('Alignment drills', false,
+    'Two drills through the registration holes, so the flipped board sits on the same pins. ' +
+    'Fit the drill, probe Z0 on the copper, then run it.', '') + jobCardHTML(path);
+  jobUpdate();
+}
+
+function wizDoneStep () {
+  const ok = (S.end_line || 0) > 0 && !S.last_error;
+
+  $('#wizbody').innerHTML = wizStepCard('PCB JOB finished', ok,
+    ok ? 'Both sides are cut and the machine is idle and parked. Finish clears the session; the machine stays put.'
+       : 'No job has run in this session yet - Finish closes the wizard without changing anything.',
+    `<button class="p" onclick="wizFinish()">${ico('play')}Finish</button>`);
+  wizSignal();
+}
+
+// The board has no LCD: the end of a job is a tune, once (section 5).
+let WIZ_SIGNALLED = false;
+function wizSignal () {
+  if (WIZ_SIGNALLED || !(S.end_line || 0) || S.last_error) return;
+  WIZ_SIGNALLED = true;
+  cmdLine('M300 S1046 P200').then(() => cmdLine('M300 S1568 P260')).catch(() => {});
 }
 
 function wizHome () { cmdLine('$H'); wizRender(); }
@@ -3021,41 +3137,52 @@ async function wizZero (axis, lift) {
 
 function wizRender () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
+
+  const pages = wizPages();
+  if (WIZ.step > pages.length) WIZ.step = pages.length;
+  const page = wizPage();
+
   const st = $('#wizsteps');
   if (st) {
     st.innerHTML = '';
-    PCB_STEPS.forEach((t, i) => {
+    pages.forEach((pg, i) => {
       const d = document.createElement('div');
-      d.textContent = (i + 1) + ' ' + t;
+      d.textContent = (i + 1) + ' ' + pg.label;        // labels repeat: number them
       if (i + 1 < WIZ.step) d.className = 'done';
       if (i + 1 === WIZ.step) d.className = 'on';
       if (i + 1 < WIZ.step) d.onclick = () => { WIZ.step = i + 1; wizRender(); };
       st.appendChild(d);
     });
   }
-  if (WIZ.step === 1) wizStep1();
-  else if (WIZ.step === 2) wizHomeStep();
-  else if (WIZ.step === 3) wizXYStep();
-  else if (WIZ.step === 4) wizJogZStep();
-  else if (WIZ.step === 5) wizProbeStep();
-  else if (WIZ.step === 6) wizFlattenStep();
-  else if (WIZ.step === 7) wizHeightmapStep();
-  else if (WIZ.step === 8) wizRunStep();
-  else if (WIZ.step === 9) wizFlipStep();
-  else wizPhaseStep(WIZ.step === 10 ? 'Drilling' : 'Profile');
+
+  switch (page.key) {
+    case 'project':   wizStep1(); break;
+    case 'home':      wizHomeStep(); break;
+    case 'changebit': wizChangeBitStep(page.bit); break;
+    case 'wcs':       wizXYStep(); break;
+    case 'probez':    wizProbeStep(); break;
+    case 'flatten':   wizFlattenStep(); break;
+    case 'heightmap': wizHeightmapStep(); break;
+    case 'run_top':
+    case 'run_bottom': wizRunStep(page.run); break;
+    case 'align':     wizAlignmentStep(); break;
+    case 'flip':      wizFlipStep(); break;
+    case 'drills':    wizPhaseStep('Drilling'); break;
+    case 'profile':   wizPhaseStep('Profile'); break;
+    default:          wizDoneStep();
+  }
 
   const back = $('#wizback'), skip = $('#wizskip'), next = $('#wiznext');
-  // Run is the end of the line: there is no going back from it, and once the job is
-  // running the only thing left to do is cancel it.
+  // A running job hides everything but Cancel: there is nothing to navigate to.
   const running = S.state === 'Run';
   if (back) { back.disabled = WIZ.step === 1; back.style.display = running ? 'none' : ''; }
   if (skip) skip.style.display = running ? 'none' : (wizCanSkip() ? '' : 'none');
   if (next) next.style.display = running ? 'none' : '';
   const act = document.getElementById('wizaction');
-  if (act) act.style.display = (WIZ.step === 3 || WIZ.step === 8) ? '' : 'none';
+  if (act) act.style.display = (page.key === 'wcs' || page.run) ? '' : 'none';
 
   if (next) {
-    next.textContent = WIZ.step === 7 && !WIZ.skipped[7] ? 'Probe →' : 'Continue →';
+    next.textContent = page.key === 'heightmap' && !WIZ.skipped.heightmap ? 'Probe →' : 'Continue →';
     next.disabled = wizNextBlocked();
   }
 }

@@ -393,14 +393,22 @@ Notes:
 
   with **pages 9-12 dropped** when there is no `bottom.nc` (Project → Home → Change bit →
   Set WCS → Probe Z0 → Flatten → Heightmap → Run → Drills → Profile → Done).
+
+**Implemented 2026-11-28**: `wizPages()` builds that list and drops 9-12 for a
+single-sided project; every page is dispatched, skipped and gated by **key**, so the
+repeated labels cannot confuse it. Jog Z is gone as a page - the jog pad lives inside
+Probe Z0. A Run page cannot be passed by pressing Continue: that side must actually have
+run (`WIZ.done.run_top` / `run_bottom`, set when a job ends on that page). Walkthrough
+updated to the new order: 104/104.
 - because the labels repeat (`Change bit` twice, `Run` twice), the code must key pages by
   **index**, not label, and the chips should disambiguate for the operator: `Change bit
   (top)` / `Change bit (bottom)`, `Run top` / `Run bottom`.
 
 ## 5. Done page
 
-- [ ] Wait for Idle, retract and park, show "PCB JOB finished", signal (buzzer tune —
-      there is no LCD on this board), and return to Welcome.
+- [x] Wait for Idle, retract and park (the runner's park sequence, section 1), show
+      "PCB JOB finished", signal with an M300 tune (there is no LCD on this board), and
+      Finish returns to Welcome and resets the wizard state.
 
 ---
 
