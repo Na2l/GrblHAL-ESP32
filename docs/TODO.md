@@ -398,6 +398,13 @@ Notes:
   with **pages 9-12 dropped** when there is no `bottom.nc` (Project → Home → Change bit →
   Set WCS → Probe Z0 → Flatten → Heightmap → Run → Drills → Profile → Done).
 
+The Heightmap page now does the whole centre sequence itself: raise Z, move to the
+design centre, **probe there and make that touch Z0**, then walk the grid - the corner
+zero is not carried over silently. It waits for the move to finish before starting the
+probe (the controller refuses probes while moving, which is why the probe used to be
+skipped silently), polls the map every 800 ms while it walks, and the Run page keeps the
+surface map on screen while the job runs.
+
 **Implemented 2026-11-28**: `wizPages()` builds that list and drops 9-12 for a
 single-sided project; every page is dispatched, skipped and gated by **key**, so the
 repeated labels cannot confuse it. Jog Z is gone as a page - the jog pad lives inside

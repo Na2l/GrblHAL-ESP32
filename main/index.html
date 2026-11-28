@@ -1721,32 +1721,61 @@ async function wizNext () {
   wizRender();
 }
 
-// Probe the grid over the copper area. false = a probe run was started and the
-// page must wait for it (the poll repaints when it finishes).
+// Probe over the copper area: move there at a safe Z, probe the centre and make
+// that touch Z0, then walk the grid. false = a probe is running and the page must
+// wait for it (the poll repaints); a refusal keeps the page and says why.
 async function wizProbeHeightmap () {
   if (WIZ.skipped.heightmap) return true;
 
-  const hm = await api('/api/heightmap');
-  if (hm.state === 'ready') return true;
+  let hm = null;
+  try { hm = await api('/api/heightmap'); } catch (e) {}
+  if (hm && hm.state === 'ready') return true;
+
+  if (S.state === 'Alarm') {
+    alert('The controller is in Alarm. Unlock first, then probe.');
+    return true;
+  }
 
   const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
-  let query = '/api/heightmap?action=probe';
 
   if (box) {
-    // Move to the centre of the copper ourselves - the operator should not have to
-    // jog there. Z is 5 mm up from the probe step; only lift if it is lower.
+    // Z first, then XY: never travel across the work at an unknown height.
     if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) {
-      alert('Could not raise Z safely.');
+      alert('Could not raise Z safely - nothing was probed.');
       return true;
     }
     if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
-      alert('Could not move to the centre of the design.');
+      alert('Could not move to the centre of the design - nothing was probed.');
       return true;
     }
-    query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+    // The probe is refused unless the machine is idle: wait for the move to end
+    // instead of firing the probe into the middle of it.
+    const st = await wizWaitState(['Idle', 'Alarm'], 30000);
+    if (st === 'Alarm') {
+      alert('The machine alarmed while moving to the centre - nothing was probed.');
+      return true;
+    }
+    if (st !== 'Idle') {
+      alert('The machine did not settle (state: ' + st + ') - nothing was probed.');
+      return true;
+    }
   }
 
-  const r = await api(query, {method:'POST'});
+  // The surface the map is measured from is Z0 at the centre: probe it here, so
+  // the operator does not have to guess whether the corner zero still applies.
+  if (!WIZ.done.z) {
+    if (!(await wizProbeZ())) {
+      alert('The centre probe did not find contact - Z0 is unchanged and the grid was not started.');
+      return true;
+    }
+    await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
+  }
+
+  const size = box ? box.size.toFixed(1) : null;
+  const query = '/api/heightmap?action=probe' +
+    (box ? `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${size}` : '');
+
+  const r = await api(query, { method: 'POST' });
   if (!r.ok) {
     alert('Cannot start probing: ' + (r.msg || 'machine not idle?'));
     return true;
@@ -1857,6 +1886,9 @@ function wizWatchHeightmap () {
     try {
       const hm = await api('/api/heightmap');
       wizHmPaint();                                  // repaint in place, never rewrite #wizbody
+      wizHmPaint('runhm', 'runhminfo', 'runhmlive');
+      const el = $('#hmstate');
+      if (el) el.innerHTML = '<b>' + hm.state + '</b>' + (hm.n ? ' · ' + (hm.count || 0) + '/' + (hm.n * hm.n) : '');
       if (hm.state === 'ready' || hm.state === 'invalid') {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
         setBusy($('#wiznext'), false);
@@ -1869,7 +1901,7 @@ function wizWatchHeightmap () {
         }
       }
     } catch (e) {}
-  }, 2000);
+  }, 800);                                            // live while the probe walks the grid
 }
 
 
@@ -2990,8 +3022,8 @@ async function wizConfirmFlip () {
 
 // Live surface map: one cell per grid point, filled as the probe reaches it.
 // Colour is the deviation from the mean of the points probed so far.
-async function wizHmPaint () {
-  const c = document.getElementById('wizhm');
+async function wizHmPaint (canvasId, infoId, liveId) {
+  const c = document.getElementById(canvasId || 'wizhm');
   if (!c) return;
   const ctx = c.getContext('2d');
   const W = c.width, H = c.height;
@@ -3003,8 +3035,8 @@ async function wizHmPaint () {
   const sig = hm ? (hm.state + '|' + hm.count + '|' + hm.n) : 'none';
   if (c.__sig === sig) return;                 // nothing new: do not repaint (no blinking)
   c.__sig = sig;
-  const info = document.getElementById('wizhminfo');
-  const live = document.getElementById('hmlive');
+  const info = document.getElementById(infoId || 'wizhminfo');
+  const live = document.getElementById(liveId || 'hmlive');
 
   if (!hm || !hm.n || !hm.z || hm.count === 0) {
     ctx.fillStyle = 'rgba(139,152,165,0.75)';
@@ -3143,8 +3175,14 @@ function wizRunStep (side) {
   $('#wizbody').innerHTML = wizStepCard(top ? 'Run the top side' : 'Run the bottom side', false,
     'The controller streams the file from the card. Pause holds the machine where it is, Resume continues, ' +
     'Stop ends the job and leaves it Idle. Nothing moves until you press Start.',
-    '') + jobCardHTML(path);
+    '') + jobCardHTML(path) +
+    // The probed surface stays on screen while the job runs: it is the one thing the
+    // operator wants to glance at when a cut looks wrong.
+    `<div class="card"><h3>Surface map <span class="small muted" id="runhmlive"></span></h3>
+      <canvas id="runhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+      <div class="small muted" id="runhminfo" style="margin-top:6px"></div></div>`;
   jobUpdate();
+  wizHmPaint('runhm', 'runhminfo', 'runhmlive');
 }
 
 // One component, two pages (docs/TODO.md section 4). Deliberately narrow: it lifts Z

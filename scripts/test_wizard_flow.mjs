@@ -549,6 +549,8 @@ await page.click('#wizskip');
 
 check('page 8 is Run top', await waitHeading('Run the top side'), await heading());
 check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
+check('page 8: the probed surface stays on screen while the job runs',
+  await page.evaluate(() => !!document.getElementById('runhm')));
 await page.evaluate(() => { WIZ.done.run_top = true; wizRender(); });   // as if the job had finished
 check('page 8: Continue unlocks once the side has run', !(await footer()).nextDisabled);
 sent.length = 0;
