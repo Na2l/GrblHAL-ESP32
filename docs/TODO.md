@@ -1,5 +1,41 @@
 # TODO — PCB job runner and the missing machine side
 
+## Design rules (non-negotiable, apply to every item below)
+
+**Keep one design language.** The UI has an established shape - cards, `h3` headers,
+the shared footer (`Cancel` / `Skip` / `Back` / action), the same CSS tokens, the same
+"small muted" hints, the same canvas painters. New pages and dialogs reuse it; no new
+ad-hoc styles, no second way to do the same thing.
+
+**Use templates for UI.** Every page is a template function plus a render function, the
+way the existing steps are (`tpl-*`, `wizXxxStep()`, `paintLayers()`,
+`browserMarkup()`). No HTML built inside event handlers, no duplicated markup between
+the wizard and the Files page - share the function instead. A canvas painter is a pure
+function of its data: feed it a state object, do not read globals inside it.
+
+**Keep it clean.** No dead buttons (the `Start job` lesson: a button that does not do
+what it says is a bug), no duplicated blocks (the trace code was pasted twice once
+already), no commented-out code left behind, no magic numbers without a named constant
+and a comment. Labels must tell the truth: if it says "Change bit", the bit changes.
+
+**Review the code you generate before claiming anything.**
+- read the diff you just wrote - every line, as if reviewing someone else's patch;
+- run the host checks (`tests/run_host_tests.sh`) and the UI walkthrough
+  (`scripts/test_wizard_flow.mjs`, 100+ checks) - they exist to be run *before* the
+  firmware is flashed, not after a bug report;
+- grep for the failure modes already seen: identifiers deleted but still referenced
+  (`k is not defined`), work/machine frames mixed, values read from a stale parser cache,
+  API fields produced but never consumed;
+- firmware: work vs machine coordinates stated in the comment, units in the name,
+  bounded moves, fail closed on an invalid map or unknown tool;
+- never write "fixed" without saying what was verified and how (console line, log line,
+  test name). If it was not verified on the machine, say so.
+
+**Keep the documents current.** When behaviour changes, the page order, the flow and this
+document change in the same commit.
+
+---
+
 Status snapshot (2026-11-28). The wizard's *preparation* half is real (home, zero XY,
 probe Z, heightmap probe + live map). The *job* half is not: nothing streams a file,
 there is no tool-change/park, and the heightmap is not applied to motion.
