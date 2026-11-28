@@ -55,6 +55,44 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
 **Acceptance:** M6 from the console parks and waits; the dialog appears; OK resumes and
 nothing moves until then; Cancel leaves the machine parked and idle.
 
+### Where the tool values in the dialog come from
+
+The controller cannot measure the bit, so the dialog is a **prompt for the operator,
+not a check**. Mix three sources, each labelled, and never invent a diameter:
+
+| value | source | present today |
+|---|---|---|
+| phase (top / bottom / drills / profile / flatten) | wizard step | — |
+| file to stream | the project folder on the card | ✅ |
+| tool diameter, copper + profile | the file's header comment `(TOOL DIAMETER: … mm)` — what the CAM assumed | ✅ in `top.nc` / `profile.nc` |
+| tool diameter, drilling | the **tool table / Excellon**, not the `T` word; `drills.nc` carries `T1/T2/T3` and changes tool mid-file | numbers exist in the file, table lookup not wired |
+| spindle, feeds, depth of cut | the file header (`Feedrate_XY`, `Z_Cut`, `Feedrate rapids`) | ✅ |
+| tool offsets / radius | grblHAL tool table (`tool_data_t`: `radius`, `front_angle`, `back_angle`; `tool_table_entry_t` has a `name`) | exists in the core, unused by us |
+| whether the right bit is fitted | **nobody** — that is why the flow stops and waits | — |
+
+Shape of the message, copper phase and drilling respectively:
+
+```
+Phase: top side
+File : /relay4_1o/top.nc
+Tool : Ø0.1536 mm   (from the file header)
+       spindle 10000 rpm · Z-cut -0.10 mm · Z0 at the surface
+[Park and fit this bit]  [Probe Z]  [Cancel]
+
+Phase: drilling · tool T1 of 3
+Tool : Ø0.8 mm      (from the tool table, not the T word)
+[Fit the 0.8 mm drill]  [Probe Z]  [Skip tool]
+```
+
+Rules:
+
+- if the file has no `T` word (copper, profile) show the header comment and mark it
+  *assumed* — it is not a machine value;
+- if the file has `T` words (drills) look the diameter up in the tool table, and if the
+  table has no entry say so instead of guessing from `T1`;
+- never block the phase on a diameter mismatch — only an explicit operator OK releases
+  the tool-change state.
+
 ---
 
 ## 3. Heightmap compensation (currently decorative)
