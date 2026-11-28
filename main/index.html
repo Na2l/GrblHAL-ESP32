@@ -1703,17 +1703,22 @@ function wizWatchHeightmap () {
   WIZ.hmPoll = setInterval(async () => {
     try {
       const hm = await api('/api/heightmap');
-      const b = $('#wizbody');
-      if (b) b.innerHTML = `<div class="card"><h3>Heightmap</h3><div class="small">Probing… state: <b>${hm.state}</b></div></div>`;
+      wizHmPaint();                                  // repaint in place, never rewrite #wizbody
       if (hm.state === 'ready' || hm.state === 'invalid') {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
         setBusy($('#wiznext'), false);
-        if (hm.state === 'ready') WIZ.step = 8;      // a good map: continue to Flip
-        wizRender();
+        const b = $('#wiznext');
+        if (b) {
+          b.disabled = false;
+          b.textContent = hm.state === 'ready'
+            ? (WIZ.hasBottom ? 'Run the top side →' : 'Run the job →')
+            : 'Continue →';
+        }
       }
     } catch (e) {}
   }, 2000);
 }
+
 
 async function wizStep1 () {
   const b = $('#wizbody');
