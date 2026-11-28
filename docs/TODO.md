@@ -159,6 +159,19 @@ was written.
 **Acceptance:** a 200-line test file runs to the end unattended; pause holds within a
 block; stop ends in Idle without an alarm; the line counter matches the file.
 
+**Measured on the machine 2026-11-28** with `top_air.nc` (the real 11 911-line job with
+every Z lifted 2.5 mm and the spindle lines removed): the job streamed, `line` advanced,
+Pause -> `Hold` at line 142, Resume -> `Run`, Stop -> **Idle, no alarm**. Two bugs were
+found and fixed on the way, both of which had driven the head into the Y switch:
+
+- the **post-job park** built its target from the parser's cached work offsets
+  (`gc_get_offset()`), which read **0** once a program had ended - so the line became
+  `G53 G0 X0 Y0` and drove to machine zero. It now reads the configured `G30` from settings
+  and does nothing when no park position is stored: `PARK 4: G53G0X-210.000Y-118.000`.
+- **Stop** reset the controller while the planner was still decelerating, which leaves it in
+  `Alarm 3` (abort during cycle). It now sends a feed hold and waits until the axes stop
+  moving before resetting.
+
 ---
 
 ## 2. Park position and tool change

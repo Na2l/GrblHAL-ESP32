@@ -177,14 +177,28 @@ static void ui_park_tick (void)
                 // Contains, not equals: homed is a mask of every axis (X, Y and Z here),
                 // so comparing it to X|Y cancelled the move on a fully homed machine.
                 uint8_t need = (uint8_t)(((uint8_t)1 << X_AXIS) | ((uint8_t)1 << Y_AXIS));
+                coord_system_data_t g30;
+
                 if((sys.homed.mask & need) != need) {
                     report_message("PARK: X/Y not homed, staying retracted", Message_Warning);
                     ui_park_step = 0;
                     return;
                 }
+
+                // The park target is the CONFIGURED G30 position read from settings - never
+                // the parser's cached work offsets. Those read 0 once a program has ended or
+                // the controller was reset, which turned this line into "G53 G0 X0 Y0": a
+                // drive to machine zero, into the X/Y limit switches.
+                if(!settings_read_coord_data(CoordinateSystem_G30, &g30) ||
+                   (fabsf(g30.coord.values[X_AXIS]) < 0.001f && fabsf(g30.coord.values[Y_AXIS]) < 0.001f)) {
+                    report_message("PARK: no G30 park position configured, staying retracted", Message_Info);
+                    ui_park_step = 0;
+                    return;
+                }
+
+                snprintf(line, sizeof(line), "G53G0X%.3fY%.3f",
+                         (double)g30.coord.values[X_AXIS], (double)g30.coord.values[Y_AXIS]);
             }
-            snprintf(line, sizeof(line), "G53G0X%.3fY%.3f",
-                     (double)gc_get_offset(X_AXIS, false), (double)gc_get_offset(Y_AXIS, false));
             break;
         default:
             ui_park_step = 0;
@@ -887,9 +901,52 @@ static esp_err_t ui_toolchange_handler (httpd_req_t *req)
     return httpd_resp_sendstr(req, buf);
 }
 
+// Stop in two steps: feed hold first, then reset once the planner has stopped. A reset
+// taken while a cycle is moving leaves the controller in Alarm 3 (abort during cycle),
+// which the operator then has to unlock - the job should end in Idle instead.
+static void ui_job_stop_tick (void *arg)
+{
+    static uint_fast8_t tries;
+    static uint8_t still;
+    static int32_t last[N_AXIS];
+    uint_fast8_t idx;
+    bool moving = false;
+
+    if(tries == 0) {                              // first call: take the position
+        for(idx = 0; idx < N_AXIS; idx++)
+            last[idx] = (int32_t)sys.position[idx];
+        still = 0;
+    }
+
+    tries++;
+
+    // Wait for the AXES to stop, not for the state: a feed hold changes the state to HOLD
+    // at once while the planner is still decelerating, and a reset taken then aborts the
+    // cycle (Alarm 3).
+    for(idx = 0; idx < N_AXIS; idx++)
+        moving |= last[idx] != (int32_t)sys.position[idx];
+
+    for(idx = 0; idx < N_AXIS; idx++)
+        last[idx] = (int32_t)sys.position[idx];
+
+    still = moving ? 0 : (uint8_t)(still + 1);
+
+    if(still < 3 && tries < 25) {
+        task_add_delayed(ui_job_stop_tick, NULL, 150);
+        return;
+    }
+
+    tries = 0;
+
+    ui_rt_command(CMD_RESET);
+}
+
 static esp_err_t ui_job_stop_handler (httpd_req_t *req)
 {
-    return ui_ok_job(req, ui_rt_command(CMD_RESET), "busy");
+    ui_rt_command(CMD_FEED_HOLD);
+    task_add_delayed(ui_job_stop_tick, NULL, 200);
+
+    return ui_ok_job(req, true, NULL);
 }
 
 
