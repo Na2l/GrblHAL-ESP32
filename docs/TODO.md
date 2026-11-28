@@ -55,6 +55,37 @@ block; stop ends in Idle without an alarm; the line counter matches the file.
 **Acceptance:** M6 from the console parks and waits; the dialog appears; OK resumes and
 nothing moves until then; Cancel leaves the machine parked and idle.
 
+### Re-arming the dialog after a reload (and with two browsers open)
+
+The controller holds the pause; the browser holds nothing. So the dialog must be
+**derived from the machine state on every render**, never from a page variable:
+
+- what happens today: the wizard decides "show the change-bit dialog" in the click
+  handler that sent `M6`. Refresh (or a second tab, or the installed app reopening) and
+  the machine waits in `Tool change` with nothing on screen to release it.
+- the fix, in `/api/poll`: report the state **and** what is pending -
+  `state: "Tool change"`, `tool`: the `T` number (`gc_state.tool`/`settings.tool_id`),
+  and `job`: the phase and file. Then the UI has one rule: *if `state == "Tool change"`
+  and no dialog is open, open it.* No stored flag anywhere.
+- the dialog is then identical after a reload: phase, file, tool (from §"Where the tool
+  values…"), and the same buttons. Resuming sends `0x7E`; the state leaves
+  `Tool change`, so a second tab's dialog disappears on its next poll by itself.
+- double-press guard: disable the OK button while the `0x7E` request is in flight and
+  ignore further presses until the state changes - the state, not a flag, is the guard.
+- every tab shows it; that is fine, since all of them reflect the same state. Only one
+  `0x7E` is needed and a second one is harmless (it asks the controller to continue an
+  already-continuing job), but the in-flight guard keeps it to one.
+- if nobody comes back, nothing burns: the machine is parked, `Tool change` holds the
+  planner, and Cancel (or `0x18`) ends it. Worth stating in the dialog: "the machine
+  waits here until you answer".
+- also re-arm after a *page* reload for the other blocking states, same rule:
+  `Alarm` (show the alarm bar + Unlock/Home), `Door`/`E-Stop`, and `Jog`/`Run` (show
+  HALT). One function, `syncUiToState()`, run on load and on every poll.
+
+**Acceptance:** send `M6` from the console, reload the page - the dialog appears and OK
+resumes; open a second tab - the dialog is there and one OK resumes; close the tab
+entirely - the machine stays parked in `Tool change` until something resumes it.
+
 ### Where the tool values in the dialog come from
 
 The controller cannot measure the bit, so the dialog is a **prompt for the operator,
