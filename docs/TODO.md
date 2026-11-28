@@ -36,16 +36,23 @@ document change in the same commit.
 
 ---
 
-Status snapshot (2026-11-28). The wizard's *preparation* half is real (home, zero XY,
-probe Z, heightmap probe + live map). The *job* half is not: nothing streams a file,
-there is no tool-change/park, and the heightmap is not applied to motion.
+Status snapshot (2026-11-28). Both halves exist now:
 
-Started 2026-11-28. A tool table in NVS (`N_TOOLS=8`) was built, flashed and then
-**reverted**: it silently reset the board's WiFi configuration (§3 A1). `N_TOOLS` is
-back to 0 and matches the firmware on the machine. Three build facts found on the way,
-all recorded in §3: the "NULL tool entry" diagnosis was wrong, a setting defined in
-`my_machine.h` never reaches `grbl/*.c`, and the driver-settings block sits at "end of
-the tool table" rather than at a fixed address.
+- **preparation**: home, change bit (lifts Z itself), set WCS, probe Z0, flatten page,
+  heightmap (probes the centre as Z0, then the grid, live);
+- **job**: the SD plugin streams the file (`$F=`), the UI starts/pauses/resumes/stops it,
+  reports `line/total/percent` and the parser's `error:N`, parks afterwards, and the
+  wizard walks Project -> ... -> Done with a `/wizard.json` session that survives a reload
+  and follows a second tablet.
+
+Build facts worth keeping: a tool table in NVS (`N_TOOLS`) moved the driver-settings
+block and reset the board's WiFi once, so `N_TOOLS` is 0 and the table is a card file;
+a setting defined in `my_machine.h` never reaches `grbl/*.c`; the "NULL tool entry"
+diagnosis for the 11-26 panic was wrong (see section 3).
+
+**Not yet verified on the machine** - everything else has a test or a log line behind it:
+a real job end to end (section 1 acceptance), `M6` parking -> dialog -> `0xA3` (section 2),
+and the section 3 A4 air cut. Those need the machine and a person at it.
 
 ---
 
@@ -439,10 +446,14 @@ updated to the new order: 104/104.
 
 ## 6. Tests to add with each item
 
-- [ ] Host: the job state machine (start/pause/stop/error transitions) against a fake
-      file reader — no grbl, no hardware.
-- [ ] UI: mocked `/api/job` — progress, pause/resume, stop, error line display.
-- [ ] On the board, in this order: `M6` parking → dialog → resume; a 10-line dry file
+- [x] Host: the runner's decisions - path rules, percent, state mapping and the
+      park sequence order - in `tests/test_job.c` (`main/job.h`). The streaming is the
+      SD plugin's and is not faked: start/pause/stop go through the UI mock and, on the
+      machine, through the acceptance run.
+- [x] UI: `/api/job` is mocked in the walkthrough - Start posts the path, the card shows
+      the controller's state, Pause/Stop send their requests, and the verdict shows the
+      line and `error:N`. This test caught an infinite recursion in `jobUpdate`.
+- [ ] On the board, in this order: `M6` parking -> dialog -> resume; a 10-line dry file
       with Z well above the work; then a real phase.
 
 ## 7. Already decided (recorded so it is not re-litigated)
@@ -450,5 +461,5 @@ updated to the new order: 104/104.
 - No `bottom.nc` for single-sided boards → the Flip/bottom pages are skipped.
 - The `flip Y` view mirror was removed deliberately (`e47e005`) because it turned the
   drawing upside down; that is a *view* decision and has nothing to do with page order.
-- The `Start job` button was removed while there is no runner; Run/Drills/Profile are
-  hand-over pages until §1 exists.
+- The `Start job` button was removed while there was no runner and is back on the Run,
+  Drills and Profile pages now that it starts a real job.

@@ -29,3 +29,17 @@ bool job_path_ok (const char *path);
 unsigned job_percent (size_t pos, size_t total);
 
 job_state_t job_state_from (bool streaming, bool hold, bool alarm);
+
+/* The park sequence that follows a finished job, in order: absolute mode, a relative
+   retract (it must not depend on where the file stopped), absolute mode again, then the
+   origin in machine coordinates. Steps are numbered from 1; 0 or >4 means "done". */
+#define JOB_PARK_STEPS 4
+
+typedef enum {
+    Job_Park_None = 0,
+    Job_Park_Absolute,
+    Job_Park_Retract,
+    Job_Park_Origin
+} job_park_step_t;
+
+job_park_step_t job_park_step (unsigned index);

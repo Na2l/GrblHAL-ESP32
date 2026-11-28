@@ -230,7 +230,8 @@ canvas{width:100%;height:220px;display:block}
    <div class="wicon" onclick="go('heightmap')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAAA40lEQVR4nO2aQQ6DMAwE6/7/z+aGIgQkIbtosXZubcF4cKI4lPgRycxsP0dEsK71ZwU+Slx9h4IicpcwSwYuMpIoQ4Y2tN7GImpYRA2LqGERNSyihkXUsIgawdy1vUmdiqADjlYY/SDCFWlZnWeI6pSpiEXUsIgaFlEDIrKyDqBWeFhFniSEbFOgQ2smMfleayRB5j9XxnwZ5raaMul6CTMme5mVHcqxEtnQO3YVWIlH33JgvQ0BHauzd9ktylm81QBtFc6Su/u9d+4MUJE9aCepJ+f0KPNcq8xkp7XTV1KsFn4DxbpwQ8Q3W8kAAAAASUVORK5CYII="><b>Heightmap</b></div>
    <div class="wicon" onclick="go('files')"><div style="font-size:36px">↺</div><b>Resume</b></div>
   </div>
-  <p class="muted">Wizard step flows (project → setup → flatten → heightmap → run) arrive with job streaming (P2).</p>
+  <p class="muted">Each wizard walks its own pages. The PCB one runs the job from the card:
+   project → change bit → set WCS → probe Z0 → heightmap → run → done.</p>
  </section>
 
  <!-- PCB WIZARD -->
@@ -263,7 +264,7 @@ canvas{width:100%;height:220px;display:block}
    <div class="legend"><span>low</span><span>0</span><span>high</span></div></div>
   <div class="card" id="hm2dwrap" style="display:none"><div class="matrix" id="hmmatrix"></div>
    <div class="legend"><span>low</span><span>0</span><span>high</span></div></div>
-  <p class="muted">Values relative to work Z0. Import/export of maps is P2.</p>
+  <p class="muted">Values relative to work Z0. Importing and exporting maps is not implemented yet.</p>
  </section>
 
  <!-- FILES -->
@@ -426,15 +427,17 @@ canvas{width:100%;height:220px;display:block}
  <section class="page" id="p-job">
   <h2>Job</h2>
   <div class="card"><h3>Current job</h3>
-   <div class="small" id="jobinfo">No job running — job streaming (P2) is not implemented yet.</div>
+   <div class="small" id="jobinfo">No job running.</div>
+   <div class="prog" style="margin-top:8px"><i id="jobbarpage"></i></div>
    <div class="row" style="margin-top:10px">
     <button data-need-idle onclick="rt('7e')">Resume</button>
     <button onclick="rt('21')">Pause (hold)</button>
     <button class="d" onclick="rt('18')">Stop / abort</button>
    </div>
   </div>
-  <div class="card"><h3>Progress</h3>
-   <div class="small">File · progress % · elapsed/remaining · phase list will appear here once the SD streamer exists.</div>
+  <div class="card"><h3>Starting a job</h3>
+   <div class="small">Jobs start from a wizard's Run page, which knows the project and the phase.
+    The controller streams the file from the card - this page only watches and controls it.</div>
    <div class="row" style="margin-top:10px"><button onclick="go('files')">Browse files</button><button onclick="go('console')">${ico('play')}Open console</button></div>
   </div>
  </section>
@@ -3786,7 +3789,21 @@ function render() {
   if (wt) wt.classList.toggle('off', !wcsValid());
 
   const ji = $('#jobinfo');
-  if (ji) ji.textContent = (S.state === 'Run' || S.state === 'Hold') ? ('state: ' + S.state) : 'No job running — job streaming (P2) is not implemented yet.';
+  const j = S.job || {};
+  const jst = j.state || 'idle';
+  if (ji) {
+    if (jst === 'running' || jst === 'paused')
+      ji.textContent = `${jst} · ${j.file || 'file'} · line ${j.line || 0}` +
+                       (j.total ? ' of ' + j.total : '') + ` · ${j.percent || 0}%`;
+    else if (S.end_line)
+      ji.textContent = S.last_error
+        ? `Last job stopped at line ${S.end_line} — error:${S.last_error}.`
+        : `Last job finished at line ${S.end_line}. No job running.`;
+    else
+      ji.textContent = 'No job running.';
+  }
+  const jb = $('#jobbarpage');
+  if (jb) jb.style.width = Math.max(0, Math.min(100, (jst === 'running' || jst === 'paused') ? (j.percent || 0) : 0)) + '%';
 
   const ab = $('#alarmbar');
   if (ab) ab.style.display = S.state === 'Alarm' ? '' : 'none';

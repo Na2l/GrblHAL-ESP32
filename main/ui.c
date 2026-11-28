@@ -137,15 +137,14 @@ static void ui_park_tick (void)
         return;
     }
 
-    switch(ui_park_step) {
-        case 1:
-        case 3:
+    switch(job_park_step(ui_park_step)) {
+        case Job_Park_Absolute:
             strcpy(line, "G90");
             break;
-        case 2:
+        case Job_Park_Retract:
             strcpy(line, "G91G0Z5");
             break;
-        case 4:
+        case Job_Park_Origin:
             if(sys.homed.mask != (((uint8_t)1 << X_AXIS) | ((uint8_t)1 << Y_AXIS))) {
                 ui_park_step = 0;           // no machine frame: stop after the retract
                 return;
@@ -161,7 +160,7 @@ static void ui_park_tick (void)
     // enqueue_gcode refuses while the previous command is still queued, so a slow
     // move just retries on the next tick.
     if(grbl.enqueue_gcode(line))
-        ui_park_step = ui_park_step >= 4 ? 0 : (uint8_t)(ui_park_step + 1);
+        ui_park_step = ui_park_step >= JOB_PARK_STEPS ? 0 : (uint8_t)(ui_park_step + 1);
 }
 
 // Chained: the SD plugin may have its own end-of-file handler; ours only notes

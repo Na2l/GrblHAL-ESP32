@@ -53,3 +53,19 @@ job_state_t job_state_from (bool streaming, bool hold, bool alarm)
 
     return hold ? Job_Paused : Job_Running;
 }
+
+job_park_step_t job_park_step (unsigned index)
+{
+    switch(index) {
+        case 1:
+            return Job_Park_Absolute;
+        case 2:
+            return Job_Park_Retract;
+        case 3:
+            return Job_Park_Absolute;
+        case 4:
+            return Job_Park_Origin;
+        default:
+            return Job_Park_None;
+    }
+}

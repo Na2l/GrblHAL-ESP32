@@ -39,6 +39,14 @@ int main (void)
     CHECK(job_state_from(true, false, true) == Job_Error, "alarm = error, even while streaming");
     CHECK(!strcmp(job_state_name(Job_Paused), "paused"), "state names are the strings the UI sends");
 
+    /* park after a job: a fixed order, and it terminates */
+    CHECK(job_park_step(1) == Job_Park_Absolute, "park 1: absolute mode first");
+    CHECK(job_park_step(2) == Job_Park_Retract, "park 2: retract (relative, not to a stored height)");
+    CHECK(job_park_step(3) == Job_Park_Absolute, "park 3: back to absolute before the coordinate move");
+    CHECK(job_park_step(4) == Job_Park_Origin, "park 4: origin in machine coordinates");
+    CHECK(job_park_step(5) == Job_Park_None && job_park_step(0) == Job_Park_None,
+          "park ends after %d steps", JOB_PARK_STEPS);
+
     printf(fails ? "\n%d FAILURES\n" : "\nOK (0 failures)\n", fails);
 
     return fails != 0;
