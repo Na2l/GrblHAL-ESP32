@@ -19,6 +19,35 @@ Written to be reviewed, not started. Nothing here is implemented.
 
 ---
 
+## 0b. Implementation order (dependency-driven, not by section number)
+
+The sections below are ordered by topic; this is the order they must be *built* in.
+Each stage ends with something testable on the machine, and none of them starts with a
+real job.
+
+| # | stage | why it is here | done when |
+|---|---|---|---|
+| 1 | **Decisions in §0** settled on paper: `0xA3` vs `0x7E`, Manual vs SemiAutomatic, park defaults, whether compensation ships now or later | they change the code shape; deciding late means rewriting the UI twice | the four rows in §0 have an answer, no code |
+| 2 | **State exposure** — `/api/poll` reports `tool`, `job` (phase/file/line/total/state) alongside `state` | the dialog, the runner and the session file all read it; nothing else can be built honestly without it | a `M6` from the console shows `state: Tool change` + `tool: 1` in the poll |
+| 3 | **Tool change end-to-end**: park position, parking enabled, `M6` parks, dialog appears, `0xA3` releases, reload re-arms | it is the smallest slice that touches every layer (settings, plugin, firmware byte, UI, state, reload) and it proves the byte | `M6` → dialog → reload → dialog again → OK → state leaves `Tool change`; Cancel leaves it parked |
+| 4 | **Heightmap compensation decision executed** (§3 route A or B) and validated with an **air cut** | an air cut on a build where compensation is still compiled out proves nothing; this must precede §1's runner being called "done" | with a probed map, a Z move over a 0.2 mm step commands 0.2 mm lower; with an invalid map it refuses |
+| 5 | **Job runner** (§1) + progress in the poll | first thing that actually streams; the phases are meaningless before it | a 200-line file runs unattended, pause/resume, stop ⇒ Idle, line count correct |
+| 6 | **Session file** (§2b) + `syncUiToState()` | needs the `job`/`tool` fields from stage 2 and a runner worth resuming | reload / reboot / second tablet mid-phase land on the same page |
+| 7 | **Per-phase flow** (§4): top, flip + bottom, drills, profile, flatten, alignment drills | all of it is prompt-chains around stages 3–5 | each phase parks, prompts for its bit, probes, runs, parks |
+| 8 | **Done page** (§5) + signal + clearing the session | last by definition | finished state, return to Welcome, clean session file |
+
+Notes on the order:
+
+- **The byte (stage 1/3) comes before any §1 UI work**: if the dialog's OK button sends
+  the wrong byte, every later test hangs in `Tool change` and looks like a firmware bug.
+- **§3 (compensation) must be settled before an air cut is treated as evidence.** Today
+  it is compiled out, so an air cut exercises the runner but not the heightmap; calling
+  that "validated" would be the same self-deception as the earlier "fixed" claims.
+- **Stage 6 can start in parallel with 5** (it only needs stage 2), but it must not ship
+  before there is a runner — a session file that resumes nothing is just a trap.
+- **Stage 7 is where the old firmware's flow is reproduced**; do not start it before 3–5
+  are stable, or every phase re-implements the same prompts.
+
 ## 1. Job runner (blocks everything else)
 
 - [ ] Add to `ui.c`: open the file through `fs_stream`/`stream_file`, feed with flow
