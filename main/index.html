@@ -353,13 +353,7 @@ canvas{width:100%;height:220px;display:block}
   <div class="modal" id="helpmodal" onclick="if(event.target===this)closeHelp()">
    <div class="sheet"><h4 id="helptitle"></h4><div id="helpbody"></div>
     <button class="close" onclick="closeHelp()">Close</button></div></div>
-  <div class="modal" id="toolmodal">
-   <div class="sheet"><h4 id="tooltitle">Tool change</h4>
-    <div id="toolbody"></div>
-    <div class="row" style="margin-top:10px">
-      <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
-      <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
-    <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div></div>
+</div>
  </section>
 
  <!-- MACHINE SETUP WIZARD -->
@@ -2720,7 +2714,9 @@ function toolDialog () {
     $('#tooltitle').textContent = 'Tool change' + (j.file ? ' \u00b7 ' + j.file : '');
     $('#toolbody').innerHTML =
       (j.file ? `<p>File <code>${j.file}</code></p>` : '') +
-      `<p>Tool <b>T${S.tool ?? 0}</b>. Diameter: <b id="tooldia">${j.file ? 'reading the file header...' : 'unknown'}</b>.</p>
+      `<p>Tool <b>T${(S.tool_pending ?? S.tool) ?? 0}</b>` +
+      `${S.tool_pending !== undefined && S.tool_pending !== S.tool ? ' (currently T' + (S.tool ?? 0) + ')' : ''}` +
+      `. Diameter: <b id="tooldia">${j.file ? 'reading the file header...' : 'unknown'}</b>.</p>
        <p>Fit that bit, then press OK. The machine is parked and will not move until you answer;
         Cancel stops the job and leaves it parked.</p>`;
     if (j.file) fileToolDiameter(j.file).then(d => {
@@ -3761,6 +3757,7 @@ function applyMachineState (r) {
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
   if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
   if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;
+  if (typeof r.tool_pending === 'number') S.tool_pending = r.tool_pending;
   render();
 }
 
@@ -4507,6 +4504,14 @@ bindJogTemplate('mv');
 setTimeout(wcsLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
+<div class="modal" id="toolmodal">
+   <div class="sheet"><h4 id="tooltitle">Tool change</h4>
+    <div id="toolbody"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
+      <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
+    <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div>
+
 <div id="busyoverlay">
   <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span>
     <button class="d" style="margin-left:14px" onclick="haltNow()">■ HALT</button></div></div>

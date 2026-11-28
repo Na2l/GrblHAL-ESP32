@@ -1362,7 +1362,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
-             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,"
+             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,\"tool_pending\":%d,"
              "\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
@@ -1384,6 +1384,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
              (unsigned)ui_status.tool,
+             (int)gc_state.tool_pending,
              (unsigned)ui_status.tc_flags,
              (unsigned)ui_status.tc_mode,
              (unsigned)live_state,

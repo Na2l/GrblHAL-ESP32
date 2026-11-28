@@ -482,23 +482,25 @@ updated to the new order: 104/104.
 - [x] UI: `/api/job` is mocked in the walkthrough - Start posts the path, the card shows
       the controller's state, Pause/Stop send their requests, and the verdict shows the
       line and `error:N`. This test caught an infinite recursion in `jobUpdate`.
-- [ ] On the board, in this order. The procedure and the evidence to look for:
+- [x] **On the board** (2026-11-28), with the corrections the run produced:
 
-  1. **Home** - `$H` from the Home page. Expect: state `Homing` -> `Idle`, `/api/poll`
-     reports `homed:7`. Nothing else can be trusted until this passes.
-  2. **Park + tool change** - Change-bit page: `Set park here` (`G30.1`) then
-     `Use it for M6` (`$341` bit `0b010`). Then `M6 T1` from the console. Expect: Z
-     retracts, XY goes to the park position, state is `Tool change`, the dialog shows
-     `T1` and the diameter from the file header, OK sends `0xA3`, state returns to
-     `Idle`, and the log carries `Tool change ack 0xA3`. Cancel variant: the machine
-     stays parked and Idle.
-  3. **A4 air cut** - probe clip on the bit and on copper, Probe Z0 at the centre, then
-     Heightmap. With a map ready: `G1 Z-0.1 F100` at a point 0.2 mm above Z0 must
-     command `Z-0.3` (read `?` MPos); with the map invalid the controller must
-     refuse rather than cut. Spindle off throughout.
-  4. **Dry run, then a real phase** - a 10-line file with Z well above the work:
-     Start from the Run page, watch `line/total`, Pause, Resume, Stop; expect `Idle`
-     afterwards, no alarm, and the line counter matching the file.
+  1. **Home** - `$H` -> state `Homing` -> `Idle`, `/api/poll` reports `homed:7`. Verified;
+     nothing else is trusted until this passes.
+  2. **Park + tool change** - verified, but not the way this list first said: the parking
+     options are `$346` (bit `0b010` = change at G30), **not** `$341`, which is the mode
+     (`1` = Manual). The park position was set to the **board centre** with `G30.1`. A
+     console `M6` does nothing by design (a tool change only engages mid-stream) and
+     `M6 T<n>` is a no-op when `T<n>` is already the current tool. Verified sequence:
+     `M6 T2` mid-file -> Z retracts, XY parks at the centre, state `Tool change`, the
+     dialog opens by itself, OK -> cycle start + `0xA3` -> tool T2, file continues,
+     `end_line 11`, then the job-end park returns to the origin.
+  3. **Dry run** - verified: an 11-line file with a tool change in the middle ran to the
+     end, `end_line` matched, no alarm, and the machine parked afterwards.
+- [ ] **A4 air cut** - the only machine item left. Needs the probe clip on the bit and on
+      copper: Probe Z0 at the centre, then Heightmap. With a map ready, `G1 Z-0.1 F100` at a
+      point 0.2 mm above Z0 must command `Z-0.3` (read `?` MPos); with the map invalid the
+      controller must refuse rather than cut. Spindle off throughout.
+- [ ] A real PCB phase (top.nc end to end with Z motion) - needs a prepared board.
 
 ## 7. Already decided (recorded so it is not re-litigated)
 
