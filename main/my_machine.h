@@ -82,6 +82,11 @@
 #define HEIGHTMAP_ENABLE        1 // Probed surface grid: M102 probe, M103 report, M104 clear.
 #define OTA_ENABLE              1 // A/B firmware update over WiFi (POST /ota, GET /ota/status).
 #define UI_ENABLE               1 // Built-in web UI on port 80 (docs/WEBUI_DESIGN.md).
+// Bench hook: lets /api/heightmap?action=inject build a synthetic map (a known ramp) so
+// the Z compensation path can be measured without a working probe. Set to 0 for anything
+// that cuts - it is a test harness, not a feature.
+#define HM_TEST_INJECT          1
+
 // CUTTER_COMP_ENABLE (heightmap Z compensation) is not switched here: it is read
 // by grbl/gcode.c, which never includes this file. It sits in the "defined for
 // the whole component" block in main/CMakeLists.txt, next to N_TOOLS.

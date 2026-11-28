@@ -1656,13 +1656,13 @@ async function wcsGo () {
       if (!(await wcsRun(`G90 G10 L20 P1 Z${(mz - WCS.z).toFixed(3)}`)))
         throw new Error('Could not restore the Z zero');
 
-      // Only ever move up: 10 mm above the restored surface if the head is below
-      // that, never down towards a surface that may have changed.
-      if (S.z < 10) {
-        busyOverlay(true, 'Lifting to 10 mm above the origin...');
-        if (!(await wcsRun('G90 G0 Z10 F300')))
-          throw new Error('Z lift rejected');
-      }
+      // Finish 5 mm ABOVE the surface - close enough to start work, never at Z0.
+      // Slow feed: this is the only downward move in the whole sequence and it must
+      // stop with clear air under the tip.
+      busyOverlay(true, 'Setting Z 5 mm above the surface...');
+      if (!(await wcsRun('G90 G0 Z5 F200')))
+        throw new Error('Z move rejected');
+      await wcsWaitIdle(15000);
     }
   } finally {
     WCS_BUSY = false;
@@ -1788,9 +1788,9 @@ async function wizProbeHeightmap () {
     }
   }
 
-  // The surface the map is measured from is Z0 at the centre: probe it here, so
-  // the operator does not have to guess whether the corner zero still applies.
-  if (!WIZ.done.z) {
+  // The grid is measured from Z0 AT THE CENTRE, always: a zero taken at the corner is
+  // not the same surface, and the map would be offset by the board's own tilt.
+  {
     if (!(await wizProbeZ())) {
       alert('The centre probe did not find contact - Z0 is unchanged and the grid was not started.');
       return true;
@@ -2069,6 +2069,10 @@ function wizTreePick (name) {
   const opening = WIZ.project !== name;
   WIZ.project = opening ? name : null;                  // click again to collapse
   WIZ.scrollToPreview = opening;
+  if (opening) {                                        // same folder context as the Files page
+    FILES_OPEN[name] = true;
+    FILES_CURRENT = name;
+  }
   wizRender();
 }
 
@@ -2824,6 +2828,9 @@ function wizStepCard (title, done, text, buttons) {
 }
 
 function wizHomeStep () {
+  // Where the machine considers Z "up": a lift must never go past this, or the axis
+  // jams into the top switch and the controller raises a hard-limit alarm.
+  if (wizHomed() && typeof S.mz === 'number') WIZ.homeZ = S.mz;
   $('#wizbody').innerHTML = wizStepCard('Home the machine', wizHomed(),
     'Nothing must be on the spoil board and the tool must clear the switches. Z homes first, then X and Y.',
     `<button class="p" data-need-idle onclick="wizHome()">${ico('home')}Home ($H)</button>`) +
@@ -3011,6 +3018,19 @@ async function wizProbeZ () {
     if (msg) msg.textContent = 'Probe input is already triggered - check the clip and the tool, then retry.';
     return false;
   }
+  // Approach at speed before probing: probing from the top of travel at probe feed takes
+  // minutes. Bounded at 10 mm above Z0 - the plane the operator just zeroed on.
+  if (S.z > 12) {
+    if (msg) msg.textContent = 'Approaching 10 mm above Z0...';
+    if (await wizCmd('G90 G0 Z10 F600')) {
+      await wizWaitState(['Idle', 'Alarm'], 20000);
+      if (!wizHomed() || (S.state === 'Alarm')) {
+        if (msg) msg.textContent = 'Approach failed - raise Z and retry.';
+        return false;
+      }
+    }
+  }
+
   if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
 
   // G91: the probe target is relative to where Z is now. In G90 the same words
@@ -3058,7 +3078,10 @@ async function wizCmd (line, tries) {
 }
 
 async function wizLiftZ (mm) {
-  const lifted = await wizCmd(`G91 G0 Z${Math.abs(mm)} F300`);
+  const target = wizLiftTarget(mm);
+  const lifted = target !== null
+    ? await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`)
+    : await wizCmd(`G91 G0 Z${Math.abs(mm)} F300`);
   await wizWaitState(['Idle', 'Alarm'], 15000);
   await wizCmd('G90');                        // never leave the parser in G91
   await wizWaitState(['Idle', 'Alarm'], 5000);
@@ -3380,6 +3403,16 @@ function wizChangeBitStep (bit) {
 }
 
 // Lift once per visit; the flag stops a re-render from lifting again on every poll.
+// Target for a lift of `mm`, clamped to the machine's Z home. A blind relative lift at the
+// top of travel drives the carriage into the switch - that is what raised the hard-limit
+// alarm twice while walking this page.
+function wizLiftTarget (mm) {
+  const mz = typeof S.mz === 'number' ? S.mz : null;
+  if (mz === null) return null;
+  const want = mz + Math.abs(mm);
+  return typeof S.home_z === 'number' ? Math.min(want, S.home_z) : want;
+}
+
 async function wizBitLift (key, manual) {
   if (WIZ.lifted[key] || S.state !== 'Idle' || !wizHomed()) return false;
   WIZ.lifted[key] = true;
@@ -3387,7 +3420,22 @@ async function wizBitLift (key, manual) {
   const msg = $('#bitmsg');
   if (msg) msg.textContent = manual ? 'Lifting Z 5 mm...' : 'Lifting Z 5 mm so the bit can be changed...';
 
-  const ok = await wizLiftZ(5);
+  // Clamped lift: 5 mm up, but never above the homed Z position. At the top of travel a
+  // blind +5 mm drives the carriage into the switch (hard-limit alarm, which is exactly
+  // what happened the first time this page ran).
+  const target = wizLiftTarget(5);
+
+  const mzNow = typeof S.mz === 'number' ? S.mz : null;
+
+  if (target !== null && mzNow !== null && target - mzNow < 0.05) {
+    WIZ.lifted[key] = true;
+    if (msg) msg.textContent = 'Z is already as high as it can go. Fit the bit, then press Continue.';
+    return true;
+  }
+
+  const ok = target !== null
+    ? await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`)
+    : await wizLiftZ(5);
   // A refused lift must stay retryable: clearing the flag is what allows the button
   // to try again instead of sitting there having failed silently.
   if (!ok) WIZ.lifted[key] = false;
@@ -3684,8 +3732,14 @@ function showPage(name, from) {
     const ctx = document.getElementById('filesctx');
     if (ctx && !ctx.dataset.built) {
       ctx.dataset.built = '1';
-      ctx.innerHTML = browserMarkup({ title: 'Card', treeId: 'flist', checksId: 'fchecks',
+      ctx.innerHTML = browserMarkup({ title: 'SD card', treeId: 'flist', checksId: 'fchecks',
                                       slotId: 'files-slot-board', trashId: 'ftrash' });
+    }
+    // One folder context: the Files page opens on the folder the wizard has open, so the
+    // two views never disagree about which folder is "the" one.
+    if (WIZ.project && !FILES_OPEN[WIZ.project]) {
+      FILES_OPEN[WIZ.project] = true;
+      FILES_CURRENT = WIZ.project;
     }
     filesLoad(); sdMount();
     const t = document.getElementById('ftrash');
@@ -3757,6 +3811,7 @@ function applyMachineState (r) {
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
   if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
   if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;
+  if (typeof r.home_z === 'number') S.home_z = r.home_z;   // where Z homes: a lift must never pass it
   if (typeof r.tool_pending === 'number') S.tool_pending = r.tool_pending;
   render();
 }

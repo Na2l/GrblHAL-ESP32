@@ -340,18 +340,18 @@ check('WCS: restores the X/Y origin at the stored point',
   sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
 check('WCS: restores the Z zero by offset, never by plunging to the old surface',
   sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
-check('WCS: only lifts, never moves down towards the work',
-  sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
+check('WCS: ends 5 mm above the surface, never at Z0',
+  sent.some(c => /G90 G0 Z5 F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
 
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {
   WIZ.done.z = false; S.probe = false; S.state = 'Idle'; S.mz = -95;
-  window.__busyOnce = 'G91 G0 Z5 F300';       // refuse the retract exactly once
+  window.__busyOnce = 'G90 G53 G0 Z-90.000 F300';   // refuse the retract exactly once
   window.__liftTries = 0;
   const of = window.fetch;
   window.__origFetch = window.__origFetch || of;
   window.fetch = function (u, o) {
-    if (String(u).includes('/api/command') && o && o.body === 'G91 G0 Z5 F300') window.__liftTries++;
+    if (String(u).includes('/api/command') && o && /^G90 G53 G0 Z[-\d.]+ F300$/.test(o.body || '')) window.__liftTries++;
     if (String(u).includes('/api/command') && o && o.body === window.__busyOnce) {
       window.__busyOnce = null;
       return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
@@ -364,8 +364,8 @@ const probed = await page.evaluate(() => wizProbeZ());
 await page.waitForTimeout(2500);
 check('probe: zeroes Z and retracts', probed === true, String(probed));
 check('probe: a "busy" retract is retried until it is accepted',
-  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G91 G0 Z5 F300'),
-  'attempts ' + await page.evaluate(() => window.__liftTries));
+  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G90 G53 G0 Z-90.000 F300'),
+  'attempts ' + await page.evaluate(() => window.__liftTries) + ' | sent: ' + JSON.stringify(sent));
 
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
@@ -533,13 +533,14 @@ await page.waitForTimeout(300);
 check('change bit shows the diameter the CAM assumed',
   /0\.1536/.test(await page.evaluate(() => (document.getElementById('bitdia') || {}).textContent || '')),
   await page.evaluate(() => (document.getElementById('bitdia') || {}).textContent));
-check('change bit lifts Z by itself (no button to forget)',
-  sent.some(c => /G91 G0 Z5/.test(c)), sent.join(' | '));
-const liftCount = sent.filter(c => /G91 G0 Z5/.test(c)).length;
+check('change bit lifts Z by itself, clamped to the homed Z (never a blind G91)',
+  sent.some(c => /^G90 G53 G0 Z[-\d.]+ F300$/.test(c)) && !sent.some(c => /^G91 G0 Z5/.test(c)),
+  sent.join(' | '));
+const liftCount = sent.filter(c => /^G90 G53 G0 Z[-\d.]+ F300$/.test(c)).length;
 await page.evaluate(() => { wizRender(); wizRender(); });
 await page.waitForTimeout(400);
 check('change bit: the lift is not repeated on every render',
-  sent.filter(c => /G91 G0 Z5/.test(c)).length === liftCount, 'sends: ' + liftCount);
+  sent.filter(c => /^G90 G53 G0 Z[-\d.]+ F300$/.test(c)).length === liftCount, 'sends: ' + liftCount);
 check('change bit: the park position is explained, not just a $ number',
   /not configured/.test(await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent || '')),
   await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent));
@@ -853,8 +854,8 @@ check('WCS: restores the X/Y origin at the stored point',
   sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
 check('WCS: restores the Z zero by offset, never by plunging to the old surface',
   sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
-check('WCS: only lifts, never moves down towards the work',
-  sent.some(c => /G90 G0 Z10 F300/.test(c)), JSON.stringify(sent));
+check('WCS: ends 5 mm above the surface, never at Z0',
+  sent.some(c => /G90 G0 Z5 F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
 
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {

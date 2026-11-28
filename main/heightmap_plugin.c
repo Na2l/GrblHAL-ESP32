@@ -133,9 +133,21 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     if(!isnan(z))
         target[Z_AXIS] = z + gc_get_offset(Z_AXIS, false);
 
-    if(rapid && !isnan(z) && z < gc_state.position[Z_AXIS] - 0.01f) {
-        hm_report_msg("HM: refusing a rapid Z descent", Message_Error);
-        return false;
+    // Refuse a rapid descent, comparing the target with the machine's ACTUAL Z.
+    // The parser's cached position is not reliable here (it is restored around a probe
+    // cycle), and comparing against it made every post-probe retract look like a descent
+    // - which aborted the map after the second point.
+    if(rapid && !isnan(z)) {
+        float mz_now = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+        float mz_target = z + gc_get_offset(Z_AXIS, false);
+
+        if(mz_target < mz_now - 0.01f) {
+            snprintf(hm_msg_buf, sizeof(hm_msg_buf),
+                     "HM: refusing a rapid Z descent (to %.3f, now %.3f, work %.3f)",
+                     (double)mz_target, (double)mz_now, (double)z);
+            hm_report_msg(hm_msg_buf, Message_Error);
+            return false;
+        }
     }
 
     hm_plan_data(&plan, feed, rapid);

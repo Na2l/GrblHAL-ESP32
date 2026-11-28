@@ -473,6 +473,20 @@ updated to the new order: 104/104.
 
 ---
 
+### Before every test on the machine (non-negotiable)
+
+1. **Back the WCS up first.** The work zero lives in the controller's NVS; its machine
+   coordinates are mirrored to `/wcs.json` and `/wcs-backup.json` on the card. A wrong or
+   stale copy is worse than none: on 2026-11-28 the card held `x -2.001, y -2` (the home
+   corner) while the real zero was at machine `-210, -118` - a "return to WCS" from that
+   file drives the head to the corner instead of the work.
+2. **Home first** (`$H`), always. Nothing about machine coordinates means anything until
+   the homed mask is complete.
+3. **Go to the backed-up WCS** (the "Return to WCS" tile) and check the DRO reads
+   `X0 Y0` with Z about 5 mm above Z0 before touching anything else.
+4. Only then probe, jog or run - and never a blind relative Z move near the top of travel
+   (that jammed the axis switch twice; the lift is clamped to the published `home_z`).
+
 ## 6. Tests to add with each item
 
 - [x] Host: the runner's decisions - path rules, percent, state mapping and the

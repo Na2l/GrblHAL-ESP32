@@ -1325,6 +1325,42 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
     if(!strcmp(action, "clear"))
         return ui_ok(req, grbl.enqueue_gcode("M104"), "busy");
 
+#if HM_TEST_INJECT
+    if(!strcmp(action, "inject")) {
+        // Bench only: build a map with a known ramp so the compensation can be measured
+        // without a probe. Uses the same module calls the real probing uses.
+        char v[16], buf[192];
+        float x0 = 0.0f, y0 = 0.0f, size = 10.0f, ramp = 0.2f;
+        float wco = gc_get_offset(Z_AXIS, false);
+        uint8_t ix, iy;
+
+        if(ui_query_str(req, "x", v, sizeof(v))) x0 = (float)atof(v);
+        if(ui_query_str(req, "y", v, sizeof(v))) y0 = (float)atof(v);
+        if(ui_query_str(req, "size", v, sizeof(v))) size = (float)atof(v);
+        if(ui_query_str(req, "ramp", v, sizeof(v))) ramp = (float)atof(v);
+
+        if(size < 1.0f || size > 200.0f || fabsf(ramp) > 5.0f)
+            return ui_ok(req, false, "size 1..200 mm, |ramp| <= 5 mm");
+
+        if(!heightmap_begin(3, x0, y0, size / 2.0f, size / 2.0f))
+            return ui_ok(req, false, "could not start the map");
+
+        for(ix = 0; ix < 3; ix++)
+            for(iy = 0; iy < 3; iy++)
+                heightmap_add_point(ix, iy, wco + ramp * (float)ix / 2.0f);   // ramp along X
+
+        if(!heightmap_complete())
+            return ui_ok(req, false, "could not complete the map");
+
+        snprintf(buf, sizeof(buf),
+                 "{\"ok\":true,\"injected\":true,\"n\":3,\"x0\":%.3f,\"y0\":%.3f,\"size\":%.3f,\"ramp\":%.3f,\"wco_z\":%.3f}",
+                 (double)x0, (double)y0, (double)size, (double)ramp, (double)wco);
+
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, buf);
+    }
+#endif
+
     return ui_ok(req, false, "bad action");
 }
 
@@ -1363,7 +1399,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,\"tool_pending\":%d,"
-             "\"tc_flags\":%u,\"tc_mode\":%u,"
+             "\"home_z\":%.3f,\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
              tool_change ? "Tool change" : ui_state_name(live_state),
@@ -1385,6 +1421,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              (unsigned long)ui_status.uptime_ms,
              (unsigned)ui_status.tool,
              (int)gc_state.tool_pending,
+             (double)sys.home_position[Z_AXIS],
              (unsigned)ui_status.tc_flags,
              (unsigned)ui_status.tc_mode,
              (unsigned)live_state,
