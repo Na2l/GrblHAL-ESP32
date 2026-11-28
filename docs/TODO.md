@@ -239,18 +239,44 @@ commands `Z-0.3`; with the map invalid the controller refuses instead of cutting
 
 ---
 
-## 4. Per-phase flow (what the wizard does around the runner)
+## 4. Page order (the target) and what happens on each
 
-For each phase: **park → prompt for the bit → jog → probe Z → zero Z → retract (1–3 mm)
-→ "ready / start spindle" → run the file → park**.
+The current array is `['Project','Home','Zero XY','Jog Z','Probe Z','Flatten','Heightmap',
+'Run','Flip','Drills','Profile']` (`index.html:1445`): **no Change bit page, no Done page,
+no alignment step**, and the change of bit only exists buried inside the phase prompts.
 
-- [ ] Top: heightmap (probe? / skip) → change bit → run `top.nc`.
-- [ ] Alignment drills (double-sided only, new): `align.nc` before the flip.
-- [ ] Flip: ask, re-zero at the mirrored corner (currently prose), heightmap again.
-- [ ] Bottom: change bit → heightmap → run `bottom.nc`.
-- [ ] Drills: change bit → probe Z → run `drills.nc`.
-- [ ] Profile: change bit → probe Z → run `profile.nc`.
-- [ ] Flatten: real job from `flatten.nc` (currently Skip-only).
+Canonical order, with today's state:
+
+| # | page | does | today |
+|---|---|---|---|
+| 1 | Project | folder + description detection, sets the phase flags (has `bottom.nc`, `profile.nc`, …) | ✅ |
+| 2 | Home | `$H` | ✅ |
+| 3 | **Change bit** | Z up, park, prompt for the **first bit** | ❌ missing — and it must come **before** Z0 is probed: you cannot zero Z on copper with the wrong tool |
+| 4 | Set WCS | `X0 Y0` at the board corner | ✅ |
+| 5 | Probe Z0 | `G38.2`, `G10 L20 P1 Z0`, lift | ✅ (needs 3 in front of it) |
+| 6 | Flatten | optional | ❌ Skip only |
+| 7 | Heightmap | optional, top | ✅ (probe + live map) |
+| 8 | Run `top.nc` | stream | ❌ no runner |
+| 9 | **Alignment drills** | only if `bottom.nc` | ❌ missing |
+| 10 | Flip | flip, then **re-zero XY → probe Z0 → heightmap** for the second side | ⚠️ page exists; the re-zero is optional prose |
+| 11 | **Change bit** | bottom bit | ❌ missing |
+| 12 | Run `bottom.nc` | stream | ❌ |
+| 13 | Drills | optional | ❌ placeholder |
+| 14 | Profile | optional | ❌ placeholder |
+| 15 | **Done** | wait Idle → finished → Welcome | ❌ missing |
+
+Notes:
+
+- pages 3 and 11 are the same component with a different expected bit (see §2 for what the
+  prompt can and cannot know);
+- page 10 must be *forced*: flip → re-zero → probe → heightmap, not "the buttons are
+  there if you want them";
+- `Jog Z` (today's page 4) is not in the list above: its job — bring Z near the surface —
+  belongs to the Probe Z0 page (or to the Change bit page's "Z up + jog" prompt). Decide
+  which when page 3 is built; keeping both risks a page nobody uses;
+- the array in `index.html` has to change with this table, including the single-sided
+  case: without `bottom.nc`, pages 9, 10, 11 and 12 disappear (Project → … → Run → Drills
+  → Profile → Done).
 
 ## 5. Done page
 
@@ -267,8 +293,10 @@ For each phase: **park → prompt for the bit → jog → probe Z → zero Z →
 - [ ] On the board, in this order: `M6` parking → dialog → resume; a 10-line dry file
       with Z well above the work; then a real phase.
 
-## 7. Not in this list (decided earlier, recorded so it is not re-litigated)
+## 7. Already decided (recorded so it is not re-litigated)
 
-- No `bottom.nc` for single-sided boards → the Flip step is skipped.
-- Steps after Heightmap: Run → (Flip → Heightmap → Run) → Drills → Profile.
-- The `flip Y` view mirror was removed deliberately (`e47e005`).
+- No `bottom.nc` for single-sided boards → the Flip/bottom pages are skipped.
+- The `flip Y` view mirror was removed deliberately (`e47e005`) because it turned the
+  drawing upside down; that is a *view* decision and has nothing to do with page order.
+- The `Start job` button was removed while there is no runner; Run/Drills/Profile are
+  hand-over pages until §1 exists.
