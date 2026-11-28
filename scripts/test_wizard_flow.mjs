@@ -685,6 +685,23 @@ await page.waitForTimeout(400);
 check('session: a newer write from another device is followed',
   (await page.evaluate(() => WIZ.step)) === 6, 'step ' + await page.evaluate(() => WIZ.step));
 
+// -- a blocking state is visible from any page (section 2) ---------------
+machine.state = 'Door';
+await page.waitForTimeout(1000);                    // one poll cycle
+check('door: a banner shows up on whatever page is open',
+  await page.evaluate(() => getComputedStyle(document.getElementById('statusbar')).display !== 'none') &&
+  /DOOR/.test(await page.evaluate(() => document.getElementById('statusbar').textContent)),
+  await page.evaluate(() => document.getElementById('statusbar').textContent));
+machine.state = 'Alarm';
+await page.waitForTimeout(1000);
+check('alarm: the banner offers Unlock',
+  /Unlock/.test(await page.evaluate(() => document.getElementById('statusbar').textContent)),
+  await page.evaluate(() => document.getElementById('statusbar').textContent));
+machine.state = 'Idle';
+await page.waitForTimeout(1000);
+check('no banner when the machine is fine',
+  await page.evaluate(() => getComputedStyle(document.getElementById('statusbar')).display === 'none'));
+
 // -- cancel --------------------------------------------------------------
 page.once('dialog', async d => { try { await d.accept(); } catch (e) {} });                      // Cancel asks first
 await page.click('#p-wizard-pcb .wizfooter button.d');    // Cancel (the card also has a HALT)

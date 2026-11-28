@@ -214,8 +214,10 @@ The controller holds the pause; the browser holds nothing. So the dialog must be
 - if nobody comes back, nothing burns: the machine is parked, `Tool change` holds the
   planner, and Cancel (or `0x18`) ends it. Worth stating in the dialog: "the machine
   waits here until you answer".
-- also re-arm after a *page* reload for the other blocking states, same rule:
-  `Alarm` (show the alarm bar + Unlock/Home), `Door`/`E-Stop`, and `Jog`/`Run` (show
+- [x] also re-arm after a *page* reload for the other blocking states, same rule:
+      `Alarm` (banner with Unlock), `Door` (banner with Resume) and `E-Stop` (banner with
+      Reset), shown from `syncUiToState()` on load and on every poll, on whatever page
+      is open; `Jog`/`Run` show HALT in the header. Verified in the walkthrough.
   HALT). One function, `syncUiToState()`, run on load and on every poll.
 
 **Acceptance:** send `M6` from the console, reload the page - the dialog appears and OK
