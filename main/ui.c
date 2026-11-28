@@ -74,6 +74,15 @@ typedef struct {
 
 static ui_status_t ui_status;
 static httpd_handle_t ui_server = NULL;
+
+// Park after a job (docs/TODO.md section 1): when the stream ends the tool is in
+// the work, so retract and go back over the origin. This runs from the grbl task
+// one command per snapshot, only while the machine is Idle - it never fights an
+// alarm and never guesses a position.
+static volatile uint8_t ui_park_step;        // 0 = idle, 1..4 = G90 / retract / G90 / XY
+static uint8_t ui_job_error;                 // last_error of the file that ended
+static uint32_t ui_job_end_line;
+static on_file_end_ptr ui_on_file_end;
 static volatile uint8_t ui_limits_seen;      // limit inputs seen since last clear
 static uint8_t ui_limits_prev;
 
@@ -109,6 +118,66 @@ static IRAM_ATTR void ui_write (const char *s)
 // ---------------------------------------------------------------------------
 // Snapshot (grbl task context)
 // ---------------------------------------------------------------------------
+
+// One command per tick while Idle: G90, retract 5 mm, G90, then G53 over the
+// origin (machine coordinates = work zero + offset). Retract is relative on
+// purpose - it does not depend on where the file stopped or on a Z reference.
+static void ui_park_tick (void)
+{
+    char line[48];
+
+    if(ui_park_step == 0)
+        return;
+
+    if(state_get() != STATE_IDLE || hal.stream.file != NULL) {
+        if(state_get() & STATE_ALARM)
+            ui_park_step = 0;               // an alarm outranks parking
+        return;
+    }
+
+    switch(ui_park_step) {
+        case 1:
+        case 3:
+            strcpy(line, "G90");
+            break;
+        case 2:
+            strcpy(line, "G91G0Z5");
+            break;
+        case 4:
+            if(sys.homed.mask != (((uint8_t)1 << X_AXIS) | ((uint8_t)1 << Y_AXIS))) {
+                ui_park_step = 0;           // no machine frame: stop after the retract
+                return;
+            }
+            snprintf(line, sizeof(line), "G53G0X%.3fY%.3f",
+                     (double)gc_get_offset(X_AXIS, false), (double)gc_get_offset(Y_AXIS, false));
+            break;
+        default:
+            ui_park_step = 0;
+            return;
+    }
+
+    // enqueue_gcode refuses while the previous command is still queued, so a slow
+    // move just retries on the next tick.
+    if(grbl.enqueue_gcode(line))
+        ui_park_step = ui_park_step >= 4 ? 0 : (uint8_t)(ui_park_step + 1);
+}
+
+// Chained: the SD plugin may have its own end-of-file handler; ours only notes
+// what happened and arms the park, never changes the status.
+static status_code_t ui_job_end (vfs_file_t *handle, status_code_t status)
+{
+    if(ui_on_file_end != NULL)
+        status = ui_on_file_end(handle, status);
+
+    if(ui_park_step == 0 && (sys.homed.mask != 0) && (state_get() & STATE_ALARM) == 0) {
+        stream_job_t *job = stream_get_job_info();
+        ui_job_end_line = job ? (uint32_t)job->line_number : 0;
+        ui_job_error = gc_state.last_error != Status_OK ? (uint8_t)gc_state.last_error : 0;
+        ui_park_step = 1;
+    }
+
+    return status;
+}
 
 static void ui_snapshot_task (void *arg)
 {
@@ -164,6 +233,8 @@ static void ui_snapshot_task (void *arg)
         ui_orig_write = hal.stream.write;
         hal.stream.write = ui_write;
     }
+
+    ui_park_tick();
 
     task_add_delayed(ui_snapshot_task, NULL, 100);
 }
@@ -654,6 +725,9 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
         return ui_ok_job(req, false, "file not found");
 
     ui_job_total_lines = ui_job_count_lines(path);
+    ui_job_error = 0;
+    ui_job_end_line = 0;
+    ui_park_step = 0;
 
     snprintf(line, sizeof(line), "$F=%s", path);
 
@@ -1141,6 +1215,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,"
+             "\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
              ui_state_name(ui_status.state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
@@ -1160,6 +1235,8 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_num(ui_status.wco_z),
              (unsigned long)ui_status.uptime_ms,
              (unsigned)ui_status.tool,
+             (unsigned)ui_job_error,
+             (unsigned long)ui_job_end_line,
              (ui_job_json(job, sizeof(job)), job),
              esc);
 
@@ -1332,6 +1409,9 @@ void ui_init (void)
         ui_orig_write = hal.stream.write;
         hal.stream.write = ui_write;
     }
+
+    ui_on_file_end = grbl.on_file_end;
+    grbl.on_file_end = ui_job_end;
 
     task_run_on_startup(ui_start_deferred, NULL);
     task_add_delayed(ui_snapshot_task, NULL, 500);

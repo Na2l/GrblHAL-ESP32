@@ -2924,7 +2924,8 @@ function jobCardHTML (path) {
       <button id="jobpause" onclick="jobPauseClick()" ${st === 'running' ? '' : 'disabled'}>Pause</button>
       <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
       <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
-    <div class="small muted" id="jobmsg" style="margin-top:8px"></div></div>`;
+    <div class="small" id="jobverdict" style="margin-top:8px"></div>
+    <div class="small muted" id="jobmsg"></div></div>`;
 }
 
 function jobUpdate () {
@@ -2939,6 +2940,19 @@ function jobUpdate () {
   set('#jobpercent', j.percent || 0);
   const bar = $('#jobbar');
   if (bar) bar.style.width = Math.max(0, Math.min(100, j.percent || 0)) + '%';
+  // How the last job ended, from the controller: the line it stopped on and the
+  // parser's status code, not a generic "failed".
+  const v = $('#jobverdict');
+  if (v) {
+    if (!busy && S.end_line) {
+      v.textContent = S.last_error
+        ? `Stopped at line ${S.end_line} — error:${S.last_error}`
+        : `Finished at line ${S.end_line}.`;
+      v.style.color = S.last_error ? 'var(--err)' : '';
+    } else if (busy) {
+      v.textContent = '';
+    }
+  }
   const dis = (sel, d) => { const el = $(sel); if (el) el.disabled = !!d; };
   dis('#jobstart', busy);
   dis('#jobpause', st !== 'running');
@@ -3251,6 +3265,8 @@ function applyMachineState (r) {
   if (typeof r.state === 'string') S.state = r.state;
   if (typeof r.homed === 'number') S.homed = r.homed;
   if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
+  if (typeof r.last_error === 'number') S.last_error = r.last_error;
+  if (typeof r.end_line === 'number') S.end_line = r.end_line;
   render();
 }
 

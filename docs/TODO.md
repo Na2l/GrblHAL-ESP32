@@ -115,8 +115,15 @@ was written.
 - [ ] `job.total` is a line count taken once at start, and percent is byte-based
       (`pos/size`) because that is what the streamer exposes. Report lines instead
       once the plugin counts them.
-- [ ] On completion or abort: retract Z, `G90 G53 G0 X.. Y..` to the park position.
-- [ ] Errors: report the failing line number and the controller's `error:N`, not "failed".
+- [x] On completion or abort: park. Firmware-side, not from the browser: `on_file_end`
+      arms it and the grbl-task snapshot runs one command per tick while Idle -
+      `G90` / `G91G0Z5` (relative, so it does not depend on where the file stopped) /
+      `G90` / `G53G0X..Y..` to the origin (work zero + offset). It stands down if the
+      machine is not homed (after the retract) or in alarm. Landed 2026-11-28, **not yet
+      exercised with a real job**.
+- [x] Errors: `/api/poll` carries `last_error` (the parser status the file ended with)
+      and `end_line`; the Run card shows "Stopped at line N - error:X" instead of
+      "failed". Live on the board as `last_error:0, end_line:0` when idle.
 
 **Acceptance:** a 200-line test file runs to the end unattended; pause holds within a
 block; stop ends in Idle without an alarm; the line counter matches the file.
