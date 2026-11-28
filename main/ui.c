@@ -38,6 +38,7 @@
 #include "grbl/settings.h"
 #include "grbl/spindle_control.h"
 #include "grbl/state_machine.h"
+#include "grbl/stream.h"
 #include "grbl/system.h"
 #include "grbl/task.h"
 #include "grbl/vfs.h"
@@ -56,7 +57,7 @@
 #define UI_JSON_MAX 3072
 
 typedef struct {
-    volatile uint8_t state;
+    volatile uint32_t state;                // state_t is a bitmask: STATE_TOOL_CHANGE is bit 9
     volatile float pos[N_AXIS];
     volatile float mpos[N_AXIS];         // machine coords: pos + work offset
     volatile uint8_t limits;
@@ -193,7 +194,7 @@ static void ui_snapshot_task (void *arg)
     probe_state_t probe = {0};
     spindle_t *spindle;
 
-    ui_status.state = (uint8_t)state_get();
+    ui_status.state = (uint32_t)state_get();
     ui_status.alarm = (ui_status.state & STATE_ALARM) ? (uint8_t)sys.alarm : 0;
     if(ui_status.alarm != 0)
         ui_status.last_alarm = ui_status.alarm;
@@ -254,7 +255,7 @@ static void ui_snapshot_task (void *arg)
 // Helpers
 // ---------------------------------------------------------------------------
 
-static const char *ui_state_name (uint8_t state)
+static const char *ui_state_name (uint32_t state)
 {
     if(state & STATE_ALARM)
         return "Alarm";
@@ -552,7 +553,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              // that started in between made the UI show "Idle" over a suspended job - so
              // the dialog never opened.
              (gc_state.flags.tool_change || (state_get() & STATE_TOOL_CHANGE)) ? "Tool change"
-                                                                              : ui_state_name((uint8_t)state_get()),
+                                                                              : ui_state_name((uint32_t)state_get()),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
              ui_num(ui_status.pos[3]),
@@ -1051,12 +1052,26 @@ static esp_err_t ui_diag_handler (httpd_req_t *req)
 
     snprintf(buf, sizeof(buf),
              "{\"ok\":true,\"hook_installed\":%s,\"orig_set\":%s,\"head\":%u,\"tail\":%u,"
-             "\"write_ptr\":%u,\"ui_write_ptr\":%u}",
+             "\"write_ptr\":%u,\"ui_write_ptr\":%u,"
+             // Job/stream state: a suspended file stream is invisible in '?' and in the
+             // poll's state name, so it is reported here while the tool change is sorted out.
+             "\"state\":%u,\"streaming\":%s,\"tc_flag\":%s,\"suspend\":%u,"
+             "\"tool\":%d,\"pending\":%d,\"tc_mode\":%u,\"tc_opts\":%u}",
              hal.stream.write == ui_write ? "true" : "false",
              ui_orig_write != NULL ? "true" : "false",
              (unsigned)ui_rb_head, (unsigned)ui_rb_tail,
              (unsigned)(uintptr_t)hal.stream.write,
-             (unsigned)(uintptr_t)ui_write);
+             (unsigned)(uintptr_t)ui_write,
+             (unsigned)state_get(),
+             stream_is_file() ? "true" : "false",
+             gc_state.flags.tool_change ? "true" : "false",
+             (unsigned)stream_is_rx_suspended(),
+             gc_state.tool ? (int)gc_state.tool->tool_id : -1,
+             (int)gc_state.tool_pending,
+             (unsigned)settings.tool_change.mode,
+             (unsigned)((settings.flags.no_restore_position_after_M6 ? 0 : 0b001) |
+                        (settings.flags.tool_change_at_g30 ? 0b010 : 0) |
+                        (settings.flags.tool_change_fast_pulloff ? 0b100 : 0)));
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1231,6 +1246,11 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 static esp_err_t ui_poll_handler (httpd_req_t *req)
 {
     static char buf[2048];
+    // Live, not the snapshot: the snapshot task runs in the grbl loop, and that loop is
+    // blocked while a tool change waits for its ACK. Reading ui_status there meant the
+    // poll showed a frozen "Run" and the tool change was invisible to the UI.
+    uint32_t live_state = (uint32_t)state_get();
+    bool tool_change = gc_state.flags.tool_change || (live_state & STATE_TOOL_CHANGE) != 0;
     char out[768], esc[1024], job[192];
     size_t len = 0;
     char val[8];
@@ -1261,7 +1281,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
-             ui_state_name(ui_status.state),
+             tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
              ui_num(ui_status.pos[3]),
