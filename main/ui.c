@@ -858,6 +858,35 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 }
 
 // DELETE /api/job - soft reset: ends the stream and leaves the machine Idle.
+// Tool change settings: mode, parking options and the stored park position, read on demand
+// by the settings card. Read here rather than in /api/poll: settings_read_coord_data() goes
+// through the NVS layer and rewrites a zero vector if the stored entry fails its checksum,
+// which is not something to do four times a second.
+static esp_err_t ui_toolchange_handler (httpd_req_t *req)
+{
+    char buf[256];
+    coord_system_data_t g30;
+    bool has_g30 = settings_read_coord_data(CoordinateSystem_G30, &g30);
+
+    snprintf(buf, sizeof(buf),
+             "{\"ok\":true,\"mode\":%u,\"opts\":%u,\"has_g30\":%s,"
+             "\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"tool\":%d,\"pending\":%d}",
+             (unsigned)settings.tool_change.mode,
+             (unsigned)((settings.flags.no_restore_position_after_M6 ? 0 : 0b001) |
+                        (settings.flags.tool_change_at_g30 ? 0b010 : 0) |
+                        (settings.flags.tool_change_fast_pulloff ? 0b100 : 0)),
+             has_g30 ? "true" : "false",
+             (double)g30.coord.values[X_AXIS],
+             (double)g30.coord.values[Y_AXIS],
+             (double)g30.coord.values[Z_AXIS],
+             gc_state.tool ? (int)gc_state.tool->tool_id : -1,
+             (int)gc_state.tool_pending);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, buf);
+}
+
 static esp_err_t ui_job_stop_handler (httpd_req_t *req)
 {
     return ui_ok_job(req, ui_rt_command(CMD_RESET), "busy");
@@ -1526,6 +1555,7 @@ static void ui_start (void *arg)
         { .uri = "/api/realtime",  .method = HTTP_GET,    .handler = ui_realtime_handler },
         { .uri = "/api/job",       .method = HTTP_POST,   .handler = ui_job_handler },
         { .uri = "/api/job",       .method = HTTP_DELETE, .handler = ui_job_stop_handler },
+        { .uri = "/api/toolchange", .method = HTTP_GET,   .handler = ui_toolchange_handler },
         { .uri = "/api/jog",       .method = HTTP_GET,    .handler = ui_jog_handler },
         { .uri = "/api/zero",      .method = HTTP_GET,    .handler = ui_zero_handler },
         { .uri = "/api/home",      .method = HTTP_GET,    .handler = ui_home_handler },

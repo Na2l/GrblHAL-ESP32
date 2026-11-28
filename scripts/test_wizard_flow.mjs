@@ -118,6 +118,8 @@ const server = http.createServer((req, res) => {
         }
         return json(res, { ok: true });
       }
+      case '/api/toolchange': return json(res, { ok: true, mode: 1, opts: 3, has_g30: true,
+        x: -169.449, y: -87.314, z: -2.0, tool: 0, pending: -1 });
       case '/api/command': sent.push(body); return json(res, { ok: true });
       case '/api/zero': sent.push('zero ' + q.get('axis')); return json(res, { ok: true });
       case '/api/jog': sent.push('jog ' + q.toString()); return json(res, { ok: true });
@@ -227,6 +229,16 @@ check('setup wizard: Motors page shows one checkbox per axis',
   (await page.evaluate(() => document.querySelectorAll('#setupbody .axchk').length)) === 4);
 check('setup wizard: no link out to a separate page',
   !(await page.evaluate(() => [...document.querySelectorAll('#setupbody button')].some(b => /Open motors page/.test(b.textContent)))));
+check('machine settings carries a Tool change card',
+  await page.evaluate(() => !!document.querySelector('#p-settings-machine #tcbox')));
+check('tool change: Manual is the selected mode, SemiAutomatic is not offered',
+  await page.evaluate(() => {
+    const box = document.getElementById('tcbox');
+    if (!box) return false;
+    const manual = [...box.querySelectorAll('input[name="tcmode"]')].find(i => i.value === '1');
+    const semi = [...box.querySelectorAll('input[name="tcmode"]')].find(i => i.value === '3');
+    return !!manual && manual.checked && !!semi && semi.disabled;
+  }));
 check('machine settings carries a Motors card (change it later)',
   await page.evaluate(() => !!document.querySelector('#p-settings-machine .motorsbox')));
 await page.click('#setupwnext');                            // Next must save and advance
@@ -346,14 +358,19 @@ check('WCS: ends 5 mm above the surface, never at Z0',
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {
   WIZ.done.z = false; S.probe = false; S.state = 'Idle'; S.mz = -95;
-  window.__busyOnce = 'G90 G53 G0 Z-90.000 F300';   // refuse the retract exactly once
+  window.__busyOnce = true;                         // refuse the retract exactly once
   window.__liftTries = 0;
   const of = window.fetch;
   window.__origFetch = window.__origFetch || of;
   window.fetch = function (u, o) {
-    if (String(u).includes('/api/command') && o && /^G90 G53 G0 Z[-\d.]+ F300$/.test(o.body || '')) window.__liftTries++;
-    if (String(u).includes('/api/command') && o && o.body === window.__busyOnce) {
-      window.__busyOnce = null;
+    // the lift is an absolute, clamped move whose target depends on the live Z
+    // either form is the retract: absolute+clamped when the machine Z is known, relative
+    // G91 when it is not
+    const isLift = String(u).includes('/api/command') &&
+                   /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test((o && o.body) || '');
+    if (isLift) window.__liftTries++;
+    if (isLift && window.__busyOnce) {
+      window.__busyOnce = false;
       return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
     }
     return window.__origFetch.apply(this, arguments);
@@ -364,7 +381,8 @@ const probed = await page.evaluate(() => wizProbeZ());
 await page.waitForTimeout(2500);
 check('probe: zeroes Z and retracts', probed === true, String(probed));
 check('probe: a "busy" retract is retried until it is accepted',
-  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G90 G53 G0 Z-90.000 F300'),
+  (await page.evaluate(() => window.__liftTries)) >= 2 &&
+  sent.some(c => /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test(c)),
   'attempts ' + await page.evaluate(() => window.__liftTries) + ' | sent: ' + JSON.stringify(sent));
 
 // ---- version lives on the settings page, not in the header ---------------
@@ -541,13 +559,14 @@ await page.evaluate(() => { wizRender(); wizRender(); });
 await page.waitForTimeout(400);
 check('change bit: the lift is not repeated on every render',
   sent.filter(c => /^G90 G53 G0 Z[-\d.]+ F300$/.test(c)).length === liftCount, 'sends: ' + liftCount);
-check('change bit: the park position is explained, not just a $ number',
-  /not configured/.test(await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent || '')),
-  await page.evaluate(() => (document.getElementById('parkstate') || {}).textContent));
-sent.length = 0;
-await page.evaluate(() => wizParkEnable());
-await page.waitForTimeout(300);
-check('change bit: enabling M6 parking sets the option bit in $346, not the mode', sent.includes('$346=3'), sent.join(' | '));
+check('change bit: it says where M6 parks and points at Settings, nothing else',
+  await page.evaluate(() => {
+    const t = document.querySelector('#wizbody').textContent;
+    return /M6 parks at/.test(t) && /Settings/.test(t);
+  }));
+check('change bit: no configuration buttons left on a job step',
+  await page.evaluate(() => ![...document.querySelectorAll('#wizbody button')]
+    .some(b => /Set park here|Use it for M6/.test(b.textContent))));
 
 await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
@@ -860,14 +879,17 @@ check('WCS: ends 5 mm above the surface, never at Z0',
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {
   WIZ.done.z = false; S.probe = false; S.state = 'Idle'; S.mz = -95;
-  window.__busyOnce = 'G91 G0 Z5 F300';       // refuse the retract exactly once
+  window.__busyOnce = true;                         // refuse the retract exactly once
   window.__liftTries = 0;
   const of = window.fetch;
   window.__origFetch = window.__origFetch || of;
   window.fetch = function (u, o) {
-    if (String(u).includes('/api/command') && o && o.body === 'G91 G0 Z5 F300') window.__liftTries++;
-    if (String(u).includes('/api/command') && o && o.body === window.__busyOnce) {
-      window.__busyOnce = null;
+    // either form is the retract: absolute+clamped, or relative when Z is unknown
+    const isLift = String(u).includes('/api/command') &&
+                   /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test((o && o.body) || '');
+    if (isLift) window.__liftTries++;
+    if (isLift && window.__busyOnce) {
+      window.__busyOnce = false;
       return Promise.resolve(new Response(JSON.stringify({ok:false, msg:'busy'}), {status:200, headers:{'content-type':'application/json'}}));
     }
     return window.__origFetch.apply(this, arguments);
@@ -878,7 +900,8 @@ const probed = await page.evaluate(() => wizProbeZ());
 await page.waitForTimeout(2500);
 check('probe: zeroes Z and retracts', probed === true, String(probed));
 check('probe: a "busy" retract is retried until it is accepted',
-  (await page.evaluate(() => window.__liftTries)) >= 2 && sent.includes('G91 G0 Z5 F300'),
+  (await page.evaluate(() => window.__liftTries)) >= 2 &&
+  sent.some(c => /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test(c)),
   'attempts ' + await page.evaluate(() => window.__liftTries));
 
 // ---- version lives on the settings page, not in the header ---------------

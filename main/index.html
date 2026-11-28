@@ -301,6 +301,9 @@ canvas{width:100%;height:220px;display:block}
     Unselected axes are hidden from the DRO and the jog pad.</div>
    <div class="motorsbox row" style="margin-top:10px"></div>
    <div class="row" style="margin-top:10px"><button class="p" onclick="motorsSave('#p-settings-machine')">Save motors</button></div></div>
+  <div class="card"><h3>Tool change</h3>
+   <div class="small">How the machine behaves when a job asks for another tool (<code>M6</code>), and where it parks.</div>
+   <div id="tcbox" class="small" style="margin-top:10px">loading...</div></div>
   <div class="card"><h3>Parameters <button class="iBtn" onclick="showHelp('params')" title="What do these mean?">ⓘ</button></h3>
    <div id="mtables" class="small">loading…</div>
    <div class="row" style="margin-top:10px;align-items:center">
@@ -1913,6 +1916,7 @@ setInterval(() => { wizSessionWatch().catch(() => {}); }, 5000);
 // Bounded, and conservative: anything unexpected falls back to page 1 rather than
 // resuming a page whose prerequisites are no longer true.
 async function wizOpen () {
+  if (TC.mode === null) await tcLoad();      // park/mode readout on the Change-bit page
   const s = await wizSessionRead();
 
   if (s && s.v === 1 && s.project) {
@@ -2604,6 +2608,7 @@ const ICO = {
   home:   '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
   cross:  '<circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
   zdown:  '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/>',
+  zup:    '<path d="M12 21V9"/><path d="M7 14l5-5 5 5"/><path d="M4 4h16"/>',
   layers: '<path d="M3 8h18"/><path d="M3 13h18"/><path d="M3 18h18"/>',
   grid:   '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 10h16M4 15h16M10 4v16M15 4v16"/>',
   play:   '<path d="M8 5l11 7-11 7z"/>',
@@ -3093,7 +3098,16 @@ async function wizCmd (line, tries) {
 }
 
 async function wizLiftZ (mm) {
-  const target = wizLiftTarget(mm);
+  // Ask the machine for its position and the top of travel now, rather than reusing the
+  // last poll: the head may have moved since.
+  const d = await livePoll().catch(() => null);
+  const mz = d && typeof d.mz === 'number' ? d.mz : null;
+  const top = d && typeof d.home_z === 'number' ? d.home_z : null;
+
+  let target = null;
+  if (mz !== null)
+    target = top === null ? mz + Math.abs(mm) : Math.min(mz + Math.abs(mm), top);
+
   const lifted = target !== null
     ? await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`)
     : await wizCmd(`G91 G0 Z${Math.abs(mm)} F300`);
@@ -3399,14 +3413,16 @@ function wizChangeBitStep (bit) {
     `head is clear of the work. File: <code>${file}</code>.`,
     alarm
       ? `<button class="p" onclick="unlockAlarm()">Unlock ($X)</button>`
-      : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}>${ico('zdown')}Lift Z 5 mm</button>`) +
+      : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}
+           title="Raise Z 5 mm, but never past the top of travel">${ico('zup')}Lift Z 5 mm</button>
+         <span class="small muted" id="bitliftmsg">${bitAtTop() ? 'Z is already at the top' : ''}</span>`) +
     (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
     `<div class="card"><h3>Which bit</h3>
       <div class="small">Diameter: <b id="bitdia">reading the file header...</b></div>
       <div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the
        CAM assumed, not proof of what is in the collet - nothing here can check that.</div></div>
     <div class="small muted" id="bitmsg" style="margin-top:8px"></div>` +
-    parkCardHTML();
+    parkReadoutHTML();
 
   if (movable && !WIZ.lifted[key]) wizBitLift(key);
 
@@ -3421,6 +3437,10 @@ function wizChangeBitStep (bit) {
 // Target for a lift of `mm`, clamped to the machine's Z home. A blind relative lift at the
 // top of travel drives the carriage into the switch - that is what raised the hard-limit
 // alarm twice while walking this page.
+function bitAtTop () {
+  return typeof S.mz === 'number' && typeof S.home_z === 'number' && (S.home_z - S.mz) < 0.05;
+}
+
 function wizLiftTarget (mm) {
   const mz = typeof S.mz === 'number' ? S.mz : null;
   if (mz === null) return null;
@@ -3429,66 +3449,56 @@ function wizLiftTarget (mm) {
 }
 
 async function wizBitLift (key, manual) {
-  if (WIZ.lifted[key] || S.state !== 'Idle' || !wizHomed()) return false;
-  WIZ.lifted[key] = true;
-
   const msg = $('#bitmsg');
-  if (msg) msg.textContent = manual ? 'Lifting Z 5 mm...' : 'Lifting Z 5 mm so the bit can be changed...';
 
-  // Clamped lift: 5 mm up, but never above the homed Z position. At the top of travel a
-  // blind +5 mm drives the carriage into the switch (hard-limit alarm, which is exactly
-  // what happened the first time this page ran).
-  const target = wizLiftTarget(5);
+  // ASK THE MACHINE, do not assume: a fresh poll at the moment of the press gives the real
+  // state, the real machine Z and the real top of travel. The cached S is up to a poll old
+  // and may describe a head that has since moved.
+  const d = await livePoll().catch(() => null);
+  if (!d) { if (msg) msg.textContent = 'The controller did not answer.'; return false; }
 
-  const mzNow = typeof S.mz === 'number' ? S.mz : null;
+  if (d.state !== 'Idle') {
+    if (msg) msg.textContent = `The machine must be Idle to lift Z (it is ${d.state}).`;
+    return false;
+  }
+  if (((d.homed || 0) & 7) !== 7) {
+    if (msg) msg.textContent = 'Home the machine first - a lift needs machine coordinates.';
+    return false;
+  }
 
-  if (target !== null && mzNow !== null && target - mzNow < 0.05) {
-    WIZ.lifted[key] = true;
-    if (msg) msg.textContent = 'Z is already as high as it can go. Fit the bit, then press Continue.';
+  const mz = typeof d.mz === 'number' ? d.mz : null;
+  const top = typeof d.home_z === 'number' ? d.home_z : null;
+  if (mz === null) { if (msg) msg.textContent = 'The controller did not report machine Z.'; return false; }
+
+  const target = top === null ? mz + 5.0 : Math.min(mz + 5.0, top);
+  const room = target - mz;
+
+  if (room < 0.05) {
+    if (msg) msg.textContent = `Z is already at the top (machine Z ${mz.toFixed(2)}, top ${top === null ? '?' : top.toFixed(2)}) - nothing to lift.`;
     return true;
   }
 
-  const ok = target !== null
-    ? await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`)
-    : await wizLiftZ(5);
-  // A refused lift must stay retryable: clearing the flag is what allows the button
-  // to try again instead of sitting there having failed silently.
+  WIZ.lifted[key] = true;                       // a move is being attempted
+  if (msg) msg.textContent = `Lifting Z ${room.toFixed(1)} mm (machine Z ${mz.toFixed(2)} -> ${target.toFixed(2)})...`;
+
+  const ok = await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`);
+
+  // A refused lift must stay retryable.
   if (!ok) WIZ.lifted[key] = false;
-  if (msg) msg.textContent = ok ? 'Z lifted 5 mm. Fit the bit, then press Continue.'
-                               : 'Lift refused - raise Z by hand before touching the bit.';
+  if (msg) msg.textContent = ok
+    ? 'Z lifted. Fit the bit, then press Continue.'
+    : 'Lift refused - raise Z by hand before touching the bit.';
   return !!ok;
 }
 
-// Park for the bit change (section 2): M6 goes to the G30 position when
-// settings.flags.tool_change_at_g30 is set. Both are configurable from here, so the
-// operator never has to remember which $ number holds which bit.
-function parkCardHTML () {
-  const flags = S.tc_flags || 0;
-  const on = (flags & 0b010) !== 0;
-  return `<div class="card"><h3>Park position for M6</h3>
-    <div class="small">Before a tool change the machine retracts Z and moves to its park
-      position: <b id="parkstate">${on ? 'at the stored G30 position' : 'not configured - M6 stays where it is'}</b>.
-      Mode: <b>${(S.tc_mode || 0) === 0 ? 'Manual' : 'SemiAutomatic'}</b>.</div>
-    <div class="row" style="margin-top:10px">
-      <button data-need-idle onclick="wizParkSet()" title="Store the current position as G30">Set park here (G30.1)</button>
-      <button data-need-idle onclick="wizParkEnable()" ${on ? 'disabled' : ''}>Use it for M6</button></div>
-    <div class="small muted" id="parkmsg" style="margin-top:8px"></div></div>`;
-}
-
-async function wizParkSet () {
-  const msg = $('#parkmsg');
-  if (msg) msg.textContent = 'Storing the current position as the park position...';
-  const r = await cmdLine('G30.1');
-  if (msg) msg.textContent = (r && r.ok) ? 'Stored. Now press "Use it for M6".' : 'Refused - is the machine Idle?';
-}
-
-async function wizParkEnable () {
-  const msg = $('#parkmsg');
-  const flags = (S.tc_flags || 0) | 0b010;          // keep the other bits as they are
-  if (msg) msg.textContent = 'Enabling M6 parking...';
-  // $346 holds the tool change OPTIONS (park bits); $341 is the mode (0..4).
-  const r = await cmdLine('$346=' + flags);
-  if (msg) msg.textContent = (r && r.ok) ? 'M6 will park there. Verify with M6 before trusting it.' : 'Refused.';
+// Read-only on this page by design: where M6 parks is machine configuration and now lives
+// in Settings -> Machine -> Tool change. Saying it here keeps the prompt truthful without
+// putting a "store the current position" button inside a job step.
+function parkReadoutHTML () {
+  const on = (((TC.opts || S.tc_flags || 0) & 0b010)) !== 0;
+  const where = TC.has_g30 ? `X ${TC.x.toFixed(1)} Y ${TC.y.toFixed(1)}` : 'the current position';
+  return `<div class="small muted" style="margin-top:6px">M6 parks at <b>${on ? where : 'where it is'}</b>` +
+         ` - change it in Settings &rarr; Machine &rarr; Tool change.</div>`;
 }
 
 // Alignment drills: two holes through the registration pattern so the flipped board
@@ -3660,6 +3670,98 @@ function motorsHTML () {
       <input type="checkbox" class="axchk" data-ax="${i}" ${axisOn(i) ? 'checked' : ''}> ${'XYZA'[i]}</label>`).join('');
 }
 
+// ---- tool change settings --------------------------------------------------
+// One place for the M6 behaviour: the mode, where it parks, and what it does afterwards.
+// The Change-bit page used to carry this, which put a configuration button in the middle of
+// a job step - and "Set park here" stores the CURRENT position, so it is easy to get wrong.
+let TC = { mode: null, opts: 0, has_g30: false, x: 0, y: 0, z: 0 };
+
+const TC_MODES = [
+  { n: 1, name: 'Manual', why: 'Stop, retract Z, park and wait for you to fit the bit and press OK. No tool setter needed.' },
+  { n: 3, name: 'SemiAutomatic', why: 'Needs a tool setter wired to the controller - this machine has none.', off: true },
+  { n: 4, name: 'Ignore M6', why: 'Tool changes are skipped silently. Only for boards cut with a single tool.' }
+];
+
+async function tcLoad () {
+  try { TC = await api('/api/toolchange'); } catch (e) {}
+  tcRender();
+}
+
+function tcRender () {
+  const box = $('#tcbox');
+  if (!box) return;
+  const mode = TC.mode;
+  const opts = TC.opts || 0;
+  const park = TC.has_g30
+    ? `X ${TC.x.toFixed(3)} / Y ${TC.y.toFixed(3)} / Z ${TC.z.toFixed(3)}`
+    : 'not set yet';
+
+  box.innerHTML =
+    `<div><b>Mode</b> <span class="badge" style="background:var(--grn)">${(TC_MODES.find(m => m.n === mode) || {}).name || mode}</span></div>`
+  + TC_MODES.map(m => `<label class="opt"${m.off ? ' style="opacity:.45"' : ''}>
+      <input type="radio" name="tcmode" value="${m.n}"${m.n === mode ? ' checked' : ''}${m.off ? ' disabled' : ''}>
+      <span><b>${m.name}${m.off ? ' - unavailable' : ''}</b><small>${m.why}</small></span></label>`).join('')
+  + `<div class="small" style="color:var(--warn);margin-top:8px">This machine has no tool changer or tool setter: <b>Manual</b> is the mode that works.</div>`
+  + `<div class="row" style="margin-top:10px"><button class="p" onclick="tcSaveMode()">Save mode</button></div>`
+  + `<div style="margin-top:14px"><b>Park position</b> <span class="badge" style="background:${TC.has_g30 ? 'var(--grn)' : 'var(--warn)'}">${TC.has_g30 ? 'set' : 'not set'}</span></div>`
+  + `<div class="small muted" style="margin-top:4px">${park} - Z is retracted to the top first.</div>`
+  + `<div class="row" style="margin-top:8px">
+       <button data-need-idle onclick="tcSetPark()">Set park here (G30.1)</button>
+       <button data-need-idle onclick="tcGoPark()"${TC.has_g30 ? '' : ' disabled'}>Go to park</button></div>`
+  + `<div class="small muted" style="margin-top:4px">"Set park here" stores the current position - jog over the middle of the bed first.</div>`
+  + `<div style="margin-top:14px"><b>Behaviour</b></div>`
+  + `<label class="opt"><input type="checkbox" id="tcatpark"${(opts & 0b010) ? ' checked' : ''}>
+       <span><b>Change the tool at the park position</b><small>$346 bit 0b010 - M6 uses G30 instead of staying put.</small></span></label>`
+  + `<label class="opt"><input type="checkbox" id="tcrestore"${(opts & 0b001) ? ' checked' : ''}>
+       <span><b>Restore the position after M6</b><small>$346 bit 0b001 - return to where the job stopped.</small></span></label>`
+  + `<div class="row" style="margin-top:10px"><button class="p" onclick="tcSaveBehaviour()">Save behaviour</button></div>`
+  + `<div class="small muted" id="tcmsg" style="margin-top:8px"></div>`;
+}
+
+async function tcSaveMode () {
+  const el = document.querySelector('input[name="tcmode"]:checked');
+  const msg = $('#tcmsg');
+  if (!el) return;
+  const r = await cmdLine('$341=' + el.value);
+  if (msg) msg.textContent = (r && r.ok) ? 'Mode saved.' : 'Refused - is the machine Idle?';
+  tcLoad();
+}
+
+async function tcSaveBehaviour () {
+  const opts = (TC.opts || 0);
+  let bits = (opts & 0b100);                    // keep the pull-off bit
+  if ($('#tcrestore') && $('#tcrestore').checked) bits |= 0b001;
+  if ($('#tcatpark') && $('#tcatpark').checked) bits |= 0b010;
+  const msg = $('#tcmsg');
+  const r = await cmdLine('$346=' + bits);
+  if (msg) msg.textContent = (r && r.ok) ? 'Behaviour saved.' : 'Refused - is the machine Idle?';
+  tcLoad();
+}
+
+async function tcSetPark () {
+  const msg = $('#tcmsg');
+  if (S.state !== 'Idle') { if (msg) msg.textContent = 'The machine must be Idle.'; return; }
+  const r = await cmdLine('G30.1');
+  if (msg) msg.textContent = (r && r.ok) ? 'Park position stored at the current position.' : 'Refused.';
+  tcLoad();
+}
+
+async function tcGoPark () {
+  const msg = $('#tcmsg');
+  if (!TC.has_g30) return;
+  const d = await livePoll().catch(() => null);           // ask the machine, do not assume
+  if (!d || d.state !== 'Idle' || ((d.homed || 0) & 7) !== 7) {
+    if (msg) msg.textContent = 'Idle and homed first.';
+    return;
+  }
+  const top = typeof d.home_z === 'number' ? d.home_z : null;
+  if (top === null) { if (msg) msg.textContent = 'The controller did not report the top of travel.'; return; }
+  await cmdLine('G90 G53 G0 Z' + top.toFixed(3) + ' F300');
+  await wizWaitState(['Idle', 'Alarm'], 20000);
+  const r = await cmdLine(`G90 G53 G0 X${TC.x.toFixed(3)} Y${TC.y.toFixed(3)} F800`);
+  if (msg) msg.textContent = (r && r.ok) ? 'Moving to the park position.' : 'Move refused.';
+}
+
 async function motorsSave (scope) {
   let mask = 0;
   document.querySelectorAll(scope + ' .axchk').forEach(c => { if (c.checked) mask |= 1 << (+c.dataset.ax); });
@@ -3764,7 +3866,7 @@ function showPage(name, from) {
   if (name === 'heightmap') { hmLoad(); }
   if (name === 'wizard-pcb') wizOpen();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
-  if (name === 'settings-machine') { mountMachineCards(); machineLoad(); }
+  if (name === 'settings-machine') { mountMachineCards(); machineLoad(); tcLoad(); }
   if (name === 'motors') { const box = document.querySelector('#p-motors .motorsbox'); if (box) box.innerHTML = motorsHTML(); axesPaint(); }
   const mb = document.querySelector('#p-settings-machine .motorsbox');
   if (mb && !mb.childElementCount) mb.innerHTML = motorsHTML();
