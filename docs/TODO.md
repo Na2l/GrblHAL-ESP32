@@ -122,10 +122,19 @@ was written.
       which is blocked while the ACK is awaited, so it froze too); the UI also sent realtime
       bytes straight to `protocol_enqueue_realtime_command()`, bypassing the handler the
       suspended stream installs (fixed via `stream_inject_rt`, now a local patch). One run
-      of the same file then reached `STATE_TOOL_CHANGE` (512) while the next stayed in
-      `STATE_CYCLE` (8) with `pending tool 1` and never entered the tool change, so `0xA3`
-      has nothing to release. **Open**: instrument `tool_change.c`'s M6 path instead of
-      sampling the state from outside.
+      Then, with the machine homed and both hooks installed (`tc_hook`, `suspend_fn` in
+      `/api/diag`), the tool change engages reliably: `state 512`, `/api/poll` says
+      `Tool change`, the job sits at `line 6 of 11` and the instrumented trace reads
+      `TC: enter -> retracting -> retracted -> sync -> synced`. Two earlier runs had stayed
+      in `STATE_CYCLE` (8) with a pending tool instead; that difference is **not explained**
+      yet - with the current build it engaged on both attempts.
+      **Still open: the release.** Neither `0xA3`, nor `0x7E`, nor both in sequence resume
+      it from HTTP. `state_await_toolchanged` (`state_machine.c:465`) leaves the state on
+      `EXEC_CYCLE_START` only when `gc_state.flags.tool_change` is already cleared, which is
+      `grbl.on_toolchange_ack`'s job - and `await_toolchange_ack` (`stream.c:173`) refuses the
+      byte unless `!stream.rxbuffer->backup`, which the plugin's own suspension does not
+      arrange. Next: give `stream.c` an explicit `stream_ack_toolchange()` (submodule patch)
+      or make `stream_inject_rt()` clear that gate, then verify the whole sequence.
 - Known limitation: `job.total` is a line count taken once at start, and percent is byte-based
       (`pos/size`) because that is what the streamer exposes. Report lines instead
       once the plugin counts them.

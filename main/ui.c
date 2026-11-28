@@ -1048,7 +1048,7 @@ static esp_err_t ui_files_delete_handler (httpd_req_t *req)
 
 static esp_err_t ui_diag_handler (httpd_req_t *req)
 {
-    static char buf[256];
+    static char buf[512];
 
     snprintf(buf, sizeof(buf),
              "{\"ok\":true,\"hook_installed\":%s,\"orig_set\":%s,\"head\":%u,\"tail\":%u,"
@@ -1056,7 +1056,10 @@ static esp_err_t ui_diag_handler (httpd_req_t *req)
              // Job/stream state: a suspended file stream is invisible in '?' and in the
              // poll's state name, so it is reported here while the tool change is sorted out.
              "\"state\":%u,\"streaming\":%s,\"tc_flag\":%s,\"suspend\":%u,"
-             "\"tool\":%d,\"pending\":%d,\"tc_mode\":%u,\"tc_opts\":%u}",
+             "\"tool\":%d,\"pending\":%d,\"tc_mode\":%u,\"tc_opts\":%u,"
+             // Tool change needs the HAL hooks AND a stream that can suspend; both are
+             // decided at init time from the mode that was stored then.
+             "\"tc_hook\":%s,\"suspend_fn\":%s,\"ack_hook\":%s}",
              hal.stream.write == ui_write ? "true" : "false",
              ui_orig_write != NULL ? "true" : "false",
              (unsigned)ui_rb_head, (unsigned)ui_rb_tail,
@@ -1071,7 +1074,10 @@ static esp_err_t ui_diag_handler (httpd_req_t *req)
              (unsigned)settings.tool_change.mode,
              (unsigned)((settings.flags.no_restore_position_after_M6 ? 0 : 0b001) |
                         (settings.flags.tool_change_at_g30 ? 0b010 : 0) |
-                        (settings.flags.tool_change_fast_pulloff ? 0b100 : 0)));
+                        (settings.flags.tool_change_fast_pulloff ? 0b100 : 0)),
+             hal.tool.change != NULL ? "true" : "false",
+             hal.stream.suspend_read != NULL ? "true" : "false",
+             grbl.on_toolchange_ack != NULL ? "true" : "false");
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1279,7 +1285,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,"
              "\"tc_flags\":%u,\"tc_mode\":%u,"
-             "\"last_error\":%u,\"end_line\":%lu,"
+             "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
              "\"job\":%s,\"out\":\"%s\"}",
              tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
@@ -1301,6 +1307,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              (unsigned)ui_status.tool,
              (unsigned)ui_status.tc_flags,
              (unsigned)ui_status.tc_mode,
+             (unsigned)live_state,
              (unsigned)ui_job_error,
              (unsigned long)ui_job_end_line,
              (ui_job_json(job, sizeof(job)), job),
