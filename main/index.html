@@ -1789,6 +1789,31 @@ async function wizProbeHeightmap () {
   return false;
 }
 
+// Two devices, one file: the last writer wins and the other follows. Only while the
+// machine is idle and the wizard is on screen - never while a job runs, because the
+// controller owns the machine then and the page must not move under the operator.
+async function wizSessionWatch () {
+  const page = document.getElementById('p-wizard-pcb');
+  if (!page || !page.classList.contains('on')) return;
+  if (S.state !== 'Idle' || (S.job && S.job.state && S.job.state !== 'idle')) return;
+
+  const s = await wizSessionRead();
+  if (!s || s.v !== 1 || !s.updated) return;
+  if (s.device === DEVICE_ID) return;                 // our own write
+  if (WIZ.updated && s.updated <= WIZ.updated) return; // not newer than what we have
+
+  WIZ.project = s.project || WIZ.project;
+  WIZ.flipped = !!s.flipped;
+  WIZ.done = Object.assign({}, s.done || {});
+  WIZ.skipped = Object.assign({}, s.skipped || {});
+  WIZ.updated = s.updated;
+  WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
+
+  WIZ.adopting = true;
+  wizRender();
+  WIZ.adopting = false;
+}
+
 // End of the wizard: nothing is left running and the next start begins clean.
 function wizFinish () {
   wizSessionClear();
@@ -1801,6 +1826,15 @@ function wizFinish () {
 // step/flag change, read when the wizard opens; the controller's state overrides
 // whatever the file claims (alarm, running job, pending tool change).
 const SESSION_PATH = '/wizard.json';
+
+// One id per browser, so a device can tell its own writes from another tablet's.
+const DEVICE_ID = (() => {
+  try {
+    let id = localStorage.getItem('wizard.device');
+    if (!id) { id = 'dev-' + Math.random().toString(36).slice(2, 8); localStorage.setItem('wizard.device', id); }
+    return id;
+  } catch (e) { return 'dev-?'; }
+})();
 
 function wizSessionBody () {
   return JSON.stringify({
@@ -1815,8 +1849,8 @@ function wizSessionBody () {
       run_top: !!WIZ.done.run_top, run_bottom: !!WIZ.done.run_bottom
     },
     skipped: { flatten: !!WIZ.skipped.flatten, heightmap: !!WIZ.skipped.heightmap },
-    device: (typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent)) ? 'phone' : 'tablet',
-    updated: new Date().toISOString()
+    device: DEVICE_ID,
+    updated: WIZ.updated = new Date().toISOString()
   });
 }
 
@@ -1842,6 +1876,10 @@ async function wizSessionRead () {
   } catch (e) {}
   try { return JSON.parse(localStorage.getItem('wizard.session') || 'null'); } catch (e) { return null; }
 }
+
+// The two-device watch runs on its own timer: one small file every 5 s, and it does
+// nothing at all unless the wizard is on screen and the machine is idle.
+setInterval(() => { wizSessionWatch().catch(() => {}); }, 5000);
 
 // Bounded, and conservative: anything unexpected falls back to page 1 rather than
 // resuming a page whose prerequisites are no longer true.
@@ -3394,7 +3432,7 @@ function wizRender () {
 
   // Section 2b: the session file follows the page. Only when something actually
   // changed - a render happens on every poll-driven job update too.
-  if (WIZ.project) {
+  if (WIZ.project && !WIZ.adopting) {       // adopting is not a change of our own
     const body = wizSessionBody();
     if (body !== WIZ.lastSaved) {
       WIZ.lastSaved = body;

@@ -264,7 +264,9 @@ loses the project, the wizard step, the phase and the flip flag; the controller 
       Verified in the walkthrough: save at page 5, reload, reopen -> same project, same
       page; Cancel clears the file.
 - [x] The file is a hint; the controller wins (running job, tool change, alarm).
-- [ ] Two devices: the other device's `updated` is not compared yet - last writer wins
+- [x] Two devices: each browser has an id; the newest write wins and the other tablet
+      follows it within 5 s (`wizSessionWatch`) - but only while the wizard is on screen
+      and the machine is idle, never under a running job. Verified in the walkthrough.
       silently. The job itself is controller-owned, so two jobs still cannot start.
 - [x] Cleared on Cancel and on Finish.
 

@@ -629,6 +629,16 @@ check('session: a reload resumes the same project and page',
   (await page.evaluate(() => WIZ.step)) === 5 && (await page.evaluate(() => WIZ.project)) === 'relay4',
   'step ' + await page.evaluate(() => WIZ.step) + ' project ' + await page.evaluate(() => WIZ.project));
 
+// -- session: a second tablet moves the wizard on ------------------------
+await page.evaluate(() => { WIZ.step = 4; WIZ.updated = new Date(Date.now() - 60000).toISOString(); wizRender(); });
+wizard = { v: 1, project: 'relay4', step: 6, key: 'flatten', device: 'other-tablet',
+           flipped: false, done: {}, skipped: {},
+           updated: new Date(Date.now() + 60000).toISOString() };
+await page.evaluate(() => wizSessionWatch());
+await page.waitForTimeout(400);
+check('session: a newer write from another device is followed',
+  (await page.evaluate(() => WIZ.step)) === 6, 'step ' + await page.evaluate(() => WIZ.step));
+
 // -- cancel --------------------------------------------------------------
 page.once('dialog', async d => { try { await d.accept(); } catch (e) {} });                      // Cancel asks first
 await page.click('#p-wizard-pcb .wizfooter button.d');    // Cancel (the card also has a HALT)
