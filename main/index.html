@@ -3175,6 +3175,16 @@ function wizHeightmapStep () {
 // Drilling and profile use a different tool, so the surface zero from the copper
 // phases no longer applies: the page makes the operator probe again, then streams the
 // file exactly like the Run pages. Both are optional - Skip is offered.
+// The line the CAM writes: "(TOOL: V-bit 30.0 deg, tip 0.100 mm, ...)". Shown verbatim -
+// the operator needs the bit, not a diameter they have to decode.
+async function fileToolHeader (path) {
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path));
+    const m = (await r.text()).match(/\(TOOL:\s*([^)]*)\)/i);
+    return m ? m[1].trim() : null;
+  } catch (e) { return null; }
+}
+
 async function fileToolDia (path) {
   try {
     const r = await fetch('/api/file?path=' + encodeURIComponent(path));
@@ -3206,11 +3216,12 @@ function wizPhaseStep (kind) {
        collet - the controller cannot check what is fitted.</div></div>` +
     jobCardHTML(path);
 
-  fileToolDia(path).then(d => {
+  Promise.all([fileToolHeader(path), fileToolDia(path)]).then(([tool, d]) => {
     const el = $('#phasedia');
-    if (el) el.textContent = d === null
-      ? 'no TOOL DIAMETER in the file header - check the CAM output'
-      : `Ø${d.toFixed(3)} mm (from the file header)`;
+    if (!el) return;
+    el.textContent = tool || (d === null
+      ? 'no (TOOL:) line and no TOOL DIAMETER in the file header - regenerate with the helper'
+      : `Ø${d.toFixed(3)} mm (from the file header)`);
   });
   jobUpdate();
 }
@@ -3573,7 +3584,8 @@ function wizChangeBitStep (bit) {
          <span class="small muted" id="bitliftmsg">${bitAtTop() ? 'Z is already at the top' : ''}</span>`) +
     (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
     `<div class="card"><h3>Which bit</h3>
-      <div class="small">Diameter: <b id="bitdia">reading the file header...</b></div>
+      <div class="small"><b id="bittool">reading the file header...</b></div>
+      <div class="small muted" id="bitdia" style="margin-top:4px"></div>
       <div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the
        CAM assumed, not proof of what is in the collet - nothing here can check that.</div></div>
     <div class="small muted" id="bitmsg" style="margin-top:8px"></div>` +
@@ -3581,10 +3593,11 @@ function wizChangeBitStep (bit) {
 
   if (movable && !WIZ.lifted[key]) wizBitLift(key);
 
-  fileToolDiameter(file).then(d => {
-    const el = $('#bitdia');
-    if (el) el.textContent = d ? '\u00d8' + d + ' mm (from the file header)'
-                               : 'no TOOL DIAMETER in the file header - check the CAM output';
+  Promise.all([fileToolHeader(file), fileToolDiameter(file)]).then(([tool, d]) => {
+    const t = $('#bittool'), el = $('#bitdia');
+    if (t) t.textContent = tool || 'no (TOOL:) line in the file header - regenerate with the helper';
+    if (el) el.textContent = d ? '\u00d8' + d + ' mm effective width (from the file header)'
+                               : (tool ? '' : 'no TOOL DIAMETER in the file header either');
   });
 }
 

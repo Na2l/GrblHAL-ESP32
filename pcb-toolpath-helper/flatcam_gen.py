@@ -248,14 +248,40 @@ def drill_tools(args):
     return tools or {1: args.drill_tool}
 
 
+def tool_descriptions(args, tools):
+    """What each phase cuts with, from the parameters this job is generated with.
+
+    Written into the G-code as ``(TOOL: ...)`` so the wizard can show the operator the bit
+    the CAM actually used - the V-bit angle included, not just the derived diameter.
+    """
+    if getattr(args, "isolation_tool", None):
+        iso = "flat endmill %.4f mm" % args.isolation_tool
+    else:
+        iso = ("V-bit %.1f deg, tip %.3f mm, cut %.2f mm deep -> %.4f mm wide"
+               % (args.vbit_angle, args.vbit_tip, abs(args.z_cut),
+                  vbit_diameter(args.vbit_tip, args.vbit_angle, args.z_cut)))
+
+    if tools:
+        drills = ", ".join("%.3f mm" % d for d in sorted(set(tools.values())))
+    else:
+        drills = "%.3f mm" % args.drill_tool
+
+    profile = "cutout endmill %.3f mm, %.2f mm deep" % (args.cutout_tool, abs(args.cutout_depth))
+
+    return {"top": iso, "bottom": iso, "flip": iso,
+            "drills": "drill " + drills, "profile": profile}
+
+
 def postprocess_outputs(args):
-    """Apply the wizard contract (mode words, SmartPCB markers) to the output."""
+    """Apply the wizard contract (mode words, tool header, SmartPCB markers)."""
     tools = drill_tools(args)
+    desc = tool_descriptions(args, tools)
     for phase in PHASES + ("flip",):
         path = os.path.join(args.out, phase + ".nc")
         if not os.path.exists(path):
             continue
-        changes = postprocess.process_file(path, tools=tools if phase == "drills" else None)
+        changes = postprocess.process_file(path, tools=tools if phase == "drills" else None,
+                                           tool=desc.get(phase))
         print("post-processed %s%s" % (path, (": " + ", ".join(changes)) if changes else " (already OK)"))
 
 

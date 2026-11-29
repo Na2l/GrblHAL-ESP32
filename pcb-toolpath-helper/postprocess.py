@@ -18,6 +18,9 @@ TOOL_LINE_RE = re.compile(r"^\s*T(\d+)\s*$", re.I)
 M6_RE = re.compile(r"^\s*M0?6\b", re.I)
 XY_RE = re.compile(r"[XY]\s*-?[0-9.]+", re.I)
 MARKER_TAG = "(MSG, Change to Tool Dia"
+# Tool description written into the header: the wizard shows it verbatim, so the operator
+# reads the bit the CAM actually used instead of inferring one from a diameter.
+TOOL_TAG_RE = re.compile(r"^\s*\(TOOL:", re.I | re.M)
 
 HEADER_WORDS = ("G21", "G90", "G94")
 
@@ -54,6 +57,23 @@ def ensure_header(gcode, words=HEADER_WORDS):
     block = "".join(w + "\n" for w in missing)
     lines.insert(idx, block)
     return "".join(lines), missing
+
+
+def ensure_tool_header(gcode, tool):
+    """Insert ``(TOOL: ...)`` before the first block, unless the file already has one.
+
+    The description comes from the parameters the job was generated with (V-bit angle and
+    tip, drill diameters from the Excellon table, cutout tool), never from a guess.
+    """
+    if not tool or TOOL_TAG_RE.search(gcode):
+        return gcode, False
+
+    lines = gcode.splitlines(keepends=True)
+    idx = 0
+    while idx < len(lines) and (not lines[idx].strip() or lines[idx].lstrip().startswith("(")):
+        idx += 1
+    lines.insert(idx, "(TOOL: %s)\n" % tool)
+    return "".join(lines), True
 
 
 def parse_excellon_tools(text):
@@ -118,13 +138,17 @@ def inject_markers(gcode, tools, counts=None):
     return text + ("\n" if gcode.endswith(("\n", "\r\n")) else "")
 
 
-def process_file(path, tools=None, counts=None):
+def process_file(path, tools=None, counts=None, tool=None):
     """Apply the contract fixes in place; returns a list of change descriptions."""
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         original = fh.read()
 
     text, missing = ensure_header(original)
     changes = ["added " + " ".join(missing)] if missing else []
+
+    text, added_tool = ensure_tool_header(text, tool)
+    if added_tool:
+        changes.append("added the tool header")
 
     if tools is not None and not has_markers(text):
         text = inject_markers(text, tools, counts)

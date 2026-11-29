@@ -45,7 +45,8 @@ let probeQuery = '';
 const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
                   '/relay4': ['top.nc', 'bottom.nc', 'drills.nc', 'profile.nc', 'project.json'] };
 // the machine homes at the max end, so work coordinates run negative
-const gcode = ['(TOOL DIAMETER: 0.1536 mm)', 'G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X-10 Y0 F200', 'G1 X-10 Y-10', 'G1 X0 Y-10', 'G1 X0 Y0'];
+const gcode = ['(TOOL: V-bit 30.0 deg, tip 0.100 mm, cut 0.10 mm deep -> 0.1536 mm wide)',
+  '(TOOL DIAMETER: 0.1536 mm)', 'G21', 'G90', 'G94', 'G0 X0 Y0', 'G1 X-10 Y0 F200', 'G1 X-10 Y-10', 'G1 X0 Y-10', 'G1 X0 Y0'];
 
 const json = (res, o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 
@@ -577,6 +578,10 @@ check('change bit: it says where M6 parks and points at Settings, nothing else',
     const t = document.querySelector('#wizbody').textContent;
     return /M6 parks at/.test(t) && /Settings/.test(t);
   }));
+await page.waitForTimeout(400);
+check('change bit: the bit the CAM used is named, V-bit angle included',
+  await page.evaluate(() => /V-bit 30\.0 deg/.test((document.getElementById('bittool') || {}).textContent || '')),
+  await page.evaluate(() => (document.getElementById('bittool') || {}).textContent || '(missing)'));
 check('change bit: no configuration buttons left on a job step',
   await page.evaluate(() => ![...document.querySelectorAll('#wizbody button')]
     .some(b => /Set park here|Use it for M6/.test(b.textContent))));

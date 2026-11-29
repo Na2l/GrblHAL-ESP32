@@ -87,6 +87,36 @@ class TestHeader(unittest.TestCase):
         self.assertEqual(text.count("G21"), 2)  # the comment plus the added line
 
 
+class TestToolHeader(unittest.TestCase):
+    def test_written_before_the_first_block(self):
+        g = "(TOOL DIAMETER: 0.1536 mm)\n\nG21\nG90\nG00 Z0.8\n"
+        out, added = postprocess.ensure_tool_header(g, "V-bit 30.0 deg, tip 0.100 mm")
+        self.assertTrue(added)
+        self.assertLess(out.index("(TOOL:"), out.index("G21"))
+        self.assertIn("V-bit 30.0 deg", out)
+
+    def test_not_written_twice(self):
+        g = "(TOOL: V-bit 30.0 deg)\nG21\nG90\n"
+        out, added = postprocess.ensure_tool_header(g, "V-bit 30.0 deg")
+        self.assertFalse(added)
+        self.assertEqual(out, g)
+
+    def test_empty_description_is_a_no_op(self):
+        g = "G21\nG90\n"
+        self.assertEqual(postprocess.ensure_tool_header(g, None), (g, False))
+
+    def test_process_file_reports_it(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "top.nc")
+            with open(path, "w") as fh:
+                fh.write("G21\nG90\nG94\nG00 Z0.8\n")
+            changes = postprocess.process_file(path, tool="V-bit 30.0 deg")
+            self.assertIn("added the tool header", changes)
+            with open(path) as fh:
+                self.assertIn("(TOOL: V-bit 30.0 deg)", fh.read())
+
+
 class TestExcellon(unittest.TestCase):
     def test_parse_tools(self):
         self.assertEqual(postprocess.parse_excellon_tools(EXCELLON), {1: 0.8, 2: 1.0})
