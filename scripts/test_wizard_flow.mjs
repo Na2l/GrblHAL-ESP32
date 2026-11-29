@@ -660,6 +660,33 @@ console.log('      JT after an explicit paint:', JSON.stringify(await page.evalu
 console.log('      JT diag:', JSON.stringify(await page.evaluate(() => ({
   hasCanvas: !!document.getElementById('jobtrace'), want: JT.want, path: JT.path,
   loading: JT.loading, err: JT.err, segs: JT.segs ? JT.segs.length : null }))));
+check('the busy dialog is a real overlay, not swallowed by a hidden modal',
+  await page.evaluate(() => {
+    const el = document.getElementById('busyoverlay');
+    busyOverlay(true, 'test');
+    const r = el.getBoundingClientRect();
+    const ok = el.parentElement === document.body && r.width > 200 && r.height > 200;
+    busyOverlay(false);
+    return ok;
+  }),
+  await page.evaluate(() => {
+    const el = document.getElementById('busyoverlay');
+    const r = el.getBoundingClientRect();
+    return 'parent ' + el.parentElement.tagName + ', ' + Math.round(r.width) + 'x' + Math.round(r.height);
+  }));
+
+check('halt appears for a multi-step operation even while the state reads Idle',
+  await page.evaluate(() => {
+    S.job = { state: 'idle', line: 0, total: 0, percent: 0 }; S.state = 'Idle'; render();
+    const hiddenIdle = getComputedStyle(document.getElementById('haltfab')).display === 'none';
+    busyOverlay(true, 'Moving to X/Y...');            // a WCS return between two moves
+    const shownBusy = getComputedStyle(document.getElementById('haltfab')).display !== 'none';
+    const overlayOn = document.getElementById('busyoverlay').classList.contains('on');
+    busyOverlay(false);
+    const hiddenAgain = getComputedStyle(document.getElementById('haltfab')).display === 'none';
+    return hiddenIdle && shownBusy && overlayOn && hiddenAgain;
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

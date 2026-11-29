@@ -1582,11 +1582,17 @@ function wcsWaitIdle (timeout) {
 }
 
 // Block the whole page while a multi-step motion sequence runs.
+// Anything that runs a sequence of moves (Return to WCS, trace, probes) goes through here.
+// The halt control follows this counter, not the machine state: between the steps of a WCS
+// return the state is Idle, which is exactly when a state-driven halt disappears.
+let OP_BUSY = 0;
+
 function busyOverlay (on, label) {
   const el = document.getElementById('busyoverlay'), lbl = document.getElementById('busylbl');
-  if (!el) return;
   if (label && lbl) lbl.textContent = label;
-  el.classList.toggle('on', !!on);
+  OP_BUSY = on ? Math.max(1, OP_BUSY) : 0;
+  if (el) el.classList.toggle('on', !!on);
+  haltFabSync();
 }
 
 // Send a move, retrying while the controller reports busy, and wait for it.
@@ -2705,7 +2711,9 @@ function bindJogTemplate (pfx) {
 function haltFabSync () {
   const el = $('#haltfab');
   if (!el) return;
-  const moving = (S.state && S.state !== 'Idle') || (S.job && S.job.state && S.job.state !== 'idle');
+  const moving = OP_BUSY > 0 ||
+                 (S.state && S.state !== 'Idle') ||
+                 (S.job && S.job.state && S.job.state !== 'idle');
   el.style.display = moving ? '' : 'none';
 }
 
@@ -4886,6 +4894,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
       <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
       <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
     <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div>
+</div><!-- #toolmodal: it was never closed, which put the halt control and the busy dialog
+           inside a hidden modal - they could not render, on any page -->
 
 <div id="haltfab" style="display:none">
   <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button></div>
