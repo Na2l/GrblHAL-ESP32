@@ -3558,13 +3558,24 @@ function wizRunStep (side) {
     'The controller streams the file from the card. Pause holds the machine where it is, Resume continues, ' +
     'Stop ends the job and leaves it Idle. Nothing moves until you press Start.',
     '') + jobCardHTML(path) +
-    // The probed surface stays on screen while the job runs: it is the one thing the
-    // operator wants to glance at when a cut looks wrong.
-    `<div class="card"><h3>Surface map <span class="small muted" id="runhmlive"></span></h3>
-      <canvas id="runhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
-      <div class="small muted" id="runhminfo" style="margin-top:6px"></div></div>`;
+    // The map itself belongs to the Heightmap step; here it was a second copy of the same
+    // picture, empty whenever the map had not been measured. What matters at run time is
+    // only whether compensation is active, and that is one line.
+    `<div class="small muted" id="runhmnote" style="margin-top:6px">surface compensation: ...</div>`;
   jobUpdate();
-  wizHmPaint('runhm', 'runhminfo', 'runhmlive');
+  hmRunNote();
+}
+
+// One line: is the probed surface in effect for this job, and what is it.
+async function hmRunNote () {
+  const el = $('#runhmnote');
+  if (!el) return;
+  let hm = null;
+  try { hm = await api('/api/heightmap'); } catch (e) {}
+  if (hm && hm.state === 'ready')
+    el.textContent = `surface compensation: active (${hm.nx || 5}x${hm.ny || 5} points, spread ${(hm.spread || 0).toFixed(2)} mm)`;
+  else
+    el.textContent = 'surface compensation: off - no map, the job runs at the flat Z0.';
 }
 
 // One component, two pages (docs/TODO.md section 4). Deliberately narrow: it lifts Z
@@ -4124,7 +4135,6 @@ function hmPaintVisible () {
   const now = Date.now();
   if (now - HM_PAINT_AT < 1500) return;
   if ($('#wizhm')) { HM_PAINT_AT = now; wizHmPaint(); }
-  if ($('#runhm')) { HM_PAINT_AT = now; wizHmPaint('runhm', 'runhminfo', 'runhmlive'); }
 }
 
 function render() {

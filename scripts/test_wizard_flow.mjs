@@ -708,8 +708,9 @@ check('run page: a restart wipes the green and starts again',
     jobTracePaint();
     return before > 0 && JT.drawn < before;
   }));
-check('page 8: the probed surface stays on screen while the job runs',
-  await page.evaluate(() => !!document.getElementById('runhm')));
+check('page 8: the run page carries a compensation line, not a second copy of the map',
+  await page.evaluate(() => !document.getElementById('runhm') && !!document.getElementById('runhmnote')),
+  await page.evaluate(() => (document.getElementById('runhmnote') || {}).textContent || '(missing)'));
 sent.length = 0;
 await page.click('#jobstart');
 await page.waitForTimeout(600);
