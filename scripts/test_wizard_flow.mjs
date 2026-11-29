@@ -688,6 +688,48 @@ check('halt is available during a multi-step operation, and only once',
     return hiddenIdle && shownBusy && overlayOn && hiddenAgain;
   }));
 
+{
+  const r = await page.evaluate(async () => {
+    const origRead = wizSessionRead, origClear = wizSessionClear;
+    let cleared = false;
+    window.wizSessionRead = async () => ({ v: 1, project: 'relay4', step: 8, up: 900000 });
+    window.wizSessionClear = async () => { cleared = true; };
+    S.job = { state: 'idle', line: 0, total: 0, percent: 0 };   // no job owns the page
+    S.up = 3000;                      // this controller has been up 3 s: it restarted
+    WIZ.step = 8;
+    await wizOpen();
+    const after = WIZ.step;
+    window.wizSessionRead = origRead; window.wizSessionClear = origClear;   // restore
+    return { ok: cleared && after === 1, cleared, after, up: S.up };
+  });
+  check('a controller restart discards the wizard session (refresh starts at page 1)',
+    r.ok, JSON.stringify(r));
+  // put the Run page back for the checks that follow
+  await page.evaluate(() => {
+    WIZ.project = 'relay4'; WIZ.hasDrills = true;
+    WIZ.step = wizPages().findIndex(p => p.key === 'run_top') + 1; wizRender();
+  });
+  await page.waitForTimeout(1200);
+}
+
+check('a running job locks the wizard: no back, no jumping to an earlier step',
+  await page.evaluate(() => {
+    S.job = { state: 'running', file: 'top.nc', line: 5, total: 60, percent: 8 };
+    wizRender();
+    const chips = [...document.querySelectorAll('#wizsteps div')];
+    const earlier = chips.slice(0, Math.max(0, WIZ.step - 1));
+    const noJump = earlier.every(c => !c.onclick);
+    const backOff = document.getElementById('wizback').disabled;
+    const nextOff = document.getElementById('wiznext').disabled;
+    const before = WIZ.step;
+    wizBack();                                     // a direct call must not move either
+    const stayed = WIZ.step === before;
+    S.job = { state: 'idle', line: 0, total: 0, percent: 0 };
+    wizRender();
+    const backOn = !document.getElementById('wizback').disabled || WIZ.step === 1;
+    return noJump && backOff && nextOff && stayed && backOn;
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

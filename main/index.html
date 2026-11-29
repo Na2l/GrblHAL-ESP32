@@ -108,6 +108,7 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .wizsteps div{flex:1;padding:6px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);text-align:center}
 .wizsteps div.on{border-color:var(--acc);color:var(--txt)}
 .wizsteps div.done{border-color:rgba(63,185,80,.5);color:var(--ok)}
+.wizsteps div.done.lock,.wizsteps div.lock{opacity:.4;cursor:not-allowed}
 .modal h4{margin:0 0 8px;font-size:14px}
 .modal p{margin:0 0 9px;font-size:12.5px;color:#cbd5e1}
 .modal .close{margin-top:10px;width:100%}
@@ -1492,7 +1493,18 @@ async function wizCancel () {
   go('wizards');
 }
 
-function wizBack () { if (WIZ.step > 1) { WIZ.step--; wizRender(); } }
+// Once a job is streaming the wizard is a read-out: no stepping back, no jumping to an
+// earlier page, until it ends. That is not a suggestion - the machine owns the process.
+function wizLocked () {
+  if (typeof OP_BUSY !== 'undefined' && OP_BUSY > 0) return true;
+  const st = S.job && S.job.state;
+  return st === 'running' || st === 'paused';
+}
+
+function wizBack () {
+  if (wizLocked()) return;
+  if (WIZ.step > 1) { WIZ.step--; wizRender(); }
+}
 
 function wizSkip () {
   if (!wizCanSkip()) return;
@@ -1886,6 +1898,7 @@ function wizSessionBody (updated) {
     },
     skipped: { flatten: !!WIZ.skipped.flatten, heightmap: !!WIZ.skipped.heightmap },
     device: DEVICE_ID,
+    up: S.up || 0,                 // controller uptime when this was written: detects restarts
     updated: updated || WIZ.updated || ''
   });
 }
@@ -1923,7 +1936,22 @@ setInterval(() => { wizSessionWatch().catch(() => {}); }, 5000);
 // resuming a page whose prerequisites are no longer true.
 async function wizOpen () {
   if (TC.mode === null) await tcLoad();      // park/mode readout on the Change-bit page
-  const s = await wizSessionRead();
+  let s = await wizSessionRead();
+
+  // A controller restart invalidates the session: it lost position, offsets and state, so a
+  // resumed page would claim steps that no longer hold. After a restart a refresh - and
+  // "start the wizard" - begin at page 1; a plain refresh during a run keeps the page.
+  if (s && s.v === 1 && typeof s.up === 'number' && typeof S.up === 'number' && S.up + 2000 < s.up) {
+    await wizSessionClear();
+    s = null;
+    // start from the first page, with nothing ticked: the steps it recorded no longer hold
+    WIZ.step = 1;
+    WIZ.project = null;
+    WIZ.done = {};
+    WIZ.skipped = {};
+    WIZ.resumed = false;
+    WIZ.flipped = false;
+  }
 
   if (s && s.v === 1 && s.project) {
     let names = null;
@@ -3768,15 +3796,17 @@ function wizRender () {
   if (WIZ.step > pages.length) WIZ.step = pages.length;
   const page = wizPage();
 
+  const locked = wizLocked();
   const st = $('#wizsteps');
   if (st) {
     st.innerHTML = '';
     pages.forEach((pg, i) => {
       const d = document.createElement('div');
       d.textContent = (i + 1) + ' ' + pg.label;        // labels repeat: number them
-      if (i + 1 < WIZ.step) d.className = 'done';
+      if (i + 1 < WIZ.step) d.className = locked ? 'done lock' : 'done';
       if (i + 1 === WIZ.step) d.className = 'on';
-      if (i + 1 < WIZ.step) d.onclick = () => { WIZ.step = i + 1; wizRender(); };
+      if (i + 1 < WIZ.step && !locked) d.onclick = () => { WIZ.step = i + 1; wizRender(); };
+      if (i + 1 < WIZ.step && locked) d.title = 'A job is running - the steps are locked until it ends';
       st.appendChild(d);
     });
   }
@@ -3802,9 +3832,10 @@ function wizRender () {
   if (probe) probe.style.display = page.key === 'probez' ? '' : 'none';
   // A running job hides everything but Cancel: there is nothing to navigate to.
   const running = S.state === 'Run';
-  if (back) { back.disabled = WIZ.step === 1; back.style.display = running ? 'none' : ''; }
-  if (skip) skip.style.display = running ? 'none' : (wizCanSkip() ? '' : 'none');
-  if (next) next.style.display = running ? 'none' : '';
+  // Disabled, not hidden: a button that vanishes reads as "the page lost its controls".
+  if (back) back.disabled = WIZ.step === 1 || locked;
+  if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; skip.disabled = locked; }
+  if (next) { next.style.display = ''; next.disabled = locked || wizNextBlocked(); }
   const act = document.getElementById('wizaction');
   // The trace action belongs to Set WCS only. It used to leak onto the Run pages, where it
   // had no meaning and read as a mystery button next to Continue.
@@ -4129,6 +4160,7 @@ function applyMachineState (r) {
   if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
   if (typeof r.last_error === 'number') S.last_error = r.last_error;
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
+  if (typeof r.uptime === 'number') S.up = r.uptime;      // controller uptime (ms)
   if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
   if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;
   if (typeof r.home_z === 'number') S.home_z = r.home_z;   // where Z homes: a lift must never pass it
