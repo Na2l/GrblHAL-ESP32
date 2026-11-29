@@ -2345,11 +2345,11 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
-  // The board view is a physical map of the bed: home stays top-right and the origin target
-  // stays where the operator saw it. Only the toolpath canvas is drawn with work Y downward
-  // (that is the preview, not this).
+  // ONE mapping for every view (see the toolpath canvas): work Y grows down the screen, so
+  // the origin corner is at the top-left and the bed extends toward the operator - the same
+  // convention as the origin diagram on the Set WCS page.
   const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const py = v => (H - pad - (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
   // Rectangles arrive as min/max pairs, so the device corner is derived from both
   // ends instead of assuming which one lands top-left.
   const rectXY = (x0, x1, y0, y1) => {
