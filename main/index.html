@@ -474,31 +474,26 @@ canvas{width:100%;height:220px;display:block}
   <g stroke="#3ddc84" stroke-width="1.4" fill="none">
     <circle cx="126" cy="85" r="5"/><line x1="116" y1="85" x2="136" y2="85"/><line x1="126" y1="75" x2="126" y2="95"/>
   </g>
-  <!-- corner numbers, same language as the trace: 1 = WCS = bottom-left -->
-  <g font-size="10" font-weight="700">
-    <text x="112" y="170" fill="#ffd166">4</text>
-    <text x="208" y="170" fill="#ffd166">3</text>
-    <text x="208" y="82" fill="#ffd166">2</text>
-    <text x="112" y="82" fill="#3ddc84">1</text>
+  <!-- Both axes start at the crosshair: the origin is the BACK-left corner (farthest from
+       the operator), so -Y runs toward you and +X runs right. -->
+  <g stroke="#3ddc84" stroke-width="1.6" fill="#3ddc84">
+    <line x1="126" y1="85" x2="198" y2="85"/><polygon points="198,85 192,82 192,88"/>
+    <line x1="126" y1="85" x2="126" y2="157"/><polygon points="126,157 123,151 129,151"/>
   </g>
-  <text x="136" y="171" fill="#3ddc84" font-size="9">WCS X0 Y0</text>
+  <text x="176" y="80" fill="#3ddc84" font-size="10" font-weight="700">+X</text>
+  <text x="132" y="128" fill="#3ddc84" font-size="10" font-weight="700">−Y</text>
 
-  <g stroke="#3ddc84" stroke-width="1.2" fill="#3ddc84">
-    <line x1="126" y1="155" x2="196" y2="155"/><polygon points="196,155 190,152 190,158"/>
-    <line x1="126" y1="155" x2="126" y2="92"/><polygon points="126,92 123,99 129,99"/>
-  </g>
-  <text x="200" y="158" fill="#3ddc84" font-size="9">+X</text>
-  <text x="130" y="90" fill="#3ddc84" font-size="9">+Y</text>
+  <text x="114" y="88" fill="#3ddc84" font-size="9.5" font-weight="700" text-anchor="end">WCS X0 Y0</text>
 
   <circle cx="310" cy="20" r="3.5" fill="#ff5c5c"/>
-  <text x="306" y="14" fill="#ff8b8b" font-size="8" text-anchor="end">machine home</text>
+  <text x="306" y="14" fill="#ff8b8b" font-size="8" text-anchor="end">machine home (back-right)</text>
 
   <g fill="#ffd166"><circle cx="180" cy="224" r="7"/>
    <path d="M180 231 L180 243 M180 235 L171 239 M180 235 L189 239 M180 243 L174 250 M180 243 L186 250"
          stroke="#ffd166" stroke-width="2" fill="none" stroke-linecap="round"/></g>
   <text x="192" y="228" fill="#ffd166" font-size="9">you (front of the machine)</text>
  </svg>
- <div class="small muted" style="margin-top:6px">Front-left = nearest you, on your left. +X runs right, +Y runs away.
+ <div class="small muted" style="margin-top:6px">Back-left = farthest from you, on your left. +X runs right, +Y runs away from you.
   Zero there and the copper sits where the file expects it.</div></details></div></template>
 <template id="tpl-consolecmds"><div id="consolecmds" style="display:inline-flex;flex-wrap:wrap;gap:6px"
  title="Queries run at once; commands that move, zero or unlock only fill the box"></div></template>
@@ -2989,8 +2984,8 @@ async function wizXYPreview () {
 
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
-    'Jog to the <b>front-left</b> corner of the board (nearest you, on the left) and zero here. ' +
-    '+Y runs away from you, so the board then extends to the right and away.' +
+    'Jog to the <b>back-left</b> corner of the board (farthest from you, on the left) and zero here. ' +
+    '+X runs to the right and +Y runs away from you, so the board extends right and away.' +
     '<div style="margin-top:6px"><label><input type="checkbox" id="wizshowmap" ' +
       'onchange="document.getElementById(\'wizmap\').style.display = this.checked ? \'\' : \'none\'"> ' +
       'show where X0 Y0 goes</label></div>' +
