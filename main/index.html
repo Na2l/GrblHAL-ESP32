@@ -2345,8 +2345,11 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
+  // Screen mapping, shared rule (see workToScreen below): work Y grows DOWN the screen, so
+  // Y0 sits at the top and the board extends toward the operator. Every canvas that draws
+  // the work frame uses this - the toolpath, the board view and the origin diagram.
   const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const py = v => (H - pad - (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
   // Rectangles arrive as min/max pairs, so the device corner is derived from both
   // ends instead of assuming which one lands top-left.
   const rectXY = (x0, x1, y0, y1) => {
@@ -3455,7 +3458,7 @@ function jobTracePaint () {
   const ox = pad + ((w - 2 * pad) - sx * k) / 2 - JT.minx * k;
   const oy = pad + ((h - 2 * pad) - sy * k) / 2 - JT.miny * k;
   const px = v => v * k + ox;
-  const py = v => h - (v * k + oy);            // +Y is up on screen
+  const py = v => v * k + oy;                  // work Y grows DOWN the screen (see above)
 
   if (!JT.base || JT.w !== w || JT.h !== h) {
     JT.base = document.createElement('canvas'); JT.base.width = w; JT.base.height = h;
