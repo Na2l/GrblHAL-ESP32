@@ -56,7 +56,13 @@
 #define HEIGHTMAP_PROBE_DEPTH_MM  1.0f     // how far below the surface (Z0) to probe
 #endif
 #ifndef HEIGHTMAP_RETRACT_MM
-#define HEIGHTMAP_RETRACT_MM 2.0f          // retract/clearance above surface (mm)
+// Retract/clearance above the surface while processing. A PCB deviates by ~0.1 mm across
+// the board, so 1 mm clears it with room to spare - and it is half the Z travel of 2 mm on
+// every probe point and every traverse.
+#ifndef PCB_RETRACT_MM
+#define PCB_RETRACT_MM        1.0f
+#endif
+#define HEIGHTMAP_RETRACT_MM  PCB_RETRACT_MM
 #endif
 
 static user_mcode_ptrs_t hm_user_mcode;

@@ -98,7 +98,7 @@ const server = http.createServer((req, res) => {
         // the CAM mirrors the bottom copper in Y, so the fixture does too
         let body = gcode;
         if (/bottom\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0'];
-        else if (/drills\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-5 Y-5', 'G1 Z-1.7', 'G0 X-8 Y-8', 'G1 Z-1.7', 'G0 Z5'];
+        else if (/drills\.nc$/i.test(fp)) body = ['(TOOL DIAMETER: 0.8000 mm)', 'G21', 'G90', 'G0 X-5 Y-5', 'G1 Z-1.7', 'G0 X-8 Y-8', 'G1 Z-1.7', 'G0 Z5'];
         else if (/profile\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X-12 Y-12', 'G1 X2 Y-12', 'G1 X2 Y2', 'G1 X-12 Y2', 'G1 X-12 Y-12'];
         const body2 = body;
         res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(body2.join('\n'));
@@ -613,9 +613,67 @@ check('page 7: Skip offered', (await footer()).skipShown);
 await page.click('#wizskip');
 
 check('page 8 is Run top', await waitHeading('Run the top side'), await heading());
+// the Drills page must name the bit it wants, and must not borrow the previous file's run
+{
+  const d9 = await page.evaluate(() => ({ step: WIZ.step }));
+  check('drills page: the drill diameter comes from the file header',
+    await (async () => {
+      await page.evaluate(() => {
+        WIZ.project = 'relay4'; WIZ.hasDrills = true;
+        WIZ.step = wizPages().findIndex(p => p.key === 'drills') + 1;   // the pages are conditional
+        wizRender();
+      });
+      await page.waitForTimeout(600);
+      const t = await page.evaluate(() => (document.getElementById('phasedia') || {}).textContent || '');
+      return /0\.800/.test(t);
+    })(),
+    await page.evaluate(() => (document.getElementById('phasedia') || {}).textContent || '(missing)'));
+
+  check('drills page: the job card does not show the copper file\'s run',
+    await page.evaluate(() => {
+      S.job = { state: 'idle', file: 'top.nc', line: 0, total: 11911, percent: 0 };
+      S.end_line = 11907; S.last_error = 0;
+      jobUpdate();
+      const st = (document.getElementById('jobstate') || {}).textContent;
+      const total = (document.getElementById('jobtotal') || {}).textContent;
+      const verdict = (document.getElementById('jobverdict') || {}).textContent;
+      return st === 'idle' && total === '' && /Last run \(top\.nc\)/.test(verdict);
+    }),
+    await page.evaluate(() => [(document.getElementById('jobstate') || {}).textContent,
+                                (document.getElementById('jobtotal') || {}).textContent,
+                                (document.getElementById('jobverdict') || {}).textContent].join(' | ')));
+  await page.evaluate(() => { WIZ.step = wizPages().findIndex(p => p.key === 'run_top') + 1; wizRender(); });
+}
+
 check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
 check('page 8: the trace action is not offered on a run page',
   await page.evaluate(() => getComputedStyle(document.getElementById('wizaction')).display === 'none'));
+await page.waitForFunction(() => !!(JT.segs && JT.segs.length), null, { timeout: 10000 }).catch(() => {});
+await page.evaluate(() => jobTracePaint());
+await page.waitForTimeout(1200);
+console.log('      JT after an explicit paint:', JSON.stringify(await page.evaluate(() => ({
+  want: JT.want, path: JT.path, loading: JT.loading, err: JT.err, segs: JT.segs ? JT.segs.length : null }))));
+console.log('      JT diag:', JSON.stringify(await page.evaluate(() => ({
+  hasCanvas: !!document.getElementById('jobtrace'), want: JT.want, path: JT.path,
+  loading: JT.loading, err: JT.err, segs: JT.segs ? JT.segs.length : null }))));
+check('run page: the toolpath preview parsed the selected file',
+  await page.evaluate(() => !!(JT.segs && JT.segs.length)),
+  await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));
+check('run page: the preview paints the path and the head',
+  await page.evaluate(() => {
+    const l = JT.segs[0][4];                       // the line of the first move
+    S.job = { state: 'running', line: l, total: 60, percent: 7 };
+    jobTracePaint();
+    return !!JT.base && JT.drawn > 0;
+  }),
+  await page.evaluate(() => 'drawn ' + JT.drawn + ' of ' + (JT.segs ? JT.segs.length : 0)));
+check('run page: a restart wipes the green and starts again',
+  await page.evaluate(() => {
+    const before = JT.drawn;
+    S.job = { state: 'running', line: 1, total: 60, percent: 0 };
+    jobTracePaint();                               // line went backwards: new run
+    return before > 0 && JT.drawn < before;
+  }));
 check('page 8: the probed surface stays on screen while the job runs',
   await page.evaluate(() => !!document.getElementById('runhm')));
 sent.length = 0;

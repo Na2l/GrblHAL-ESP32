@@ -1678,6 +1678,11 @@ async function wcsGo () {
 function wizCanSkip () { return !!wizPage().optional; }   // flatten and heightmap
 
 // Which axes must be homed before the wizard continues past the Home step.
+// Clearance above the surface while processing a PCB: 1 mm, not 5. The board deviates by
+// ~0.1 mm, so 1 mm clears it and keeps the Z travel short. The Return-to-WCS end point
+// stays at 5 mm on purpose - that is a repositioning height, not a processing one.
+const PCB_RETRACT_MM = 1;
+
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
 
 function wizHomed () {
@@ -1939,8 +1944,15 @@ async function wizOpen () {
       WIZ.resumed = true;
       WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
     } else {
-      await wizSessionClear();                 // the folder is gone: start clean
-      WIZ.step = 1;
+      // names === null means the request FAILED (an empty folder gives []), which is what
+      // happens when the controller is busy streaming - and this used to clear the session
+      // and drop the operator back to page 1 on a refresh mid-job.
+      WIZ.project = s.project;
+      WIZ.flipped = !!s.flipped;
+      WIZ.done = Object.assign({}, s.done || {});
+      WIZ.skipped = Object.assign({}, s.skipped || {});
+      WIZ.resumed = true;
+      WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
     }
   }
 
@@ -3080,7 +3092,7 @@ async function wizProbeZ () {
   }
   WIZ.done.z = true;
   WIZ.wosZ = S.mz;                 // machine Z of the surface, before lifting
-  if (!(await wizLiftZ(5))) {
+  if (!(await wizLiftZ(PCB_RETRACT_MM))) {
     if (msg) msg.textContent = 'Z0 set, but the retract was refused - lift Z by hand before moving XY!';
     return false;
   }
@@ -3174,6 +3186,14 @@ function wizHeightmapStep () {
 // Drilling and profile use a different tool, so the surface zero from the copper
 // phases no longer applies: the page makes the operator probe again, then streams the
 // file exactly like the Run pages. Both are optional - Skip is offered.
+async function fileToolDia (path) {
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path));
+    const m = (await r.text()).match(/\(TOOL DIAMETER:\s*([\d.]+)/i);
+    return m ? parseFloat(m[1]) : null;
+  } catch (e) { return null; }
+}
+
 function wizPhaseStep (kind) {
   const name = kind === 'Drilling' ? 'Drills' : 'Profile';
   const file = kind === 'Drilling' ? 'drills.nc' : 'profile.nc';
@@ -3191,7 +3211,18 @@ function wizPhaseStep (kind) {
     `different tool, so the surface zero from the copper phase does not apply. Then run ` +
     `<code>${file}</code>. File: <code>${path}</code>.`,
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>`) +
+    `<div class="card"><h3>Which bit</h3>
+      <div class="small">${kind === 'Drilling' ? 'Drill' : 'Endmill'} diameter: <b id="phasedia">reading the file header...</b></div>
+      <div class="small muted" style="margin-top:6px">This is what the CAM assumed, not a measurement of the
+       collet - the controller cannot check what is fitted.</div></div>` +
     jobCardHTML(path);
+
+  fileToolDia(path).then(d => {
+    const el = $('#phasedia');
+    if (el) el.textContent = d === null
+      ? 'no TOOL DIAMETER in the file header - check the CAM output'
+      : `Ø${d.toFixed(3)} mm (from the file header)`;
+  });
   jobUpdate();
 }
 
@@ -3289,6 +3320,7 @@ async function wizHmPaint (canvasId, infoId, liveId) {
 // /api/poll (S.job). These handlers only forward the operator's intent; what is
 // shown is always what the controller says, never a local guess.
 function jobCardHTML (path) {
+  JT.want = path;
   const j = S.job || {};
   const st = j.state || 'idle';
   const busy = st === 'running' || st === 'paused';
@@ -3302,7 +3334,122 @@ function jobCardHTML (path) {
       <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
       <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
     <div class="small" id="jobverdict" style="margin-top:8px"></div>
-    <div class="small muted" id="jobmsg"></div></div>`;
+    <div class="small muted" id="jobmsg"></div>
+    <div style="margin-top:10px">
+      <canvas id="jobtrace" width="560" height="320"
+        style="width:100%;max-width:560px;height:auto;display:block;background:var(--panel2);border:1px solid var(--line);border-radius:10px"></canvas>
+      <div class="small muted" style="margin-top:5px">
+        <span style="color:#5b6780">—</span> toolpath &nbsp;·&nbsp;
+        <span style="color:#43d17f">—</span> cut &nbsp;·&nbsp; <span style="color:#e8eefc">●</span> head
+        <span id="jobtraceinfo"></span></div></div></div>`;
+}
+
+// ---- job toolpath preview ---------------------------------------------------
+// Grey = the whole toolpath of the selected file, green = the part the job has already
+// run, plus a marker where the head is. The file is parsed once (absolute/relative and
+// G0/G1 honoured); the grey picture is drawn once, and only the newly finished segments
+// are added to the green layer on each poll, so a 12 000-line file is cheap to follow.
+const JT = { want:null, path:null, segs:null, minx:0, maxx:0, miny:0, maxy:0,
+             base:null, layer:null, drawn:0, line:-1, loading:false, err:'', w:0, h:0 };
+
+async function jobTraceLoad (path) {
+  if (!path || JT.loading || (JT.path === path && JT.segs)) return;
+  JT.loading = true; JT.path = path; JT.segs = null; JT.err = '';
+  JT.drawn = 0; JT.line = -1; JT.base = null; JT.layer = null;
+  try {
+    const txt = await (await fetch('/api/file?path=' + encodeURIComponent(path))).text();
+    const segs = [];
+    const lines = txt.split('\n');
+    let x = 0, y = 0, abs = true;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].replace(/\([^)]*\)/g, '').trim();
+      if (!l || !/G0?[0-3]/.test(l)) continue;
+      if (/(^|\s)G90(\s|$)/.test(l)) abs = true;
+      else if (/(^|\s)G91(\s|$)/.test(l)) abs = false;
+      if (!/(^|\s)G0?[0-3](\s|$)/.test(l)) continue;
+      const mx = l.match(/X(-?\d*\.?\d+)/), my = l.match(/Y(-?\d*\.?\d+)/);
+      if (!mx && !my) continue;
+      const nx = mx ? (abs ? +mx[1] : x + +mx[1]) : x;
+      const ny = my ? (abs ? +my[1] : y + +my[1]) : y;
+      if (nx !== x || ny !== y) segs.push([x, y, nx, ny, i + 1]);
+      x = nx; y = ny;
+    }
+    if (!segs.length) { JT.err = 'no motion in this file'; JT.segs = []; JT.loading = false; return; }
+    let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+    for (const g of segs) {
+      minx = Math.min(minx, g[0], g[2]); maxx = Math.max(maxx, g[0], g[2]);
+      miny = Math.min(miny, g[1], g[3]); maxy = Math.max(maxy, g[1], g[3]);
+    }
+    JT.segs = segs; JT.minx = minx; JT.maxx = maxx; JT.miny = miny; JT.maxy = maxy;
+  } catch (e) { JT.err = 'cannot read the file'; JT.segs = []; }
+  JT.loading = false;
+}
+
+function jobTracePaint () {
+  const c = $('#jobtrace');
+  if (!c) return;
+  if (JT.want && JT.path !== JT.want) { jobTraceLoad(JT.want); return; }
+  const info = $('#jobtraceinfo');
+
+  if (!JT.segs || !JT.segs.length) {
+    const ctx0 = c.getContext('2d');
+    ctx0.clearRect(0, 0, c.width, c.height);
+    ctx0.fillStyle = '#5b6780'; ctx0.font = '13px system-ui';
+    ctx0.fillText(JT.loading ? 'reading the file...' : (JT.err || 'no toolpath'), 14, 26);
+    return;
+  }
+
+  const w = c.width, h = c.height, pad = 14;
+  const sx = Math.max(1e-6, JT.maxx - JT.minx), sy = Math.max(1e-6, JT.maxy - JT.miny);
+  const k = Math.min((w - 2 * pad) / sx, (h - 2 * pad) / sy);
+  const ox = pad + ((w - 2 * pad) - sx * k) / 2 - JT.minx * k;
+  const oy = pad + ((h - 2 * pad) - sy * k) / 2 - JT.miny * k;
+  const px = v => v * k + ox;
+  const py = v => h - (v * k + oy);            // +Y is up on screen
+
+  if (!JT.base || JT.w !== w || JT.h !== h) {
+    JT.base = document.createElement('canvas'); JT.base.width = w; JT.base.height = h;
+    const b = JT.base.getContext('2d');
+    b.strokeStyle = '#4a5468'; b.lineWidth = 1; b.lineJoin = 'round';
+    b.beginPath();
+    for (const g of JT.segs) { b.moveTo(px(g[0]), py(g[1])); b.lineTo(px(g[2]), py(g[3])); }
+    b.stroke();
+
+    JT.layer = document.createElement('canvas'); JT.layer.width = w; JT.layer.height = h;
+    JT.w = w; JT.h = h; JT.drawn = 0; JT.line = -1;
+  }
+
+  const line = (S.job && S.job.line) || 0;
+  if (line < JT.line) {                          // a new run: wipe the green
+    JT.layer.getContext('2d').clearRect(0, 0, w, h);
+    JT.drawn = 0;
+  }
+  JT.line = line;
+
+  const g2 = JT.layer.getContext('2d');
+  g2.strokeStyle = '#43d17f'; g2.lineWidth = 1.6; g2.lineJoin = 'round'; g2.lineCap = 'round';
+  g2.beginPath();
+  for (let i = JT.drawn; i < JT.segs.length; i++) {
+    const g = JT.segs[i];
+    if (g[4] > line) break;
+    g2.moveTo(px(g[0]), py(g[1])); g2.lineTo(px(g[2]), py(g[3]));
+    JT.drawn = i + 1;
+  }
+  g2.stroke();
+
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(JT.base, 0, 0);
+  ctx.drawImage(JT.layer, 0, 0);
+
+  // the head, from the live machine position
+  if (typeof S.x === 'number' && typeof S.y === 'number') {
+    ctx.beginPath(); ctx.arc(px(S.x), py(S.y), 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#e8eefc'; ctx.fill();
+    ctx.strokeStyle = '#0b0f14'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+
+  if (info) info.textContent = ` · ${JT.segs.length} moves · line ${line}`;
 }
 
 let JOB_PREV_STATE = 'idle';
@@ -3312,6 +3459,8 @@ function jobUpdate () {
   if (!j || !$('#jobcard')) return;
   const st = j.state || 'idle';
   const busy = st === 'running' || st === 'paused';
+
+  jobTracePaint();
 
   // The Run page is only satisfied by a job that actually ran: pressing Continue
   // there must not skip the cut (docs/TODO.md section 4).
@@ -3327,17 +3476,27 @@ function jobUpdate () {
     wizRender();                    // the page is satisfied: enable Continue
   }
   const set = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
-  set('#jobstate', st);
+  // The controller reports the file of the LAST job. On a page for another file (drills.nc
+  // after top.nc) that line count and verdict belong to the other job: showing them read as
+  // "this file has already run 11911 lines".
+  const cardFile = (JT.want || '').split('/').pop();
+  const jobFile = ((S.job && S.job.file) || '').split('/').pop();   // the controller may report either
+  const stale = !!(jobFile && cardFile && jobFile !== cardFile);
+  const stShown = stale ? 'idle' : st;
+  set('#jobstate', stShown);
   set('#jobline', j.line || 0);
-  set('#jobtotal', j.total ? ' of ' + j.total : '');
-  set('#jobpercent', j.percent || 0);
+  set('#jobtotal', (!stale && j.total) ? ' of ' + j.total : '');
+  set('#jobpercent', stale ? 0 : (j.percent || 0));
   const bar = $('#jobbar');
   if (bar) bar.style.width = Math.max(0, Math.min(100, j.percent || 0)) + '%';
   // How the last job ended, from the controller: the line it stopped on and the
   // parser's status code, not a generic "failed".
   const v = $('#jobverdict');
   if (v) {
-    if (!busy && S.end_line) {
+    if (stale && S.end_line) {
+      v.textContent = `Last run (${S.job.file}) ended at line ${S.end_line}${S.last_error ? ' - error:' + S.last_error : ''}.`;
+      v.style.color = 'var(--dim)';
+    } else if (!busy && S.end_line) {
       v.textContent = S.last_error
         ? `Stopped at line ${S.end_line} — error:${S.last_error}`
         : `Finished at line ${S.end_line}.`;
@@ -3561,7 +3720,7 @@ async function wizZero (axis, lift) {
     if (axis === 'xy') await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
     else await wcsSave({z:+S.mz.toFixed(3), project:WIZ.project});
   }
-  if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(5); }
+  if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(PCB_RETRACT_MM); }
   if (msg) msg.textContent = axis === 'xy' ? 'X0 Y0 set at this corner.' : 'Z0 set at the surface.';
   wizRender();
   return true;
