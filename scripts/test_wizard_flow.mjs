@@ -384,7 +384,6 @@ check('probe: a "busy" retract is retried until it is accepted',
   (await page.evaluate(() => window.__liftTries)) >= 2 &&
   sent.some(c => /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test(c)),
   'attempts ' + await page.evaluate(() => window.__liftTries) + ' | sent: ' + JSON.stringify(sent));
-
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
 await page.waitForTimeout(600);
@@ -667,6 +666,16 @@ check('run page: the preview paints the path and the head',
     return !!JT.base && JT.drawn > 0;
   }),
   await page.evaluate(() => 'drawn ' + JT.drawn + ' of ' + (JT.segs ? JT.segs.length : 0)));
+// ---- nothing may reflow the page when the machine changes state ----------
+check('no inline HALT button that appears and reflows the page',
+  await page.evaluate(() => !document.getElementById('wizhalt')));
+check('the status banner is an overlay, not a card in the document flow',
+  await page.evaluate(() => getComputedStyle(document.getElementById('statusbar')).position === 'fixed'));
+check('the busy dialog is anchored at the bottom so it cannot hide the canvas',
+  await page.evaluate(() => getComputedStyle(document.getElementById('busyoverlay')).alignItems === 'flex-end'));
+check('the Move page has no duplicate alarm card',
+  await page.evaluate(() => !document.getElementById('alarmbar')));
+
 check('run page: a restart wipes the green and starts again',
   await page.evaluate(() => {
     const before = JT.drawn;

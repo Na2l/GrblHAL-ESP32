@@ -72,7 +72,10 @@ button:disabled{opacity:.4}
 .jogpad{display:grid;grid-template-columns:repeat(3,66px);grid-template-rows:repeat(3,66px);gap:7px}
 .jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1}
 .jogpad button span{transform:translateY(-1px)}
-#busyoverlay{position:fixed;inset:0;background:rgba(8,12,17,.78);display:none;align-items:center;justify-content:center;z-index:30}
+#statusbar{position:fixed;left:12px;right:12px;top:8px;z-index:35;margin:0;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+/* Anchored to the bottom: a dialog in the middle of the screen hides the board view and the
+   toolpath canvas, which are the two things you want to watch while something runs. */
+#busyoverlay{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:20px;z-index:30}
 #busyoverlay.on{display:flex}
 .busybox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 22px;font-weight:600;display:flex;align-items:center;gap:4px}
 .spin.big{width:20px;height:20px;border-width:3px;margin-right:8px}
@@ -167,7 +170,7 @@ canvas{width:100%;height:220px;display:block}
   <div id="dro-a"><b>A</b><span id="a">0.000</span></div>
  </div>
 </header>
-<div id="statusbar" class="card" style="display:none;margin:8px 12px 0"></div>
+<div id="statusbar" class="card" style="display:none"></div>
 <main>
  <!-- MAIN -->
  <section class="page on" id="p-main">
@@ -199,14 +202,6 @@ canvas{width:100%;height:220px;display:block}
    <button data-need-idle onclick="zero('z')">Zero Z</button>
    <button class="d" onclick="rt('21')">Stop</button>
    <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>
-  </div>
-  <div class="card" id="alarmbar" style="display:none;border-color:var(--err)">
-   <h3 style="color:var(--err)">ALARM</h3>
-   <div class="small" id="alarmtxt">A limit switch was triggered (or homing failed). Check the switch is not pressed, jog off it if possible, then unlock.</div>
-   <div class="row" style="margin-top:8px">
-    <button class="d" onclick="unlockAlarm()">Unlock ($X)</button>
-    <button onclick="go('settings-machine')">Limit switch test</button>
-   </div>
   </div>
 
   <div id="mvjog"></div>
@@ -3002,8 +2997,7 @@ function wizXYStep () {
     '<div id="wizmap" style="display:none;margin-top:6px">' + originMapSVG() + '</div>',
     '')
     + jogTemplateHTML('wizxy', 'xyz')      // Z too: lower the tool to aim at the corner
-    + `<div class="row" style="margin-top:10px">${haltHTML()}</div>
-       <div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>
+    + `<div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>
        <div id="wiz-slot-board" style="margin-top:10px"></div>`;
   bindJogTemplate('wizxy');
   mountCard('boardview', 'wiz-slot-board');
@@ -3017,7 +3011,7 @@ function wizProbeStep () {
     'Jog down to a few millimetres above the copper, then press <b>Probe Z</b> (next to Continue): the machine ' +
     'moves down slowly until the probe touches, Z is zeroed there and the tool is lifted 5 mm clear.',
     `<button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
-    `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}${haltHTML()}</div>` +
+    `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}</div>` +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
         <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
@@ -4201,9 +4195,6 @@ function render() {
   }
   const jb = $('#jobbarpage');
   if (jb) jb.style.width = Math.max(0, Math.min(100, (jst === 'running' || jst === 'paused') ? (j.percent || 0) : 0)) + '%';
-
-  const ab = $('#alarmbar');
-  if (ab) ab.style.display = S.state === 'Alarm' ? '' : 'none';
 
   updateAlarm();
   document.querySelectorAll('[data-need-idle]').forEach(b => b.disabled = S.state !== 'Idle');
