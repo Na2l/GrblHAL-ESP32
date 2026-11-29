@@ -681,11 +681,31 @@ check('the busy dialog is anchored at the bottom so it cannot hide the canvas',
 check('the Move page has no duplicate alarm card',
   await page.evaluate(() => !document.getElementById('alarmbar')));
 
+{
+  const r = await page.evaluate(() => {
+    const el = document.getElementById('haltfab');
+    const pos = el ? getComputedStyle(el).position : '(missing)';
+    S.job = { state: 'idle', line: 0, total: 0, percent: 0 };   // no job running either
+    S.state = 'Idle'; render();
+    const h1 = document.body.scrollHeight, d1 = getComputedStyle(el).display;
+    S.state = 'Run'; render();
+    const h2 = document.body.scrollHeight, d2 = getComputedStyle(el).display;
+    S.state = 'Idle'; render();
+    return { pos, d1, d2, h1, h2 };
+  });
+  check('halt is a fixed control on every page, and it never reflows the page',
+    r.pos === 'fixed' && r.d1 === 'none' && r.d2 !== 'none' && r.h1 === r.h2,
+    JSON.stringify(r));
+}
+
 check('run page: a restart wipes the green and starts again',
   await page.evaluate(() => {
+    // draw the whole path first, then rewind: the green must go back to nothing
+    S.job = { state: 'running', line: JT.segs[JT.segs.length - 1][4], total: 60, percent: 95 };
+    jobTracePaint();
     const before = JT.drawn;
     S.job = { state: 'running', line: 1, total: 60, percent: 0 };
-    jobTracePaint();                               // line went backwards: new run
+    jobTracePaint();
     return before > 0 && JT.drawn < before;
   }));
 check('page 8: the probed surface stays on screen while the job runs',

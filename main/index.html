@@ -73,6 +73,10 @@ button:disabled{opacity:.4}
 .jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1}
 .jogpad button span{transform:translateY(-1px)}
 #statusbar{position:fixed;left:12px;right:12px;top:8px;z-index:35;margin:0;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+/* One halt control for the whole app, out of the flow: it never reflows the page, and it is
+   reachable on every page - the header scrolls away on the long wizard pages. */
+#haltfab{position:fixed;right:14px;bottom:14px;z-index:34}
+#haltfab .d{box-shadow:0 6px 18px rgba(0,0,0,.5);padding:10px 16px;font-weight:700}
 /* Anchored to the bottom: a dialog in the middle of the screen hides the board view and the
    toolpath canvas, which are the two things you want to watch while something runs. */
 #busyoverlay{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:20px;z-index:30}
@@ -2697,6 +2701,14 @@ function bindJogTemplate (pfx) {
 // stop, spindle/coolant are switched off and the planner buffer is flushed.
 // It is not a power cut: the machine loses its position and must be homed
 // again, and Z can drop once the motors are disabled.
+// The floating halt follows the machine state from the poll loop, not the page.
+function haltFabSync () {
+  const el = $('#haltfab');
+  if (!el) return;
+  const moving = (S.state && S.state !== 'Idle') || (S.job && S.job.state && S.job.state !== 'idle');
+  el.style.display = moving ? '' : 'none';
+}
+
 function haltNow () {
   JOG_STOPS.forEach(stop => { try { stop(); } catch (e) {} });
   JOG_STOPS.length = 0;
@@ -4116,6 +4128,7 @@ function hmPaintVisible () {
 }
 
 function render() {
+  haltFabSync();
   hmPaintVisible();
   syncUiToState();              // whatever the controller is waiting for
   jobUpdate();                  // progress card, when one is on screen
@@ -4863,6 +4876,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
       <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
       <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
     <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div>
+
+<div id="haltfab" style="display:none">
+  <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button></div>
 
 <div id="busyoverlay">
   <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span>
