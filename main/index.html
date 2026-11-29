@@ -2711,9 +2711,11 @@ function bindJogTemplate (pfx) {
 function haltFabSync () {
   const el = $('#haltfab');
   if (!el) return;
-  const moving = OP_BUSY > 0 ||
-                 (S.state && S.state !== 'Idle') ||
-                 (S.job && S.job.state && S.job.state !== 'idle');
+  // While the busy dialog is up it carries its own HALT: two of them on screen at once is
+  // just clutter. The floating one covers everything else (state changes, jobs).
+  const moving = OP_BUSY === 0 &&
+                 ((S.state && S.state !== 'Idle') ||
+                  (S.job && S.job.state && S.job.state !== 'idle'));
   el.style.display = moving ? '' : 'none';
 }
 

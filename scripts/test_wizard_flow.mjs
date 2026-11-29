@@ -675,12 +675,13 @@ check('the busy dialog is a real overlay, not swallowed by a hidden modal',
     return 'parent ' + el.parentElement.tagName + ', ' + Math.round(r.width) + 'x' + Math.round(r.height);
   }));
 
-check('halt appears for a multi-step operation even while the state reads Idle',
+check('halt is available during a multi-step operation, and only once',
   await page.evaluate(() => {
     S.job = { state: 'idle', line: 0, total: 0, percent: 0 }; S.state = 'Idle'; render();
     const hiddenIdle = getComputedStyle(document.getElementById('haltfab')).display === 'none';
     busyOverlay(true, 'Moving to X/Y...');            // a WCS return between two moves
-    const shownBusy = getComputedStyle(document.getElementById('haltfab')).display !== 'none';
+    // the dialog owns the halt while it is up; the floating one must not double it
+    const shownBusy = getComputedStyle(document.getElementById('haltfab')).display === 'none';
     const overlayOn = document.getElementById('busyoverlay').classList.contains('on');
     busyOverlay(false);
     const hiddenAgain = getComputedStyle(document.getElementById('haltfab')).display === 'none';
