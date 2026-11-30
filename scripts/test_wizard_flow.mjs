@@ -730,6 +730,22 @@ check('a running job locks the wizard: no back, no jumping to an earlier step',
     return noJump && backOff && nextOff && stayed && backOn;
   }));
 
+check('job card: feed-rate override is shown live and sends the realtime bytes',
+  await page.evaluate(async () => {
+    S.fr = 80; S.rr = 50; S.job = { state: 'running', file: 'top.nc', line: 10, total: 60, percent: 20 };
+    jobUpdate();
+    const shown = (document.getElementById('frval') || {}).textContent;
+    const rapid = (document.getElementById('rrval') || {}).textContent;
+    const sent = [];
+    const of = window.fetch;
+    window.fetch = function (u) { if (String(u).includes('/api/realtime')) sent.push(String(u)); return of.apply(this, arguments); };
+    await rt('91');           // +10%
+    await rt('90');           // back to 100%
+    window.fetch = of;
+    return shown === '80%' && rapid === '50%' && sent.length === 2 &&
+           /c=91/.test(sent[0]) && /c=90/.test(sent[1]);
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

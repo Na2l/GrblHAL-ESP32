@@ -3386,6 +3386,16 @@ function jobCardHTML (path) {
       <button id="jobpause" onclick="jobPauseClick()" ${st === 'running' ? '' : 'disabled'}>Pause</button>
       <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
       <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
+    <div class="row" style="margin-top:8px;align-items:center">
+      <span class="small muted">Feed&nbsp;rate</span>
+      <button onclick="rt('92')" title="10% slower (applies to the running job)">−</button>
+      <b id="frval" style="min-width:46px;text-align:center">${(S.fr || 100)}%</b>
+      <button onclick="rt('91')" title="10% faster (applies to the running job)">+</button>
+      <button onclick="rt('90')" title="back to 100%">100%</button>
+      <span class="small muted">rapids <b id="rrval">${(S.rr || 100)}%</b></span>
+    </div>
+    <div class="small muted" style="margin-top:4px">The F values in the file are the base; this
+      re-scales them live. Rapids have their own override.</div>
     <div class="small" id="jobverdict" style="margin-top:8px"></div>
     <div class="small muted" id="jobmsg"></div>
     <div style="margin-top:10px">
@@ -3538,6 +3548,8 @@ function jobUpdate () {
   const stShown = stale ? 'idle' : st;
   set('#jobstate', stShown);
   set('#jobline', j.line || 0);
+  set('#frval', (S.fr || 100) + '%');
+  set('#rrval', (S.rr || 100) + '%');
   set('#jobtotal', (!stale && j.total) ? ' of ' + j.total : '');
   set('#jobpercent', stale ? 0 : (j.percent || 0));
   const bar = $('#jobbar');
@@ -4163,6 +4175,8 @@ function applyMachineState (r) {
   if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
   if (typeof r.last_error === 'number') S.last_error = r.last_error;
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
+  if (typeof r.fr === 'number') S.fr = r.fr;              // live feed override, percent
+  if (typeof r.rr === 'number') S.rr = r.rr;              // live rapid override, percent
   if (typeof r.uptime === 'number') S.up = r.uptime;      // controller uptime (ms)
   if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
   if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;

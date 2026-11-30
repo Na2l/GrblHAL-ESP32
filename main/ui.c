@@ -1487,7 +1487,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,\"tool_pending\":%d,"
              "\"home_z\":%.3f,\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
-             "\"job\":%s,\"out\":\"%s\"}",
+             "\"fr\":%u,\"rr\":%u,\"job\":%s,\"out\":\"%s\"}",
              tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
@@ -1513,6 +1513,8 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              (unsigned)live_state,
              (unsigned)ui_job_error,
              (unsigned long)ui_job_end_line,
+             (unsigned)sys.override.feed_rate,        // live feed override, percent
+             (unsigned)sys.override.rapid_rate,
              (ui_job_json(job, sizeof(job)), job),
              esc);
 
