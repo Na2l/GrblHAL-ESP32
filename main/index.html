@@ -3264,22 +3264,21 @@ function wizPhaseStep (kind) {
     return;
   }
 
-  // One card, not two: the bit belongs to the instruction that tells you to fit it.
+  // One card and one sentence: the size is part of the instruction that tells you to fit it.
   $('#wizbody').innerHTML = wizStepCard(name, false,
-    `Fit the ${kind === 'Drilling' ? 'drill bit' : 'outline endmill'}, then <b>probe Z0 again</b>: it is a ` +
-    `different tool, so the surface zero from the copper phase does not apply. Then run ` +
-    `<code>${file}</code>. File: <code>${path}</code>.` +
-    `<div style="margin-top:8px">${kind === 'Drilling' ? 'Drill' : 'Endmill'}: <b id="phasedia">reading the file...</b></div>` +
-    `<div class="small muted" style="margin-top:4px">What the CAM used, not a measurement of the collet.</div>`,
+    `Install the <b id="phasedia">${kind === 'Drilling' ? 'drill' : 'outline endmill'}</b>, ` +
+    `then <b>probe Z0 again</b>: it is a different tool, so the surface zero from the copper phase ` +
+    `does not apply. Then run <code>${file}</code>. File: <code>${path}</code>.` +
+    `<div class="small muted" style="margin-top:6px">What the CAM used, not a measurement of the collet.</div>`,
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>`) +
     jobCardHTML(path);
 
   Promise.all([fileToolHeader(path), fileToolDia(path)]).then(([tool, d]) => {
     const el = $('#phasedia');
     if (!el) return;
-    el.textContent = tool || (d === null
-      ? 'no (TOOL:) line and no TOOL DIAMETER in the file header - regenerate with the helper'
-      : `Ø${d.toFixed(3)} mm (from the file header)`);
+    if (tool) { el.textContent = tool; return; }
+    if (d !== null) { el.textContent = `${d.toFixed(3)} mm ${kind === 'Drilling' ? 'drill' : 'endmill'}`; return; }
+    el.textContent = kind === 'Drilling' ? 'drill (size not stated by the CAM)' : 'outline endmill (size not stated by the CAM)';
   });
   jobUpdate();
 }
