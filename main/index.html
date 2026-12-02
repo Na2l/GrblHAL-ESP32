@@ -3239,7 +3239,7 @@ async function fileToolHeader (path) {
     // "Change to Tool Dia" markers - use those instead of telling the operator to regenerate.
     const dias = [...txt.matchAll(/Change to Tool Dia\s*=\s*([\d.]+)/gi)].map(x => parseFloat(x[1]));
     if (dias.length)
-      return 'drill ' + [...new Set(dias)].map(d => d.toFixed(3)).join(', ') + ' mm (from the change markers)';
+      return 'drill ' + [...new Set(dias)].map(d => d.toFixed(3)).join(', ') + ' mm';
     return null;
   } catch (e) { return null; }
 }
