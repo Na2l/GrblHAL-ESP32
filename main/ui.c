@@ -1344,42 +1344,31 @@ static esp_err_t ui_settings_handler (httpd_req_t *req)
 
 static esp_err_t ui_heightmap_handler (httpd_req_t *req)
 {
-    const heightmap_t *hm = heightmap_get();
+    // Live, not just when it is complete: probing publishes each point as it lands so
+    // the UI can paint the grid while the probe walks it. Unprobed points are sent as
+    // null - we never invent a value for them, and nothing that applies compensation
+    // reads this (heightmap_get_live() is reporting only; heightmap_get() stays
+    // fail-closed).
+    const heightmap_t *hm = heightmap_get_live();
+    const char *state = heightmap_state_name(heightmap_get_state());
     char *buf = malloc(UI_JSON_MAX);
-    size_t pos = 0;
-    uint8_t ix, iy;
+    size_t pos;
 
     if(buf == NULL)
         return ui_ok(req, false, "oom");
 
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
-    if(hm == NULL) {
-        snprintf(buf, UI_JSON_MAX, "{\"ok\":true,\"state\":\"%s\"}",
-                 heightmap_state_name(heightmap_get_state()));
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, buf);
-        free(buf);
-        return ESP_OK;
+    if(hm != NULL)
+        pos = heightmap_json(hm, state, (float)ui_status.wco_z, buf, UI_JSON_MAX);
+    else
+        pos = 0;
+
+    if(pos == 0) {
+        // No map yet, or it would not fit the buffer: report the state only.
+        snprintf(buf, UI_JSON_MAX, "{\"ok\":true,\"state\":\"%s\"}", state);
+        pos = strlen(buf);
     }
-
-    pos += (size_t)snprintf(buf + pos, UI_JSON_MAX - pos,
-                            "{\"ok\":true,\"state\":\"%s\",\"n\":%u,\"count\":%u,"
-                            "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,"
-                            "\"wco_z\":%.3f,\"z\":[",
-                            heightmap_state_name(heightmap_get_state()),
-                            (unsigned)hm->n, (unsigned)hm->count,
-                            (double)hm->x0, (double)hm->y0,
-                            (double)hm->dx, (double)hm->dy,
-                            (double)ui_status.wco_z);
-
-    for(ix = 0; ix < hm->n; ix++)
-        for(iy = 0; iy < hm->n; iy++)
-            pos += (size_t)snprintf(buf + pos, UI_JSON_MAX - pos, "%s%.4f",
-                                    (ix || iy) ? "," : "",
-                                    (double)(hm->machine_z[ix][iy] - ui_status.wco_z));
-
-    pos += (size_t)snprintf(buf + pos, UI_JSON_MAX - pos, "]}");
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

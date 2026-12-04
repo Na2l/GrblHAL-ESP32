@@ -9,6 +9,7 @@
 #include "heightmap_math.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #define HEIGHTMAP_EPS 1e-4f
@@ -127,6 +128,13 @@ const heightmap_t *heightmap_get (void)
     return heightmap.state == Heightmap_Ready ? &heightmap : NULL;
 }
 
+const heightmap_t *heightmap_get_live (void)
+{
+    // Reporting only (the web UI paints the grid while the probe walks it). The
+    // map is incomplete here, so nothing that applies compensation may use it.
+    return heightmap.state == Heightmap_Empty ? NULL : &heightmap;
+}
+
 bool heightmap_surface_z (float x, float y, float *machine_z)
 {
     if(heightmap.state != Heightmap_Ready)
@@ -164,4 +172,52 @@ uint32_t heightmap_checksum (void)
     }
 
     return hash;
+}
+
+size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, char *buf, size_t len)
+{
+    size_t pos;
+    uint8_t ix, iy;
+    int w;
+
+    if(hm == NULL || state == NULL || buf == NULL || len == 0)
+        return 0;
+
+    w = snprintf(buf, len, "{\"ok\":true,\"state\":\"%s\",\"n\":%u,\"count\":%u,"
+                 "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"wco_z\":%.3f,\"z\":[",
+                 state, (unsigned)hm->n, (unsigned)hm->count,
+                 (double)hm->x0, (double)hm->y0, (double)hm->dx, (double)hm->dy, (double)wco_z);
+
+    if(w < 0 || (size_t)w >= len)
+        return 0;
+
+    pos = (size_t)w;
+
+    for(ix = 0; ix < hm->n; ix++) {
+
+        for(iy = 0; iy < hm->n; iy++) {
+
+            size_t k = (size_t)ix * (size_t)hm->n + (size_t)iy;
+
+            // The probe walks the grid ix-major, so the first `count` points are the
+            // ones that have been measured; the rest have no value to report yet.
+            if(k < (size_t)hm->count)
+                w = snprintf(buf + pos, len - pos, "%s%.4f", k ? "," : "",
+                             (double)(hm->machine_z[ix][iy] - wco_z));
+            else
+                w = snprintf(buf + pos, len - pos, "%snull", k ? "," : "");
+
+            if(w < 0 || (size_t)w >= len - pos)
+                return 0;
+
+            pos += (size_t)w;
+        }
+    }
+
+    w = snprintf(buf + pos, len - pos, "]}");
+
+    if(w < 0 || (size_t)w >= len - pos)
+        return 0;
+
+    return pos + (size_t)w;
 }

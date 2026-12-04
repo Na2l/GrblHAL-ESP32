@@ -21,6 +21,7 @@
 #define __HEIGHTMAP_H__
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef HEIGHTMAP_ENABLE
@@ -84,9 +85,26 @@ bool heightmap_surface_z (float x, float y, float *machine_z);
 /// work Z=0 plane (pass wco_z = current Z work coordinate offset).
 bool heightmap_offset (float x, float y, float wco_z, float *offset_mm);
 
+/// The complete map, or NULL. This is the accessor every consumer of the grid
+/// must use: it is fail-closed, i.e. it refuses partial/invalid maps.
 const heightmap_t *heightmap_get (void);
+
+/// The stored grid even while it is being probed, so the UI can paint the points
+/// as they land. Points that have not been measured yet are still zero: `count`
+/// says how many leading points (in ix-major order, the order the probe walks the
+/// grid) are valid. Never used for compensation - heightmap_offset() and
+/// heightmap_get() stay fail-closed. NULL when no map exists at all.
+const heightmap_t *heightmap_get_live (void);
 
 /// Checksum over the stored grid (for persistence/validity checks later).
 uint32_t heightmap_checksum (void);
+
+/// Serialize the grid as the JSON object the web UI reads, with Z relative to
+/// wco_z. Points that have not been probed yet are written as null, never as a
+/// value: the UI paints what has been measured and leaves the rest pending.
+/// `state` is the name to report (it need not match the grid, e.g. "probing").
+/// Returns the number of bytes written, or 0 if the buffer is too small (nothing
+/// useful is written in that case).
+size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, char *buf, size_t len);
 
 #endif // __HEIGHTMAP_H__

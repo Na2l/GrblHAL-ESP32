@@ -284,17 +284,21 @@ static bool hm_preconditions_ok (void)
 #if CUTTER_COMP_ENABLE
 static mc_line_ptr hm_core_mc_line;
 
+// Static on purpose: the plan buffer can outlive this call, so handing the core a pointer to
+// a stack array means it later reads whatever the stack has become - which is how a map made
+// the machine march off in X/Y instead of following the file.
+static float hm_adjusted[N_AXIS];
+
 static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
 {
-    float adjusted[N_AXIS];
     float offset;
 
     if(heightmap_get_state() == Heightmap_Ready && hm_core_mc_line &&
        heightmap_offset(target[X_AXIS], target[Y_AXIS], gc_get_offset(Z_AXIS, false), &offset) &&
        fabsf(offset) < 5.0f) {                 // never apply an implausible correction
-        memcpy(adjusted, target, sizeof(adjusted));
-        adjusted[Z_AXIS] += offset;
-        return hm_core_mc_line(adjusted, pl_data);
+        memcpy(hm_adjusted, target, sizeof(hm_adjusted));
+        hm_adjusted[Z_AXIS] += offset;
+        return hm_core_mc_line(hm_adjusted, pl_data);
     }
 
     return hm_core_mc_line ? hm_core_mc_line(target, pl_data) : Status_Unhandled;

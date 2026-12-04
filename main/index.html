@@ -2003,7 +2003,9 @@ function wizWatchHeightmap () {
       const hm = await api('/api/heightmap');
       wizHmPaint();                                  // repaint in place, never rewrite #wizbody
       wizHmPaint('runhm', 'runhminfo', 'runhmlive');
-      const el = $('#hmstate');
+      // Its own id: the heightmap page has a #hmstate too, and getElementById would
+      // have found that one (it comes first in the document) instead of this span.
+      const el = $('#wizhmstate');
       if (el) el.innerHTML = '<b>' + hm.state + '</b>' + (hm.n ? ' · ' + (hm.count || 0) + '/' + (hm.n * hm.n) : '');
       if (hm.state === 'ready' || hm.state === 'invalid') {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
@@ -3206,14 +3208,14 @@ function wizHeightmapStep () {
     'is the reference for this side - and then measures the grid over the copper. Nothing to jog.',
     `<button onclick="go('heightmap','wizard-pcb')">${ico('grid')}Open heightmap page</button>`) +
     `<div class="card"><h3>Probe area</h3>
-      <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="hmstate"><b>unknown</b></span></div>
+      <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="wizhmstate"><b>unknown</b></span></div>
       <div class="small muted" style="margin-top:6px">Copper layers only - holes and the outline are excluded.</div>
       ${skipped}</div>
       <div class="card"><h3>Surface map <span class="small muted" id="hmlive"></span></h3>
         <canvas id="wizhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
         <div class="small muted" id="wizhminfo" style="margin-top:6px">the grid fills in as the probe walks it</div></div>`;
   api('/api/heightmap').then(r => {
-    const el = $('#hmstate');
+    const el = $('#wizhmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
   wizHmPaint();
@@ -4716,41 +4718,108 @@ function color(t) {
   return `rgb(${a[0]+(b[0]-a[0])*f|0},${a[1]+(b[1]-a[1])*f|0},${a[2]+(b[2]-a[2])*f|0})`;
 }
 
-function hmRender() {
-  const st = $('#hmstate');
-  if (!HM || !HM.z) { st.textContent = (HM && HM.state) || 'no map'; $('#hmmatrix').innerHTML = ''; return; }
-  const n = HM.n, z = HM.z;
-  let mn = 1e9, mx = -1e9;
-  z.forEach(v => { mn = Math.min(mn, v); mx = Math.max(mx, v); });
-  st.textContent = `n=${n} · delta ${(mx - mn).toFixed(3)} mm`;
-  const grid = $('#hmmatrix');
-  grid.style.gridTemplateColumns = `repeat(${n},1fr)`;
-  grid.innerHTML = '';
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    const v = z[i * n + j], t = (v - mn) / ((mx - mn) || 1);
-    const d = document.createElement('div');
-    d.style.background = color(t);
-    d.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
-    grid.appendChild(d);
+// The controller publishes the grid point by point while the probe walks it: a cell
+// that has not been probed yet arrives as null. Draw the points that are there and
+// leave the rest pending - painting only a finished map is what kept the matrix
+// frozen at "probing" until someone pressed Refresh.
+function hmCells (hm) {
+  const n = hm.n, out = [];
+  for (let k = 0; k < n * n; k++) {
+    const v = (hm.z || [])[k];
+    out.push(typeof v === 'number' && isFinite(v) ? v : null);
   }
-  const c = $('#hm3d'), ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
+  return out;
+}
+
+function hmRender() {
+  const st = $('#hmstate'), grid = $('#hmmatrix'), c = $('#hm3d');
+  const ctx = c && c.getContext('2d');
+  if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+  if (!HM || !HM.n || !HM.z) {
+    if (st) st.textContent = (HM && HM.state) || 'no map';
+    if (grid) grid.innerHTML = '';
+    return;
+  }
+  const n = HM.n, z = hmCells(HM), total = n * n;
+  const known = z.filter(v => v !== null);
+  const mn = known.length ? Math.min.apply(null, known) : 0;
+  const mx = known.length ? Math.max.apply(null, known) : 0;
+  const span = (mx - mn) || 1;
+  if (st) st.textContent = `${HM.state} · ${known.length}/${total} points`
+    + (known.length > 1 ? ` · delta ${(mx - mn).toFixed(3)} mm` : '');
+
+  if (grid) {
+    grid.style.gridTemplateColumns = `repeat(${n},1fr)`;
+    grid.innerHTML = '';
+    for (let k = 0; k < total; k++) {
+      const v = z[k], d = document.createElement('div');
+      if (v === null) {
+        d.style.background = 'rgba(139,152,165,0.12)';       // not measured yet
+        d.style.color = 'var(--dim)';
+        d.textContent = '·';
+      } else {
+        d.style.background = color((v - mn) / span);
+        d.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
+      }
+      grid.appendChild(d);
+    }
+  }
+
+  if (!ctx) return;
+  // Only quads whose four corners are probed: a partial surface must not be closed
+  // up into triangles that the machine has not measured.
   const S = 26, ox = c.width / 2, oy = c.height * 0.72, sz = 220;
   const proj = (x, y, v) => [ox + (x - (n - 1) / 2) * S - (y - (n - 1) / 2) * S * 0.55,
                              oy + ((x - (n - 1) / 2) * S * 0.32 + (y - (n - 1) / 2) * S * 0.52) - v * sz];
   for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
     const v0 = z[i * n + j], v1 = z[i * n + j + 1], v2 = z[(i + 1) * n + j + 1], v3 = z[(i + 1) * n + j];
+    if (v0 === null || v1 === null || v2 === null || v3 === null) continue;
     const pts = [proj(i, j, v0), proj(i, j + 1, v1), proj(i + 1, j + 1, v2), proj(i + 1, j, v3)];
     ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
     for (let k = 1; k < 4; k++) ctx.lineTo(pts[k][0], pts[k][1]);
     ctx.closePath();
-    ctx.fillStyle = color(((v0 + v1 + v2 + v3) / 4 - mn) / ((mx - mn) || 1));
+    ctx.fillStyle = color(((v0 + v1 + v2 + v3) / 4 - mn) / span);
     ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;
     ctx.strokeStyle = '#0b1016'; ctx.lineWidth = 1; ctx.stroke();
   }
 }
 
-async function hmLoad() { try { HM = await api('/api/heightmap'); hmRender(); } catch (e) {} }
+// ---- live matrix while probing -------------------------------------------
+// The probe runs on the controller; the page just asks again while the grid fills.
+// `mine` says this page started it, so it may also report why it did not run: a
+// probe that is refused (or that fails at a point) drops the map back to "empty",
+// and silence would look like nothing happened.
+let HM_WATCH = null, HM_WATCH_T0 = 0, HM_WATCH_MINE = false, HM_WATCH_SAW = false;
+
+function hmWatch (on, mine) {
+  if (on) {
+    if (!HM_WATCH) {
+      HM_WATCH_T0 = Date.now(); HM_WATCH_MINE = !!mine; HM_WATCH_SAW = false;
+      HM_WATCH = setInterval(hmTick, 700);
+    }
+  } else if (HM_WATCH) { clearInterval(HM_WATCH); HM_WATCH = null; }
+}
+
+async function hmTick () {
+  try { HM = await api('/api/heightmap'); } catch (e) { return; }
+  hmRender();
+  const s = HM.state, age = Date.now() - HM_WATCH_T0, mine = HM_WATCH_MINE, saw = HM_WATCH_SAW;
+  if (s === 'probing') HM_WATCH_SAW = true;
+  if (s === 'probing' && age < 20 * 60 * 1000) return;             // still walking the grid
+  if (s !== 'ready' && s !== 'invalid' && age < 4000) return;      // queued, not started yet
+  hmWatch(false);
+  setBusy($('#hmprobe'), false);
+  if (!mine) return;                                // opened the page mid-probe: just watched
+  if (s === 'invalid' || (s === 'empty' && saw))
+    alert('Probing stopped before the grid was complete - the map is not usable. The console shows why (HM: ...); probe the surface again.');
+  else if (s === 'empty')
+    alert('Probing did not start - the controller refused it. The console shows why (HM: ...).');
+}
+
+async function hmLoad () {
+  try { HM = await api('/api/heightmap'); hmRender(); } catch (e) { return; }
+  if (HM.state === 'probing') hmWatch(true);        // the page was opened mid-probe: follow it
+}
 async function hmAction (a) {
   if (a === 'probe') {
     const btn = $('#hmprobe');
@@ -4772,17 +4841,7 @@ async function hmAction (a) {
     const r = await api(query, {method:'POST'});
     if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
     setBusy(btn, true, 'Probing…');
-    const t0 = Date.now();
-    const poll = setInterval(async () => {
-      try {
-        const hm = await api('/api/heightmap');
-        if (hm.state !== 'probing' && hm.state !== 'unknown' || Date.now() - t0 > 20*60*1000) {
-          clearInterval(poll);
-          setBusy(btn, false);
-          hmLoad();
-        }
-      } catch (e) {}
-    }, 1500);
+    hmWatch(true, true);              // live: the matrix fills in as the probe walks it
     return;
   }
   await api('/api/heightmap?action=' + a, {method:'POST'});
