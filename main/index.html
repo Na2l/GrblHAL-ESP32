@@ -3213,7 +3213,10 @@ async function hmSaveMap () {
   const head = `HM1 n=${hm.n} x0=${(+hm.x0).toFixed(3)} y0=${(+hm.y0).toFixed(3)} ` +
                `dx=${(+hm.dx).toFixed(3)} dy=${(+hm.dy).toFixed(3)} wco_z=${(+(hm.wco_z || 0)).toFixed(3)} ` +
                `saved=${new Date().toISOString()}`;
-  const body = head + '\n' + hm.z.map(v => (+v).toFixed(4)).join(' ') + '\n';
+  // GET /api/heightmap reports each point as an OFFSET from the work plane (z - wco_z); the
+  // file stores machine Z, so convert back - otherwise a loaded map is shifted by the plane.
+  const plane = +(hm.wco_z || 0);
+  const body = head + '\n' + hm.z.map(v => (plane + (+v)).toFixed(4)).join(' ') + '\n';
   try {
     const r = await fetch('/api/files?path=' + encodeURIComponent(hmMapPath()), { method: 'POST', body });
     const j = await r.json();
