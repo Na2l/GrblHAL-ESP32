@@ -3199,6 +3199,60 @@ function wizFlattenStep () {
     <div class="row" style="margin-top:10px"><button disabled title="P2">${ico('layers')}Run flatten</button></div></div>`;
 }
 
+// ---- heightmap file: probing takes minutes, and a map measured once for a board should not
+// have to be measured again. The format is the plugin's own text (HM1 header + n*n machine Z).
+function hmMapPath () { return `/${WIZ.project}/heightmap.map`; }
+
+async function hmSaveMap () {
+  const hm = await api('/api/heightmap');
+  const msg = $('#hmsaved');
+  if (!hm || hm.state !== 'ready' || !hm.z || !hm.z.length) {
+    if (msg) msg.textContent = 'nothing to save - probe first';
+    return;
+  }
+  const head = `HM1 n=${hm.n} x0=${(+hm.x0).toFixed(3)} y0=${(+hm.y0).toFixed(3)} ` +
+               `dx=${(+hm.dx).toFixed(3)} dy=${(+hm.dy).toFixed(3)} wco_z=${(+(hm.wco_z || 0)).toFixed(3)} ` +
+               `saved=${new Date().toISOString()}`;
+  const body = head + '\n' + hm.z.map(v => (+v).toFixed(4)).join(' ') + '\n';
+  try {
+    const r = await fetch('/api/files?path=' + encodeURIComponent(hmMapPath()), { method: 'POST', body });
+    const j = await r.json();
+    if (msg) msg.textContent = j.ok ? `saved ${hm.n}x${hm.n}` : 'could not save the map';
+  } catch (e) { if (msg) msg.textContent = 'could not save the map'; }
+}
+
+async function hmLoadMap () {
+  const msg = $('#hmsaved');
+  if (S.state !== 'Idle') { if (msg) msg.textContent = 'the machine must be Idle'; return; }
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(hmMapPath()));
+    if (!r.ok) { if (msg) msg.textContent = 'no saved map for this project'; return; }
+    const txt = await r.text();
+    if (!/^HM1/.test(txt)) { if (msg) msg.textContent = 'no saved map for this project'; return; }
+    const res = await fetch('/api/heightmap?action=load', { method: 'POST', body: txt });
+    const j = await res.json().catch(() => ({ ok: false }));
+    if (!j.ok) { if (msg) msg.textContent = 'map not loaded: ' + ((j && j.msg) || 'refused'); return; }
+    if (msg) msg.textContent = 'map loaded';
+    WIZ.skipped.heightmap = false;
+    hmNoteSaved();
+    wizRender();
+  } catch (e) { if (msg) msg.textContent = 'map not loaded'; }
+}
+
+async function hmNoteSaved () {
+  const el = $('#hmsaved');
+  if (!el || !WIZ.project) return;
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(hmMapPath()));
+    if (!r.ok) { el.textContent = 'no saved map yet'; return; }
+    const t = await r.text();
+    if (!/^HM1/.test(t)) { el.textContent = 'no saved map yet'; return; }
+    const n = (t.match(/n=(\d+)/) || [])[1] || '?';
+    const when = (t.match(/saved=([^\s]+)/) || [])[1] || '';
+    el.textContent = `saved map: ${n}x${n}${when ? ' · ' + when.slice(0, 16).replace('T', ' ') : ''}`;
+  } catch (e) { el.textContent = ''; }
+}
+
 function wizHeightmapStep () {
   const skipped = WIZ.skipped.heightmap ? '<div class="small" style="color:var(--warn)">Skipped - the job will run without height compensation.</div>' : '';
   $('#wizbody').innerHTML = wizStepCard('Probe the PCB surface?', false,
@@ -3210,6 +3264,11 @@ function wizHeightmapStep () {
     `<div class="card"><h3>Probe area</h3>
       <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="wizhmstate"><b>unknown</b></span></div>
       <div class="small muted" style="margin-top:6px">Copper layers only - holes and the outline are excluded.</div>
+      <div class="row" style="margin-top:10px">
+        <button data-need-idle onclick="hmLoadMap()" title="Load the map saved for this project - no probing">Load saved map</button>
+        <button data-need-idle onclick="hmSaveMap()" title="Keep this map with the project">Save this map</button>
+        <span class="small muted" id="hmsaved"></span>
+      </div>
       ${skipped}</div>
       <div class="card"><h3>Surface map <span class="small muted" id="hmlive"></span></h3>
         <canvas id="wizhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
@@ -3218,6 +3277,7 @@ function wizHeightmapStep () {
     const el = $('#wizhmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
   }).catch(() => {});
+  hmNoteSaved();
   wizHmPaint();
   designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').then(box => {
     const el = $('#hmarea');

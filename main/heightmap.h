@@ -58,6 +58,10 @@ void heightmap_plugin_init (void);
 // (grid anchored at the current tool position).
 void heightmap_plugin_set_area (float x, float y, float size);
 
+// Load a map from the text format written by the UI ("HM1 n=.. x0=.. y0=.. dx=.. dy=.." then
+// n*n machine Z values). Returns false and fills err when the text is not a usable map.
+bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen);
+
 heightmap_state_t heightmap_get_state (void);
 const char *heightmap_state_name (heightmap_state_t state);
 

@@ -88,6 +88,10 @@
 // Skipped when the controller boots in Alarm - that state needs the operator.
 #define AUTO_HOME_ON_BOOT       1
 
+// Temporary: log the first motion targets of a job from the motion core, so a runaway can be
+// attributed to the command that issued it (the heightmap hook is not in that path).
+#define MC_TRACE                1
+
 // Bench hook: lets /api/heightmap?action=inject build a synthetic map (a known ramp) so
 // the Z compensation path can be measured without a working probe. Set to 0 for anything
 // that cuts - it is a test harness, not a feature.

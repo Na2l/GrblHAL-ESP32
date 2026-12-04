@@ -868,6 +868,10 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 
     snprintf(line, sizeof(line), "$F=%s", path);
 
+#if MC_TRACE
+    { extern void mc_trace_arm (uint_fast16_t n); mc_trace_arm(40); }
+#endif
+
     return ui_ok_job(req, grbl.enqueue_gcode(line), "busy");
 }
 
@@ -1399,6 +1403,28 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 
     if(!strcmp(action, "clear"))
         return ui_ok(req, grbl.enqueue_gcode("M104"), "busy");
+
+    if(!strcmp(action, "load")) {
+        // Body: the map text saved by the UI (see heightmap_plugin_load_text).
+        static char body[2048];
+        char err[64] = "";
+        int len = req->content_len;
+
+        if(len <= 0 || len >= (int)sizeof(body))
+            return ui_ok(req, false, "map too large");
+        if(state_get() != STATE_IDLE)
+            return ui_ok(req, false, "machine not idle");
+
+        int got = httpd_req_recv(req, body, (size_t)len);
+        if(got <= 0)
+            return ui_ok(req, false, "empty body");
+        body[got] = '\0';
+
+        if(!heightmap_plugin_load_text(body, err, sizeof(err)))
+            return ui_ok(req, false, err);
+
+        return ui_ok(req, true, NULL);
+    }
 
 #if HM_TEST_INJECT
     if(!strcmp(action, "inject")) {

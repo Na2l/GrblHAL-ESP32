@@ -755,6 +755,27 @@ check('job card: feed-rate override is shown live and sends the realtime bytes',
            /c=91/.test(sent[0]) && /c=90/.test(sent[1]);
   }));
 
+check('heightmap: the map can be saved to the project and loaded back',
+  await page.evaluate(async () => {
+    const origFetch = window.fetch, origApi = window.api;
+    let savedText = null, loadedText = null;
+    window.fetch = async function (u, o) {
+      const url = String(u);
+      if (url.includes('/api/files?path=')) { savedText = o && o.body; return new Response('{"ok":true}', { status: 200 }); }
+      if (url.includes('/api/file?path=')) return new Response(savedText || '', { status: 200 });
+      if (url.includes('/api/heightmap?action=load')) { loadedText = o && o.body; return new Response('{"ok":true}', { status: 200 }); }
+      return origFetch.apply(this, arguments);
+    };
+    window.api = async () => ({ ok: true, state: 'ready', n: 5, x0: 1, y0: 2, dx: 3, dy: 4, wco_z: -100,
+      z: Array.from({ length: 25 }, (_, i) => -100 + i * 0.01) });
+    WIZ.project = 'relay4'; S.state = 'Idle';
+    await hmSaveMap();
+    await hmLoadMap();
+    window.fetch = origFetch; window.api = origApi;
+    const vals = (savedText || '').match(/-?\d+\.\d{4}/g) || [];
+    return /^HM1 n=5/.test(savedText || '') && vals.length === 25 && loadedText === savedText;
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

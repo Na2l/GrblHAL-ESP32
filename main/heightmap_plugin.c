@@ -328,6 +328,66 @@ static void hm_on_wco_changed (void)
         hm_wco_changed();
 }
 
+// Load a map saved by the UI: "HM1 n=5 x0=12.80 y0=4.18 dx=13.55 dy=13.55 wco_z=-92.8",
+// then n*n machine Z values in row order. Probing takes minutes and can go wrong; a map that
+// was measured once for this board should not have to be measured again.
+bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
+{
+    uint8_t n = 0;
+    float x0 = 0.0f, y0 = 0.0f, dx = 0.0f, dy = 0.0f;
+    const char *p = txt;
+
+    if(strncmp(p, "HM1", 3) != 0) {
+        snprintf(err, errlen, "not a heightmap file (needs HM1)");
+        return false;
+    }
+    p += 3;
+
+    while(*p && *p != '\n') {
+        while(*p == ' ') p++;
+        if(!strncmp(p, "n=", 2))        n  = (uint8_t)atoi(p + 2);
+        else if(!strncmp(p, "x0=", 3))  x0 = strtof(p + 3, NULL);
+        else if(!strncmp(p, "y0=", 3))  y0 = strtof(p + 3, NULL);
+        else if(!strncmp(p, "dx=", 3))  dx = strtof(p + 3, NULL);
+        else if(!strncmp(p, "dy=", 3))  dy = strtof(p + 3, NULL);
+        while(*p && *p != ' ' && *p != '\n') p++;
+    }
+    if(*p == '\n') p++;
+
+    if(n < 2 || n > HEIGHTMAP_MAX_GRID || dx <= 0.0f || dy <= 0.0f) {
+        snprintf(err, errlen, "bad header (n=%u dx=%.2f dy=%.2f)", (unsigned)n, (double)dx, (double)dy);
+        return false;
+    }
+
+    if(!heightmap_begin(n, x0, y0, dx, dy)) {
+        snprintf(err, errlen, "could not start the map");
+        return false;
+    }
+
+    for(uint8_t iy = 0; iy < n; iy++)
+        for(uint8_t ix = 0; ix < n; ix++) {
+            while(*p == ' ' || *p == '\n') p++;
+            if(!*p) {
+                snprintf(err, errlen, "map truncated at %u of %u points", (unsigned)(iy * n + ix), (unsigned)(n * n));
+                heightmap_reset();
+                return false;
+            }
+            float v = strtof(p, (char **)&p);
+            if(!heightmap_add_point(ix, iy, v)) {
+                snprintf(err, errlen, "point rejected");
+                heightmap_reset();
+                return false;
+            }
+        }
+
+    if(!heightmap_complete()) {
+        snprintf(err, errlen, "map incomplete");
+        return false;
+    }
+
+    return true;
+}
+
 static void hm_start_probe (void)
 {
     const char *why = "unknown";
@@ -447,6 +507,11 @@ static void hm_start_probe (void)
     snprintf(hm_msg_buf, sizeof(hm_msg_buf), "HM: ready n=%u size=%.1fmm cks=0x%08x",
               (unsigned)hm->n, (double)(hm->dx * (float)(hm->n - 1)), (unsigned)heightmap_checksum());
     report_message(hm_msg_buf, Message_Info);
+
+#if MC_TRACE
+    // A map going live is when the machine starts misbehaving: capture the next moves.
+    { extern void mc_trace_arm (uint_fast16_t n); mc_trace_arm(250); }
+#endif
 
     return;
 
