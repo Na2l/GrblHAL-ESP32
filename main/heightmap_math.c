@@ -12,7 +12,7 @@
 
 #include "heightmap_math.h"
 
-bool hm_interp (uint8_t n, float x0, float y0, float dx, float dy,
+bool hm_interp (uint8_t n, uint8_t stride, float x0, float y0, float dx, float dy,
                 const float *machine_z, float x, float y, float *out_z)
 {
     float fx, fy, dzx, dzy, z00, z10, z01, z11;
@@ -50,10 +50,12 @@ bool hm_interp (uint8_t n, float x0, float y0, float dx, float dy,
     dzx = fx - (float)ix;
     dzy = fy - (float)iy;
 
-    z00 = machine_z[(size_t)ix * n + iy];
-    z10 = machine_z[(size_t)(ix + 1) * n + iy];
-    z01 = machine_z[(size_t)ix * n + iy + 1];
-    z11 = machine_z[(size_t)(ix + 1) * n + iy + 1];
+    // stride, not n: the map lives in a fixed [HEIGHTMAP_MAX_GRID][...] array, so an n of 3
+    // or 5 with a packed n*n index reads the wrong rows - zeros for everything past the first.
+    z00 = machine_z[(size_t)ix * stride + iy];
+    z10 = machine_z[(size_t)(ix + 1) * stride + iy];
+    z01 = machine_z[(size_t)ix * stride + iy + 1];
+    z11 = machine_z[(size_t)(ix + 1) * stride + iy + 1];
 
     if(!isfinite(z00) || !isfinite(z10) || !isfinite(z01) || !isfinite(z11))
         return false;

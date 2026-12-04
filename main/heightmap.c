@@ -146,7 +146,8 @@ bool heightmap_surface_z (float x, float y, float *machine_z)
 
     // The interpolation itself lives in heightmap_math.c so it can be unit
     // tested on the host (tests/test_heightmap_math.c).
-    return hm_interp(heightmap.n, heightmap.x0, heightmap.y0, heightmap.dx, heightmap.dy,
+    return hm_interp(heightmap.n, HEIGHTMAP_MAX_GRID,
+                     heightmap.x0, heightmap.y0, heightmap.dx, heightmap.dy,
                      &heightmap.machine_z[0][0], x, y, machine_z);
 }
 
@@ -210,7 +211,9 @@ size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, ch
             // ones that have been measured; the rest have no value to report yet.
             if(k < (size_t)hm->count)
                 w = snprintf(buf + pos, len - pos, "%s%.4f", k ? "," : "",
-                             (double)(hm->machine_z[ix][iy] - hm->ref_z));
+                             // While probing there is no centre reference yet, so the live view
+                             // is shown against the work plane; once complete it is the centre.
+                             (double)(hm->machine_z[ix][iy] - (hm->state == Heightmap_Ready ? hm->ref_z : wco_z)));
             else
                 w = snprintf(buf + pos, len - pos, "%snull", k ? "," : "");
 

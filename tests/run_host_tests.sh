@@ -7,5 +7,7 @@ cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_math.c main/heigh
 /tmp/hmtest
 cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_probe.c -lm -o /tmp/hmprobe
 /tmp/hmprobe
+cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_live.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/hmlive
+/tmp/hmlive
 cc -std=c99 -Wall -Wextra -Werror -I main tests/test_job.c main/job.c -o /tmp/jobtest
 /tmp/jobtest

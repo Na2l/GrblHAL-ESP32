@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* Interpolate the surface machine Z at work XY (x, y); clamped to the grid. */
-bool hm_interp (uint8_t n, float x0, float y0, float dx, float dy,
+bool hm_interp (uint8_t n, uint8_t stride, float x0, float y0, float dx, float dy,
                 const float *machine_z, float x, float y, float *out_z);
 
 /* Z correction for a commanded work position: surface(machine Z) - work offset. */
