@@ -364,11 +364,13 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
         return false;
     }
 
-    for(uint8_t iy = 0; iy < n; iy++)
-        for(uint8_t ix = 0; ix < n; ix++) {
+    // Same order the UI wrote and the JSON reports: ix slowest, iy fastest. Reading it the
+    // other way transposes the grid, which looks like a map that is subtly wrong everywhere.
+    for(uint8_t ix = 0; ix < n; ix++)
+        for(uint8_t iy = 0; iy < n; iy++) {
             while(*p == ' ' || *p == '\n') p++;
             if(!*p) {
-                snprintf(err, errlen, "map truncated at %u of %u points", (unsigned)(iy * n + ix), (unsigned)(n * n));
+                snprintf(err, errlen, "map truncated at %u of %u points", (unsigned)(ix * n + iy), (unsigned)(n * n));
                 heightmap_reset();
                 return false;
             }
