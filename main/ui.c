@@ -872,6 +872,19 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     { extern void mc_trace_arm (uint_fast16_t n); mc_trace_arm(40); }
 #endif
 
+    // What the job starts from: the frame it will run in, and whether a map is in play. A
+    // wrong offset or a stale map is visible here and nowhere else.
+    {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "JOB start %s | wco %.2f,%.2f,%.2f | work %.2f,%.2f,%.2f | map %s",
+                 path,
+                 (double)gc_get_offset(X_AXIS,false), (double)gc_get_offset(Y_AXIS,false),
+                 (double)gc_get_offset(Z_AXIS,false),
+                 (double)ui_status.pos[X_AXIS], (double)ui_status.pos[Y_AXIS], (double)ui_status.pos[Z_AXIS],
+                 heightmap_get_state() == Heightmap_Ready ? "ready" : "none");
+        report_message(msg, Message_Info);
+    }
+
     return ui_ok_job(req, grbl.enqueue_gcode(line), "busy");
 }
 

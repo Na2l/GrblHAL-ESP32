@@ -293,8 +293,13 @@ static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
 {
     float offset;
 
+    // mc_line() hands us MACHINE coordinates; the map is stored in WORK x/y. Look the point up
+    // in the map's own frame (subtract the offsets) or every lookup clamps to the map edge.
+    float wx = target[X_AXIS] - gc_get_offset(X_AXIS, false);
+    float wy = target[Y_AXIS] - gc_get_offset(Y_AXIS, false);
+
     if(heightmap_get_state() == Heightmap_Ready && hm_core_mc_line &&
-       heightmap_offset(target[X_AXIS], target[Y_AXIS], gc_get_offset(Z_AXIS, false), &offset) &&
+       heightmap_offset(wx, wy, gc_get_offset(Z_AXIS, false), &offset) &&
        fabsf(offset) < 5.0f) {                 // never apply an implausible correction
         memcpy(hm_adjusted, target, sizeof(hm_adjusted));
         hm_adjusted[Z_AXIS] += offset;
@@ -374,7 +379,9 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
                 heightmap_reset();
                 return false;
             }
-            float v = strtof(p, (char **)&p);
+            // The file holds deviations from the centre probe; the module wants machine Z, and
+            // the current work plane is what that deviation is measured against.
+            float v = strtof(p, (char **)&p) + gc_get_offset(Z_AXIS, false);
             if(!heightmap_add_point(ix, iy, v)) {
                 snprintf(err, errlen, "point rejected");
                 heightmap_reset();

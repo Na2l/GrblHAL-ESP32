@@ -45,6 +45,7 @@ typedef struct {
     float x0, y0;                                                    //!< Work XY of grid origin (point [0][0]).
     float dx, dy;                                                    //!< Work XY spacing between points.
     float machine_z[HEIGHTMAP_MAX_GRID][HEIGHTMAP_MAX_GRID];         //!< Probed surface Z, machine coords (mm).
+    float ref_z;                                                     //!< Machine Z of the CENTRE probe: the map's zero.
 } heightmap_t;
 
 /// Initialize the heightmap data module (called from the plugin init).

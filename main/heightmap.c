@@ -112,6 +112,10 @@ bool heightmap_complete (void)
                 return false;
             }
 
+    // The reference is the probe at the CENTRE of the board, not an absolute coordinate: the
+    // map is the deviation of the surface from that point, so the centre is 0 and the numbers
+    // say what the compensation does.
+    heightmap.ref_z = heightmap.machine_z[heightmap.n / 2][heightmap.n / 2];
     heightmap.state = Heightmap_Ready;
 
     return true;
@@ -156,7 +160,8 @@ bool heightmap_offset (float x, float y, float wco_z, float *offset_mm)
     if(!heightmap_surface_z(x, y, &machine_z))
         return false;
 
-    return hm_offset(machine_z, wco_z, offset_mm);
+    (void)wco_z;                       // the reference is the centre probe, not the work plane
+    return hm_offset(machine_z, heightmap.ref_z, offset_mm);
 }
 
 uint32_t heightmap_checksum (void)
@@ -184,9 +189,11 @@ size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, ch
         return 0;
 
     w = snprintf(buf, len, "{\"ok\":true,\"state\":\"%s\",\"n\":%u,\"count\":%u,"
-                 "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"wco_z\":%.3f,\"z\":[",
+                 "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"wco_z\":%.3f,"
+                 "\"ref_z\":%.3f,\"z\":[",
                  state, (unsigned)hm->n, (unsigned)hm->count,
-                 (double)hm->x0, (double)hm->y0, (double)hm->dx, (double)hm->dy, (double)wco_z);
+                 (double)hm->x0, (double)hm->y0, (double)hm->dx, (double)hm->dy, (double)wco_z,
+                 (double)hm->ref_z);
 
     if(w < 0 || (size_t)w >= len)
         return 0;
@@ -203,7 +210,7 @@ size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, ch
             // ones that have been measured; the rest have no value to report yet.
             if(k < (size_t)hm->count)
                 w = snprintf(buf + pos, len - pos, "%s%.4f", k ? "," : "",
-                             (double)(hm->machine_z[ix][iy] - wco_z));
+                             (double)(hm->machine_z[ix][iy] - hm->ref_z));
             else
                 w = snprintf(buf + pos, len - pos, "%snull", k ? "," : "");
 
