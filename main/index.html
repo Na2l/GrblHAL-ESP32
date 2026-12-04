@@ -4959,12 +4959,21 @@ function cmdKey (e) {
 //   M300 S700 P150 M300 S1400 P150
 // becomes two commands, sent in order.
 function splitCommands (line) {
+  const toks = line.trim().split(/\s+/).filter(Boolean);
+  const codes = toks.filter(t => /^[GM]\d/i.test(t)).map(t => t.toUpperCase());
+
+  // Only a REPEATED command means the line holds several blocks ("M300 S700 M300 S1400").
+  // Splitting on any second G/M word broke blocks apart: "G53 G0 Z-2" became "G53" (no move)
+  // and "G0 Z-2" - a WORK move, which drove Z below the work zero instead of to machine Z-2.
+  const repeated = codes.length > 1 && new Set(codes).size < codes.length;
+  if (!repeated)
+    return [line.trim()];
+
   const out = [];
-  for (const tok of line.trim().split(/\s+/)) {
-    if (!tok) continue;
-    const startsCommand = /^[GM]\d/i.test(tok) && out.length && out[out.length - 1].words > 0;
-    if (!out.length || startsCommand) out.push({ text: tok, words: /^[GM]\d/i.test(tok) ? 1 : 0 });
-    else { out[out.length - 1].text += ' ' + tok; if (/^[GM]\d/i.test(tok)) out[out.length - 1].words++; }
+  for (const tok of toks) {
+    if (!out.length) { out.push({ text: tok, words: /^[GM]\d/i.test(tok) ? 1 : 0 }); continue; }
+    if (/^[GM]\d/i.test(tok)) out.push({ text: tok, words: 1 });
+    else out[out.length - 1].text += ' ' + tok;
   }
   return out.map(c => c.text);
 }

@@ -868,10 +868,6 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 
     snprintf(line, sizeof(line), "$F=%s", path);
 
-#if MC_TRACE
-    { extern void mc_trace_arm (uint_fast16_t n); mc_trace_arm(40); }
-#endif
-
     // What the job starts from: the frame it will run in, and whether a map is in play. A
     // wrong offset or a stale map is visible here and nowhere else.
     {

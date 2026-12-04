@@ -776,6 +776,15 @@ check('heightmap: the map can be saved to the project and loaded back',
     return /^HM1 n=5/.test(savedText || '') && vals.length === 25 && loadedText === savedText;
   }));
 
+check('console: a block with several G/M words stays ONE block (G53 must not be split off)',
+  await page.evaluate(() => {
+    const a = splitCommands('G53 G0 Z-2 F600');
+    const b = splitCommands('G10 L20 P1 X0 Y0');
+    const c = splitCommands('M300 S700 P150 M300 S1400 P150');   // repeated command: really two
+    return a.length === 1 && a[0] === 'G53 G0 Z-2 F600' &&
+           b.length === 1 && c.length === 2;
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

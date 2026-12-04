@@ -517,11 +517,6 @@ static void hm_start_probe (void)
               (unsigned)hm->n, (double)(hm->dx * (float)(hm->n - 1)), (unsigned)heightmap_checksum());
     report_message(hm_msg_buf, Message_Info);
 
-#if MC_TRACE
-    // A map going live is when the machine starts misbehaving: capture the next moves.
-    { extern void mc_trace_arm (uint_fast16_t n); mc_trace_arm(250); }
-#endif
-
     return;
 
 failed:

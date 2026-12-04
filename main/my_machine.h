@@ -82,15 +82,11 @@
 #define HEIGHTMAP_ENABLE        1 // Probed surface grid: M102 probe, M103 report, M104 clear.
 #define OTA_ENABLE              1 // A/B firmware update over WiFi (POST /ota, GET /ota/status).
 #define UI_ENABLE               1 // Built-in web UI on port 80 (docs/WEBUI_DESIGN.md).
-// Home the machine by itself after every reboot. Until the homed mask is complete the
-// machine coordinates mean nothing, and a stale zero is how a "return to WCS" drives the
-// head into a switch. Homing retracts Z first, so the tool clears the work before X/Y move.
-// Skipped when the controller boots in Alarm - that state needs the operator.
-#define AUTO_HOME_ON_BOOT       1
-
-// Temporary: log the first motion targets of a job from the motion core, so a runaway can be
-// attributed to the command that issued it (the heightmap hook is not in that path).
-#define MC_TRACE                1
+// Auto-homing after a reboot sounded like a safety feature and behaved like a hazard: after
+// any reset the machine immediately travelled X/Y to the home corner, which is indistinguishable
+// from a runaway when the reset came from a power dip mid-job. A machine that stays put after a
+// reset is the safer default; the operator homes from the UI, knowing where the tool is.
+#define AUTO_HOME_ON_BOOT       0
 
 // Bench hook: lets /api/heightmap?action=inject build a synthetic map (a known ramp) so
 // the Z compensation path can be measured without a working probe. Set to 0 for anything
