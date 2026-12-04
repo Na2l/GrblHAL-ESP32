@@ -173,10 +173,11 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
         return false;
     }
 
-    gc_state.position[X_AXIS] = x;
-    gc_state.position[Y_AXIS] = y;
-    if(!isnan(z))
-        gc_state.position[Z_AXIS] = z;
+    // gc_state.position is the PARSER'S MACHINE position. Writing the work values here left
+    // it holding (67, 58) after a heightmap, and the next Z-only move - the job's G00 Z0.8 -
+    // carried those numbers into mc_line as machine coordinates: the head ran +X/+Y to the
+    // home corner. Store what was actually commanded.
+    memcpy(gc_state.position, target, sizeof(target));
 
     if(!protocol_buffer_synchronize()) {
         hm_move_status = Status_OK;
@@ -402,8 +403,8 @@ static void hm_start_probe (void)
     const char *why = "unknown";
     uint8_t ix, iy;
     uint8_t n = HEIGHTMAP_GRID_N;
-    float x0 = gc_state.position[X_AXIS];
-    float y0 = gc_state.position[Y_AXIS];
+    float x0 = gc_state.position[X_AXIS] - gc_get_offset(X_AXIS, false);   // parser holds machine
+    float y0 = gc_state.position[Y_AXIS] - gc_get_offset(Y_AXIS, false);
     // Probe the design, not the tool position: when the UI supplies an area the
     // grid is centred on its centre and sized to cover it.
     float size = HEIGHTMAP_PROBE_SIZE_MM;
@@ -498,7 +499,9 @@ static void hm_start_probe (void)
                                   - gc_get_offset(Z_AXIS, false);
                 if(retract_z < measured_z + HEIGHTMAP_RETRACT_MM)
                     retract_z = measured_z + HEIGHTMAP_RETRACT_MM;
-                if(!hm_move_to(gc_state.position[X_AXIS], gc_state.position[Y_AXIS], retract_z, true, 0.0f)) {
+                if(!hm_move_to(gc_state.position[X_AXIS] - gc_get_offset(X_AXIS, false),
+                               gc_state.position[Y_AXIS] - gc_get_offset(Y_AXIS, false),
+                               retract_z, true, 0.0f)) {
                     why = "retract after point rejected";
                     goto failed;
                 }

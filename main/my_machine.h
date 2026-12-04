@@ -86,7 +86,7 @@
 // any reset the machine immediately travelled X/Y to the home corner, which is indistinguishable
 // from a runaway when the reset came from a power dip mid-job. A machine that stays put after a
 // reset is the safer default; the operator homes from the UI, knowing where the tool is.
-#define AUTO_HOME_ON_BOOT       0
+#define AUTO_HOME_ON_BOOT       1
 
 // Bench hook: lets /api/heightmap?action=inject build a synthetic map (a known ramp) so
 // the Z compensation path can be measured without a working probe. Set to 0 for anything
