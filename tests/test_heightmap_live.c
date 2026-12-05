@@ -81,27 +81,28 @@ int main (void)
         const float X0 = 12.8f, Y0 = 4.18f, D = 13.55f, WCO = -100.0f;
         float saved[25];
         int k = 0;
+        uint8_t ix5, iy5;
 
         heightmap_reset();
         heightmap_begin((uint8_t)n5, X0, Y0, D, D);
-        for(ix = 0; ix < n5; ix++)
-            for(iy = 0; iy < n5; iy++)
-                heightmap_add_point(ix, iy, WCO + 0.02f * ((float)ix - 2.0f) / 2.0f + 0.01f * ((float)iy - 2.0f) / 2.0f);
+        for(ix5 = 0; ix5 < n5; ix5++)
+            for(iy5 = 0; iy5 < n5; iy5++)
+                heightmap_add_point(ix5, iy5, WCO + 0.02f * ((float)ix5 - 2.0f) / 2.0f + 0.01f * ((float)iy5 - 2.0f) / 2.0f);
         CHECK(heightmap_complete(), "save/load: probed map completes");
 
         hm = heightmap_get();
-        for(ix = 0; ix < n5; ix++)
-            for(iy = 0; iy < n5; iy++)
-                saved[k++] = hm->machine_z[ix][iy] - hm->ref_z;      /* what the file stores */
+        for(ix5 = 0; ix5 < n5; ix5++)
+            for(iy5 = 0; iy5 < n5; iy5++)
+                saved[k++] = hm->machine_z[ix5][iy5] - hm->ref_z;      /* what the file stores */
         CHECK(fabsf(saved[2 * 5 + 2]) < 1e-4f, "save/load: the centre deviation is 0 (%.4f)", (double)saved[2 * 5 + 2]);
 
         /* load: machine Z = plane + deviation */
         heightmap_reset();
         heightmap_begin((uint8_t)n5, X0, Y0, D, D);
         k = 0;
-        for(ix = 0; ix < n5; ix++)
-            for(iy = 0; iy < n5; iy++)
-                heightmap_add_point(ix, iy, WCO + saved[k++]);
+        for(ix5 = 0; ix5 < n5; ix5++)
+            for(iy5 = 0; iy5 < n5; iy5++)
+                heightmap_add_point(ix5, iy5, WCO + saved[k++]);
         CHECK(heightmap_complete(), "save/load: loaded map completes");
 
         {
