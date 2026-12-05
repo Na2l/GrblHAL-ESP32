@@ -74,7 +74,56 @@ int main (void)
     CHECK(heightmap_offset(-10.0f, -10.0f, -2.5f, &off) && fabsf(off - 0.1f) < 1e-4f,
           "complete: corner is +0.1 mm above the centre (got %.4f)", (double)off);
 
-    /* 6. cleared: back to nothing */
+    /* 6. save/load: the file holds DEVIATIONS from the centre; loading re-adds the plane and
+       must reproduce the same compensation. */
+    {
+        const int n5 = 5;
+        const float X0 = 12.8f, Y0 = 4.18f, D = 13.55f, WCO = -100.0f;
+        float saved[25];
+        int k = 0;
+
+        heightmap_reset();
+        heightmap_begin((uint8_t)n5, X0, Y0, D, D);
+        for(ix = 0; ix < n5; ix++)
+            for(iy = 0; iy < n5; iy++)
+                heightmap_add_point(ix, iy, WCO + 0.02f * ((float)ix - 2.0f) / 2.0f + 0.01f * ((float)iy - 2.0f) / 2.0f);
+        CHECK(heightmap_complete(), "save/load: probed map completes");
+
+        hm = heightmap_get();
+        for(ix = 0; ix < n5; ix++)
+            for(iy = 0; iy < n5; iy++)
+                saved[k++] = hm->machine_z[ix][iy] - hm->ref_z;      /* what the file stores */
+        CHECK(fabsf(saved[2 * 5 + 2]) < 1e-4f, "save/load: the centre deviation is 0 (%.4f)", (double)saved[2 * 5 + 2]);
+
+        /* load: machine Z = plane + deviation */
+        heightmap_reset();
+        heightmap_begin((uint8_t)n5, X0, Y0, D, D);
+        k = 0;
+        for(ix = 0; ix < n5; ix++)
+            for(iy = 0; iy < n5; iy++)
+                heightmap_add_point(ix, iy, WCO + saved[k++]);
+        CHECK(heightmap_complete(), "save/load: loaded map completes");
+
+        {
+            struct { float x, y, want; } pts[3] = {
+                {12.80f, 4.18f, saved[0]},            /* corner */
+                {39.90f, 58.38f, saved[2 * 5 + 4]},   /* far edge */
+                {67.00f, 58.38f, saved[4 * 5 + 4]}    /* opposite corner */
+            };
+            int i, bad = 0;
+            for(i = 0; i < 3; i++) {
+                float got = 0;
+                heightmap_offset(pts[i].x, pts[i].y, WCO, &got);
+                if(fabsf(got - pts[i].want) > 1e-3f) {
+                    printf("  save/load point %d: got %.4f want %.4f\n", i, (double)got, (double)pts[i].want);
+                    bad++;
+                }
+            }
+            CHECK(bad == 0, "save/load: compensation identical after the round trip");
+        }
+    }
+
+    /* 7. cleared: back to nothing */
     heightmap_reset();
     CHECK(heightmap_get_live() == NULL && heightmap_get() == NULL, "reset: no map reported");
 
