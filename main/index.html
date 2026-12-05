@@ -3461,6 +3461,7 @@ function jobCardHTML (path) {
       <button onclick="rt('91')" title="10% faster (applies to the running job)">+</button>
       <button onclick="rt('90')" title="back to 100%">100%</button>
       <span class="small muted">rapids <b id="rrval">${(S.rr || 100)}%</b></span>
+      <span class="small muted">map <b id="zcval">${(S.zcn ? (S.zc >= 0 ? '+' : '') + S.zc.toFixed(3) : 'off')}</b> mm</span>
     </div>
     <div class="small muted" style="margin-top:4px">The F values in the file are the base; this
       re-scales them live. Rapids have their own override.</div>
@@ -3630,6 +3631,7 @@ function jobUpdate () {
   set('#jobstate', stShown);
   set('#jobline', j.line || 0);
   set('#frval', (S.fr || 100) + '%');
+  set('#zcval', S.zcn ? ((S.zc >= 0 ? '+' : '') + (+S.zc).toFixed(3)) : 'off');
   set('#rrval', (S.rr || 100) + '%');
   set('#jobtotal', (!stale && j.total) ? ' of ' + j.total : '');
   set('#jobpercent', stale ? 0 : (j.percent || 0));
@@ -4256,6 +4258,7 @@ function applyMachineState (r) {
   if (r.job && typeof r.job === 'object') S.job = r.job;   // runner progress, straight from the controller
   if (typeof r.last_error === 'number') S.last_error = r.last_error;
   if (typeof r.end_line === 'number') S.end_line = r.end_line;
+  if (typeof r.zc === 'number') { S.zc = r.zc; S.zcn = r.zcn; }   // Z compensation applied
   if (typeof r.fr === 'number') S.fr = r.fr;              // live feed override, percent
   if (typeof r.rr === 'number') S.rr = r.rr;              // live rapid override, percent
   if (typeof r.uptime === 'number') S.up = r.uptime;      // controller uptime (ms)

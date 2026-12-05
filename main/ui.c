@@ -231,6 +231,20 @@ static void ui_job_finished (void)
         stream_job_t *job = stream_get_job_info();
         ui_job_end_line = job ? (uint32_t)job->line_number : ui_status.job_line;
         ui_job_error = gc_state.last_error != Status_OK ? (uint8_t)gc_state.last_error : 0;
+
+        // What the heightmap compensation did during this job - the one number that says
+        // whether it was in effect and by how much.
+        {
+            float lo, hi;
+            char msg[128];
+            heightmap_comp_range(&lo, &hi);
+            if(heightmap_comp_count())
+                snprintf(msg, sizeof(msg), "JOB: compensation on %lu moves, %.4f..%.4f mm",
+                         (unsigned long)heightmap_comp_count(), (double)lo, (double)hi);
+            else
+                snprintf(msg, sizeof(msg), "JOB: no compensation applied (no map, or outside it)");
+            report_message(msg, Message_Info);
+        }
     }
 
     // Parking needs a machine frame; without one, retracting to a coordinate would be
@@ -860,6 +874,7 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     if(vfs_stat(path, &st) != 0 || st.st_mode.directory)
         return ui_ok_job(req, false, "file not found");
 
+    heightmap_comp_reset();                  // compensation range is per job
     ui_job_total_lines = ui_job_count_lines(path);
     ui_job_error = 0;
     ui_job_end_line = 0;
@@ -1511,7 +1526,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,\"tool_pending\":%d,"
              "\"home_z\":%.3f,\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
-             "\"fr\":%u,\"rr\":%u,\"job\":%s,\"out\":\"%s\"}",
+             "\"fr\":%u,\"rr\":%u,\"zc\":%.4f,\"zcn\":%u,\"job\":%s,\"out\":\"%s\"}",
              tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
@@ -1539,6 +1554,8 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              (unsigned long)ui_job_end_line,
              (unsigned)sys.override.feed_rate,        // live feed override, percent
              (unsigned)sys.override.rapid_rate,
+             (double)heightmap_comp_last(),           // last Z compensation applied (mm)
+             (unsigned)heightmap_comp_count(),
              (ui_job_json(job, sizeof(job)), job),
              esc);
 

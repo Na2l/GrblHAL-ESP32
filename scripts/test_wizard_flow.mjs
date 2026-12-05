@@ -785,6 +785,16 @@ check('console: a block with several G/M words stays ONE block (G53 must not be 
            b.length === 1 && c.length === 2;
   }));
 
+check('job card: the live heightmap compensation is shown',
+  await page.evaluate(() => {
+    S.zc = 0.021; S.zcn = 7; S.job = { state: 'running', file: 'top.nc', line: 5, total: 60, percent: 8 };
+    jobUpdate();
+    const on = (document.getElementById('zcval') || {}).textContent;
+    S.zc = 0; S.zcn = 0; jobUpdate();
+    const off = (document.getElementById('zcval') || {}).textContent;
+    return on === '+0.021' && off === 'off';
+  }));
+
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));

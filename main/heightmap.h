@@ -63,6 +63,12 @@ void heightmap_plugin_set_area (float x, float y, float size);
 // n*n machine Z values). Returns false and fills err when the text is not a usable map.
 bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen);
 
+// What the compensation applied: the last offset, how many moves it touched, and the range.
+float heightmap_comp_last (void);
+uint32_t heightmap_comp_count (void);
+void heightmap_comp_range (float *lo, float *hi);
+void heightmap_comp_reset (void);
+
 heightmap_state_t heightmap_get_state (void);
 const char *heightmap_state_name (heightmap_state_t state);
 

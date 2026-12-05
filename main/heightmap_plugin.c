@@ -290,6 +290,17 @@ static mc_line_ptr hm_core_mc_line;
 // the machine march off in X/Y instead of following the file.
 static float hm_adjusted[N_AXIS];
 
+// What the compensation actually did, so a run can be checked from the outside instead of
+// trusted: the last offset applied, and the range seen since the job/map started.
+static float hm_last_offset;
+static float hm_min_offset = 1e9f, hm_max_offset = -1e9f;
+static uint32_t hm_applied;
+
+float heightmap_comp_last (void) { return hm_last_offset; }
+uint32_t heightmap_comp_count (void) { return hm_applied; }
+void heightmap_comp_range (float *lo, float *hi) { *lo = hm_min_offset; *hi = hm_max_offset; }
+void heightmap_comp_reset (void) { hm_min_offset = 1e9f; hm_max_offset = -1e9f; hm_applied = 0; hm_last_offset = 0; }
+
 static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
 {
     float offset;
@@ -304,6 +315,10 @@ static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
        fabsf(offset) < 5.0f) {                 // never apply an implausible correction
         memcpy(hm_adjusted, target, sizeof(hm_adjusted));
         hm_adjusted[Z_AXIS] += offset;
+        hm_last_offset = offset;
+        hm_applied++;
+        if(offset < hm_min_offset) hm_min_offset = offset;
+        if(offset > hm_max_offset) hm_max_offset = offset;
         return hm_core_mc_line(hm_adjusted, pl_data);
     }
 
