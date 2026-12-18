@@ -124,12 +124,12 @@ def main():
     out.append("")
 
     # The air-test UI page, served at /newui alongside the stock page.
-    page2_path = os.path.join(ROOT, "main", "newui.html")
+    page2_path = os.path.join(ROOT, "main", "test.html")
     if os.path.exists(page2_path):
         with open(page2_path, encoding="utf-8") as fh:
             page2 = fh.read().replace("__BUILD__", read_build_stamp())
         if ')HTML"' in page2:
-            raise SystemExit("newui.html contains the C raw-string terminator )HTML\"")
+            raise SystemExit("test.html contains the C raw-string terminator )HTML\"")
         raw2 = page2.encode("utf-8")
         gz2 = gzip.compress(raw2, compresslevel=9, mtime=0)
         out.append("/* Air-test UI page (/newui), plain + gzip. */")

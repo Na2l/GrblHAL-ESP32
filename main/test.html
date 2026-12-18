@@ -72,6 +72,10 @@
   #hmTable td{ border:1px solid var(--line); padding:3px 6px; font-size:11px; text-align:center; }
   #hmMeta{ font-size:11px; color:var(--dim); margin-top:6px; }
   #hmProg{ font-size:12px; color:var(--green); min-height:16px; }
+  #tabs{ margin-bottom:8px; }
+  #tabs .tabbtn.on{ background:#24344a; }
+  #btree button.on{ background:#24344a; }
+  #btree button{ margin:0 6px 6px 0; }
 </style>
 </head>
 <body>
@@ -103,7 +107,12 @@
     </div>
   </div>
   <aside>
-    <section class="card">
+    <div id="tabs" class="row">
+      <button data-tab="air" class="tabbtn on">Air test</button>
+      <button data-tab="proj" class="tabbtn">PCB project</button>
+      <button data-tab="dlg" class="tabbtn">File dialog</button>
+    </div>
+    <section class="card" id="secFile">
       <h2>PCB file</h2>
       <select id="selProject"></select>
       <select id="selFile"></select>
@@ -111,13 +120,13 @@
       <div id="checks" class="row" style="margin-top:6px"></div>
       <div id="stats">nothing loaded</div>
     </section>
-    <section class="card">
+    <section class="card" id="secWcs">
       <h2>WCS · saved</h2>
       <div class="kv" id="wcsKv"><span>loading…</span></div>
       <div class="row" style="margin-top:8px"><button id="btnWcs" disabled>Go to WCS (0,0)</button></div>
       <div class="hint">Moves the head to the saved work origin. Z stays where it is.</div>
     </section>
-    <section class="card">
+    <section class="card" id="secAir">
       <h2>Air test · 10 mm above the board</h2>
       <div class="row">
         <button id="btnLift" disabled>Lift Z → 10 mm</button>
@@ -146,14 +155,26 @@
         computed in the UI; pick another file in the selector to trace it.</div>
       <div id="prog"></div>
     </section>
-    <section class="card">
+    <section class="card" id="secLog">
       <h2>Event log</h2>
       <div id="log"></div>
       <div class="hint">Board painting: the stock page's paintLayers, verbatim.
         Head motion: this page's interpolator + trail on an overlay canvas.</div>
     </section>
+    <section class="card" id="sideProj" style="display:none">
+      <h2>PCB project · board view test</h2>
+      <div id="sideProjBody"></div>
+    </section>
   </aside>
 </main>
+<div id="filedlg" style="position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;background:rgba(4,8,12,0.72)">
+  <div style="width:min(1150px,96vw);max-height:92vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px">
+    <h3 style="margin:0 0 8px;font-size:15px">Files · board view test</h3>
+    <div id="filedlgBrowser"></div>
+    <div id="filedlgCanvas"></div>
+    <div class="row" style="margin-top:10px"><button id="filedlgClose">Close</button></div>
+  </div>
+</div>
 <script>
 'use strict';
 /* ---------------------------------------------------------------- API -- */
@@ -601,7 +622,6 @@ async function loadFileList () {
 
 async function loadBoard () {
   const proj = $('#selProject').value;
-  $('#stats').textContent = 'loading ' + proj + ' …';
   let names = [];
   try {
     const r = await api('/api/files?path=/' + encodeURIComponent(proj));
@@ -610,6 +630,11 @@ async function loadBoard () {
   } catch (e) {}
   const want = $('#selFile').value;
   if (want && names.includes(want)) names = [want, ...names.filter(n => n !== want)];
+  await loadFolder(proj, names);
+}
+
+async function loadFolder (proj, names) {
+  $('#stats').textContent = 'loading ' + proj + ' …';
   const all = [];
   for (const n of names) {
     const text = await fetchText('/api/file?path=' + encodeURIComponent('/' + proj + '/' + n), '/data/' + n);
@@ -628,6 +653,78 @@ async function loadBoard () {
   renderChecks();
   applyChecks();
   log('loaded ' + proj + ': ' + all.map(l => l.name).join(', '), 'okk');
+}
+
+/* ------------------------------------- old-context test bed (new folder) */
+// The two places the new board view will replace in the stock GUI: the PCB
+// project browser and the Files dialog. Emulated here for testing before the
+// swap; both drive the same board view (layers, heatmap, live head).
+async function buildBrowser (host) {
+  host.innerHTML = '<div id="btree" class="row"></div><div id="bfiles" class="row" style="margin-top:6px"></div>';
+  const tree = host.querySelector('#btree'), filesEl = host.querySelector('#bfiles');
+  let dirs = [];
+  try { const r = await api('/api/files?path=/'); dirs = (r.files || []).filter(f => f.d).map(f => f.n); } catch (e) {}
+  for (const d of dirs) {
+    const b = document.createElement('button');
+    b.textContent = d;
+    b.onclick = () => pickFolder(d, tree, filesEl);
+    tree.append(b);
+  }
+  if (dirs.length) pickFolder(dirs.includes('relay4_1l') ? 'relay4_1l' : dirs[0], tree, filesEl);
+}
+async function pickFolder (proj, tree, filesEl) {
+  tree.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.textContent === proj));
+  let files = [];
+  try {
+    const r = await api('/api/files?path=/' + encodeURIComponent(proj));
+    files = (r.files || []).filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n)).map(f => f.n);
+    FILES_CACHE[proj] = (r.files || []).filter(f => !f.d).map(f => f.n);
+  } catch (e) {}
+  filesEl.innerHTML = '';
+  const checked = new Set(files);
+  for (const n of files) {
+    const lab = document.createElement('label');
+    lab.style.cssText = 'font-size:12px;color:var(--dim);margin-right:10px;white-space:nowrap';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = true;
+    cb.onchange = () => {
+      if (cb.checked) checked.add(n); else checked.delete(n);
+      if (checked.size) loadFolder(proj, [...checked]);
+    };
+    lab.append(cb, document.createTextNode(' ' + n));
+    filesEl.append(lab);
+  }
+  if (files.length) loadFolder(proj, files);
+}
+
+function openFileDlg () {
+  $('#filedlg').style.display = 'flex';
+  $('#filedlgCanvas').append($('#boardwrap'));
+  if (!$('#filedlgBrowser').dataset.built) {
+    $('#filedlgBrowser').dataset.built = '1';
+    buildBrowser($('#filedlgBrowser'));
+  }
+  sizeCanvases(); repaint();
+}
+function closeFileDlg () {
+  $('#filedlg').style.display = 'none';
+  const m = $('main');
+  m.insertBefore($('#boardwrap'), m.firstChild);
+  sizeCanvases(); repaint();
+}
+function ctxSetTab (t) {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  const air = t === 'air', proj = t === 'proj';
+  $('#secFile').style.display = air ? '' : 'none';
+  $('#secWcs').style.display = air ? '' : 'none';
+  $('#secAir').style.display = air ? '' : 'none';
+  $('#secLog').style.display = air || proj ? '' : 'none';
+  $('#sideProj').style.display = proj ? '' : 'none';
+  if (proj && !$('#sideProjBody').dataset.built) {
+    $('#sideProjBody').dataset.built = '1';
+    buildBrowser($('#sideProjBody'));
+  }
+  if (t === 'dlg') openFileDlg(); else closeFileDlg();
 }
 
 // The trace parameter: which loaded file's bounding box the round trip walks.
@@ -1334,6 +1431,8 @@ $('#btnHmBoard').onclick = () => {
   HM_ON = !HM_ON;
   $('#btnHmBoard').textContent = 'Heightmap on board: ' + (HM_ON ? 'on' : 'off');
 };
+document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => ctxSetTab(b.dataset.tab); });
+$('#filedlgClose').onclick = () => ctxSetTab('air');
 window.addEventListener('resize', () => { sizeCanvases(); repaint(); });
 
 // exposed for the test driver (and for the console-curious)

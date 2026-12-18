@@ -2436,7 +2436,7 @@ function bindCanvasZoom (canvas) {
   });
 
   function repaint () {
-    if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+    if (canvas.__marks) repaintCanvas(canvas, canvas.__layers || [], canvas.__marks);
   }
 }
 
@@ -2444,13 +2444,13 @@ function zoomBy (canvas, f) {
   if (!canvas) return;
   canvas.__zoom = canvas.__zoom || { k: 1, x: 0, y: 0 };
   canvas.__zoom.k = Math.min(8, Math.max(0.5, canvas.__zoom.k * f));
-  if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+  if (canvas.__marks) repaintCanvas(canvas, canvas.__layers || [], canvas.__marks);
 }
 
 function zoomReset (canvas) {
   if (!canvas) return;
   canvas.__zoom = { k: 1, x: 0, y: 0 };
-  if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+  if (canvas.__marks) repaintCanvas(canvas, canvas.__layers || [], canvas.__marks);
 }
 
 function paintLayers (canvas, layers, marks) {
@@ -2634,23 +2634,152 @@ function paintLayers (canvas, layers, marks) {
   }
 }
 
+// ---- new board view (replaces the old preview in the PCB project and the
+// Files dialog): workpiece framing instead of the bed frame, bold cuts, dashed
+// workpiece outline, WCS cross at the true origin, sign-coloured heatmap cells
+// with values when a map is ready. Same zoom contract as paintLayers, so the
+// existing +/-/fit and wheel/drag keep working; repaintCanvas() dispatches to it
+// once a canvas has been painted by it.
+let HMSTOCK = null;
+setInterval(async () => {
+  try {
+    const r = await fetch('/api/heightmap').then(r => r.json());
+    if (r && r.n > 0 && (r.count || 0) > 0) HMSTOCK = r;
+  } catch (e) {}
+  const c = document.getElementById('boardcanvas');
+  if (c && c.__paintNew) repaintCanvas(c, c.__layers || [], c.__marks || {});
+}, 1000);
+
+function repaintCanvas (canvas, layers, marks) {
+  if (canvas && canvas.__paintNew) return paintNewBoard(canvas, layers, marks);
+  return paintLayers(canvas, layers, marks);
+}
+
+function paintNewBoard (canvas, layers, marks) {
+  if (!canvas) return;
+  layers = (layers || []).filter(l => l && l.cuts);
+  canvas.__paintNew = true;
+  canvas.__layers = layers;
+  canvas.__marks = marks;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117'; ctx.fillRect(0, 0, W, H);
+  if (!layers.length) return;
+  const offX = (marks && marks.pos) ? (marks.pos.mx - marks.pos.x) : 0;
+  const offY = (marks && marks.pos) ? (marks.pos.my - marks.pos.y) : 0;
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  const add = (x0, x1, y0, y1) => {
+    minx = Math.min(minx, x0); maxx = Math.max(maxx, x1);
+    miny = Math.min(miny, y0); maxy = Math.max(maxy, y1);
+  };
+  for (const l of layers) add(l.minx + offX, l.maxx + offX, l.miny + offY, l.maxy + offY);
+  if (marks && marks.wcs) add(marks.wcs.x + offX, marks.wcs.x + offX, marks.wcs.y + offY, marks.wcs.y + offY);
+  let wpr = (marks && marks.board) || null;
+  if (!wpr) {
+    const prof = layers.find(l => /^(profile|outline)/i.test(l.name) && l.cuts);
+    if (prof) { const r = (prof.tool || 0) / 2;
+      wpr = { minx: prof.minx + r + offX, maxx: prof.maxx - r + offX,
+              miny: prof.miny + r + offY, maxy: prof.maxy - r + offY }; }
+  }
+  if (wpr) add(wpr.minx, wpr.maxx, wpr.miny, wpr.maxy);
+  const mx = (maxx - minx) * 0.05 + 0.5, my = (maxy - miny) * 0.05 + 0.5;
+  minx -= mx; maxx += mx; miny -= my; maxy += my;
+  canvas.__view = { minx, maxx, miny, maxy };
+  const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
+  const pad = 14;
+  const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
+  const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
+  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  for (const l of layers) {
+    ctx.strokeStyle = 'rgba(139,152,165,0.22)'; ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
+    ctx.stroke();
+    ctx.strokeStyle = l.color; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
+    ctx.stroke();
+    if (l.holes && l.holes.length) {
+      ctx.fillStyle = l.color;
+      for (const [hx, hy] of l.holes) { ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill(); }
+    }
+  }
+  if (wpr) {
+    ctx.strokeStyle = 'rgba(233,238,244,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+    const ax = px(wpr.minx), bx = px(wpr.maxx), ay = py(wpr.miny), by = py(wpr.maxy);
+    ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+    ctx.setLineDash([]);
+  }
+  if (HMSTOCK && HMSTOCK.n && HMSTOCK.z && wpr) {
+    const n = HMSTOCK.n;
+    const gx0 = HMSTOCK.x0 - HMSTOCK.dx / 2, gx1 = HMSTOCK.x0 + (n - 1) * HMSTOCK.dx + HMSTOCK.dx / 2;
+    const gy0 = HMSTOCK.y0 - HMSTOCK.dy / 2, gy1 = HMSTOCK.y0 + (n - 1) * HMSTOCK.dy + HMSTOCK.dy / 2;
+    const vx = (wpr.maxx - wpr.minx) / (gx1 - gx0), vy = (wpr.maxy - wpr.miny) / (gy1 - gy0);
+    const visX = v => (v - gx0) * vx + wpr.minx, visY = v => (v - gy0) * vy + wpr.miny;
+    for (let ix = 0; ix < n; ix++) {
+      for (let iy = 0; iy < n; iy++) {
+        const v = HMSTOCK.z[ix * n + iy];
+        if (v == null) continue;
+        const a = Math.min(1, Math.abs(v) / 0.2);
+        const h = Math.abs(v) < 0.001 ? 120 : (v < 0 ? 0 : 48);
+        const l = h === 0 ? 45 - 15 * a : h === 48 ? 48 - 12 * a : 36;
+        const s = h === 0 ? 70 : h === 48 ? 75 : 65;
+        const cx = visX(HMSTOCK.x0 + ix * HMSTOCK.dx) + offX;
+        const cy = visY(HMSTOCK.y0 + iy * HMSTOCK.dy) + offY;
+        const hw = HMSTOCK.dx / 2 * vx, hh = HMSTOCK.dy / 2 * vy;
+        const x0 = px(cx - hw), x1 = px(cx + hw), y0 = py(cy - hh), y1 = py(cy + hh);
+        ctx.fillStyle = 'hsla(' + h + ',' + s + '%,' + l + '%,0.45)';
+        ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+        const wpx = Math.abs(x1 - x0), hpx = Math.abs(y1 - y0);
+        if (wpx >= 30 && hpx >= 14) {
+          const fs = Math.max(8, Math.min(12, hpx * 0.4));
+          ctx.font = fs + 'px sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 3;
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.fillText(v.toFixed(3), (x0 + x1) / 2, (y0 + y1) / 2);
+          ctx.shadowBlur = 0; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+        }
+      }
+    }
+  }
+  if (marks && marks.wcs) {
+    const cx = px(marks.wcs.x + offX), cy = py(marks.wcs.y + offY);
+    ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+    ctx.font = '11px sans-serif'; ctx.fillStyle = '#3ddc84';
+    ctx.fillText('WCS 0,0', 10, 16);
+  }
+  if (marks && marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
+    const hx = px(marks.head.x), hy = py(marks.head.y);
+    ctx.fillStyle = '#ff5c5c';
+    ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,92,92,0.55)'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
+    ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+  }
+}
+
 function drawToolpath (canvas, text, label) {
   const tp = parseToolpath(text);
   if (!tp) { if (label) label.textContent = 'No XY moves found in this file.'; return; }
-  paintLayers(canvas, [{ name: 'file', color: '#4f9cf9', ...tp }], null);
+  repaintCanvas(canvas, [{ name: 'file', color: '#4f9cf9', ...tp }], null);
   if (label) label.textContent = `${(tp.maxx - tp.minx).toFixed(1)} × ${(tp.maxy - tp.miny).toFixed(1)} mm · `
     + `${tp.cuts.length} cutting moves, ${tp.rapids.length} rapids`;
 }
 
 function drawToolpathPaint (canvas, marks) {
   if (!canvas) return;
-  paintLayers(canvas, canvas.__layers || [], marks);
+  repaintCanvas(canvas, canvas.__layers || [], marks);
 }
 
 // Live head marker on whichever board view is mounted; the poll calls this.
 function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
-  if (c && c.__layers) paintLayers(c, c.__layers,
+  if (c && c.__layers) repaintCanvas(c, c.__layers,
     { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
       machine: {x: S.mx, y: S.my}, board: c.__board, bed: bedRect(), ghost: !WIZ.done.xy });
 }
@@ -2760,14 +2889,14 @@ async function wizPreviewLayers () {
   const info = document.getElementById('boardviewinfo');
   if (!canvas) return;
   if (!WIZ.project || !(WIZ.checked || []).length) {
-    paintLayers(canvas, [], null);
+    repaintCanvas(canvas, [], null);
     if (info) info.textContent = 'tick a file to draw it';
     return;
   }
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
   const board = await boardRectFor(WIZ.project);
-  paintLayers(canvas, layers, { board, bed: bedRect(), ghost: !WIZ.done.xy,
+  repaintCanvas(canvas, layers, { board, bed: bedRect(), ghost: !WIZ.done.xy,
                                 pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
@@ -3255,7 +3384,7 @@ async function wizXYPreview () {
     const text = await fr.text();
     drawToolpath(canvas, text, null);
     const board = await boardRectFor(WIZ.project);
-    paintLayers(canvas, canvas.__layers || [],
+    repaintCanvas(canvas, canvas.__layers || [],
       { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
         machine: {x: S.mx, y: S.my}, board, bed: bedRect(), ghost: !WIZ.done.xy });
     if (info) {
@@ -5124,7 +5253,7 @@ async function filesPreview () {
     });
   }
 
-  if (!FILES_CHECKED.length) { paintLayers(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file above to draw it'; return; }
+  if (!FILES_CHECKED.length) { repaintCanvas(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file above to draw it'; return; }
   if (info) info.textContent = 'loading...';
 
   const layers = [];
@@ -5141,7 +5270,7 @@ async function filesPreview () {
   if (token !== PREVIEW_TOKEN) return;
   const board = await boardRectFor(FILES_CURRENT || '');
   const zeroed = Math.abs(S.mx - S.x) > 0.05 || Math.abs(S.my - S.y) > 0.05;
-  paintLayers(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(), ghost: !zeroed,
+  repaintCanvas(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(), ghost: !zeroed,
                                 head:{x:S.mx,y:S.my}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = layers.length
     ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'

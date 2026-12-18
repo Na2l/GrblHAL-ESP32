@@ -58,6 +58,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == '/':
+            self.path = '/test.html'
         if self.path.startswith('/m/'):
             return self._proxy('GET')
         return super().do_GET()

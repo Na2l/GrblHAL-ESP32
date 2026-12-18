@@ -2005,6 +2005,7 @@ static void ui_start (void *arg)
     static const httpd_uri_t routes[] = {
         { .uri = "/",              .method = HTTP_GET,    .handler = ui_root_handler },
         { .uri = "/newui",           .method = HTTP_GET,    .handler = ui_newui_handler },
+        { .uri = "/test",            .method = HTTP_GET,    .handler = ui_newui_handler },
         { .uri = "/manifest.webmanifest", .method = HTTP_GET, .handler = ui_manifest_handler },
         { .uri = "/sw.js",         .method = HTTP_GET,    .handler = ui_sw_handler },
         { .uri = "/icon-32.png",   .method = HTTP_GET,    .handler = ui_icon32_handler },
