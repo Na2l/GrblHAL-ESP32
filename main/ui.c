@@ -48,6 +48,9 @@
 #include "build_stamp.h"
 #include "heightmap.h"
 #include "job.h"
+#include "lg.h"
+#include "motion_defaults.h"
+#include "ui_seq.h"
 #include "ota.h"
 #include "ui.h"
 #include "log.h"
@@ -128,6 +131,35 @@ static IRAM_ATTR void ui_write (const char *s)
 // One command per tick while Idle: G90, retract 5 mm, G90, then G53 over the
 // origin (machine coordinates = work zero + offset). Retract is relative on
 // purpose - it does not depend on where the file stopped or on a Z reference.
+// Runs one line of the requested sequence per tick, only while the machine is idle. The
+// page asks for an action; the G-code lives here (ui_seq.c), one mover per action.
+static void ui_seq_tick (void)
+{
+    char line[48];
+    int r;
+
+    if(!ui_seq_active())
+        return;
+
+    if(state_get() != STATE_IDLE || hal.stream.file != NULL) {
+        if(state_get() & STATE_ALARM) {
+            report_message("SEQ: cancelled by alarm", Message_Warning);
+            ui_seq_cancel();
+        }
+        return;
+    }
+
+    for(int guard = 0; guard < 8 && ui_seq_active(); guard++) {
+        r = ui_seq_peek(line, sizeof(line));
+        if(r < 0) { ui_seq_cancel(); return; }
+        if(r == 0) { ui_seq_commit(); continue; }      // this step is not needed
+        if(!grbl.enqueue_gcode(line))
+            return;                                    // busy: try again on the next tick
+        ui_seq_commit();
+        return;                                        // one line per tick
+    }
+}
+
 static void ui_park_tick (void)
 {
     char line[48];
@@ -244,6 +276,9 @@ static void ui_job_finished (void)
             else
                 snprintf(msg, sizeof(msg), "JOB: no compensation applied (no map, or outside it)");
             report_message(msg, Message_Info);
+#if CUTTER_COMP_ENABLE
+            heightmap_comp_summary();   // design §5 row 8: the same numbers as ONE logger line per job
+#endif
         }
     }
 
@@ -337,6 +372,7 @@ static void ui_snapshot_task (void *arg)
     }
 
     ui_park_tick();
+    ui_seq_tick();
 
     task_add_delayed(ui_snapshot_task, NULL, 100);
 }
@@ -522,6 +558,23 @@ static esp_err_t ui_root_handler (httpd_req_t *req)
     return httpd_resp_send(req, index_html, (ssize_t)strlen(index_html));
 }
 
+// The air-test UI, same serving rules as the stock page, own URI.
+static esp_err_t ui_newui_handler (httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store, no-cache, must-revalidate");
+    httpd_resp_set_hdr(req, "Pragma", "no-cache");
+    httpd_resp_set_hdr(req, "Expires", "0");
+    httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
+
+    if(ui_accepts_gzip(req)) {
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        return httpd_resp_send(req, (const char *)newui_html_gz, (ssize_t)newui_html_gz_len);
+    }
+
+    return httpd_resp_send(req, newui_html, (ssize_t)strlen(newui_html));
+}
+
 // "Machine is set up" is a property of the controller, not of the browser that
 // happened to dismiss the hint: it lives in the NVS partition, so it survives a
 // reload, a different phone, and SD card removal.
@@ -638,7 +691,9 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
-             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu}",
+             // clearance_mm is the firmware's own number (main/motion_defaults.h), so the
+             // page never has to carry a copy of it: the wizard reads it from here.
+             "\"spindle\":%s,\"wco_z\":%.3f,\"clearance_mm\":%.3f,\"uptime\":%lu}",
              // Live state, not ui_status: the snapshot is 100 ms old, and a tool change
              // that started in between made the UI show "Idle" over a suspended job - so
              // the dialog never opened.
@@ -659,6 +714,7 @@ static esp_err_t ui_status_handler (httpd_req_t *req)
              ui_status.estop ? "true" : "false",
              ui_status.spindle ? "true" : "false",
              ui_num(ui_status.wco_z),
+             (double)PCB_CLEARANCE_MM,
              (unsigned long)ui_status.uptime_ms);
 
     return ui_send_json(req, buf);
@@ -772,6 +828,7 @@ static esp_err_t ui_realtime_handler (httpd_req_t *req)
 // the poll and the start/stop replies cannot drift apart.
 
 static size_t ui_job_total_lines;     // line count of the file being run, 0 if unknown
+static char ui_job_last_file[JOB_PATH_MAX];   // the file those numbers belong to
 
 static size_t ui_job_count_lines (const char *path)
 {
@@ -803,8 +860,11 @@ static int ui_job_json (char *buf, size_t len)
                                     (state & STATE_ALARM) != 0);
 
     if(job == NULL)
-        return snprintf(buf, len, "{\"state\":\"%s\",\"line\":0,\"total\":%u,\"percent\":0}",
-                        job_state_name(js), (unsigned)ui_job_total_lines);
+        // The line count outlives the job: report the FILE it belongs to as well, or a page for
+        // another file reads the previous file's total as its own (drills.nc showing top.nc's
+        // 11911 lines). The UI compares the two names and shows the numbers as "last run".
+        return snprintf(buf, len, "{\"state\":\"%s\",\"file\":\"%s\",\"line\":0,\"total\":%u,\"percent\":0}",
+                        job_state_name(js), ui_job_last_file, (unsigned)ui_job_total_lines);
 
     return snprintf(buf, len,
                     "{\"state\":\"%s\",\"file\":\"%s\",\"line\":%lu,\"total\":%u,\"percent\":%u}",
@@ -876,6 +936,8 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 
     heightmap_comp_reset();                  // compensation range is per job
     ui_job_total_lines = ui_job_count_lines(path);
+    strncpy(ui_job_last_file, path, sizeof(ui_job_last_file) - 1);
+    ui_job_last_file[sizeof(ui_job_last_file) - 1] = '\0';
     ui_job_error = 0;
     ui_job_end_line = 0;
     ui_park_step = 0;
@@ -1010,6 +1072,64 @@ static esp_err_t ui_ok_state (httpd_req_t *req, bool ok, const char *msg)
     snprintf(buf + n, sizeof(buf) - n, "}");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, buf);
+}
+
+// POST /api/seq?name=<sequence>&<params>  - start one of the firmware-owned sequences.
+// The page sends the intent and the data it owns (the stored origin, a rectangle); it never
+// sends G-code for these actions.
+static esp_err_t ui_seq_handler (httpd_req_t *req)
+{
+    char name[16] = "";
+    float p[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    ui_seq_id_t id = UI_SEQ_NONE;
+
+    if(!ui_query_str(req, "name", name, sizeof(name)))
+        return ui_ok(req, false, "missing name");
+
+    if(!strcmp(name, "clearance")) {
+        id = UI_SEQ_CLEARANCE;
+    } else if(!strcmp(name, "probe.z")) {
+        id = UI_SEQ_PROBE_Z;
+        p[0] = ui_query_float(req, "dist", 10.0f);
+        p[1] = ui_query_float(req, "feed", 50.0f);
+        p[0] = ui_query_float(req, "feed", 50.0f);       // the search depth is a machine limit
+    } else if(!strcmp(name, "trace")) {
+        id = UI_SEQ_TRACE;
+        p[0] = ui_query_float(req, "x0", 0.0f);
+        p[1] = ui_query_float(req, "y0", 0.0f);
+        p[2] = ui_query_float(req, "x1", 0.0f);
+        p[3] = ui_query_float(req, "y1", 0.0f);
+    } else if(!strcmp(name, "move.center")) {
+        id = UI_SEQ_MOVE_CENTER;
+        p[0] = ui_query_float(req, "x", 0.0f);
+        p[1] = ui_query_float(req, "y", 0.0f);
+    } else if(!strcmp(name, "tune")) {
+        id = UI_SEQ_TUNE;
+    } else if(!strcmp(name, "bit.lift")) {
+        id = UI_SEQ_BIT_LIFT;
+        p[0] = ui_query_float(req, "mm", 5.0f);
+    } else if(!strcmp(name, "wcs.return")) {
+        id = UI_SEQ_WCS_RETURN;
+        p[0] = ui_query_float(req, "x", 0.0f);
+        p[1] = ui_query_float(req, "y", 0.0f);
+        p[2] = ui_query_float(req, "z", NAN);            // no stored Z: skip the Z steps
+    } else
+        return ui_ok(req, false, "unknown sequence");
+
+    if(!strcmp(name, "cancel")) {          // HALT and Cancel both end up here
+        ui_seq_cancel();
+        return ui_ok(req, true, NULL);
+    }
+
+    if(ui_seq_active())
+        return ui_ok(req, false, "sequence running");
+
+    if(state_get() != STATE_IDLE)
+        return ui_ok(req, false, "machine not idle");
+
+    ui_seq_start(id, p, 6);
+
+    return ui_ok(req, true, NULL);
 }
 
 static esp_err_t ui_jog_handler (httpd_req_t *req)
@@ -1239,11 +1359,225 @@ static esp_err_t ui_files_delete_handler (httpd_req_t *req)
     return ui_ok(req, vfs_unlink(path) == 0, "delete failed");
 }
 
-static esp_err_t ui_diag_handler (httpd_req_t *req)
+static esp_err_t ui_hm_log_handler (httpd_req_t *req)
 {
-    static char buf[512];
+    static char buf[3072];
+    char om[12];
+    unsigned omitted = heightmap_plugin_log_json(buf, sizeof(buf));
 
-    snprintf(buf, sizeof(buf),
+    // The array is capped at LG_HMLOG_MAX so a full 128-line ring cannot truncate the
+    // JSON (design §2 v4, F3); the number it left out goes in a header - a bare array
+    // has nowhere else to put it, and a short log must be a visible fact.
+    snprintf(om, sizeof(om), "%u", omitted);
+    httpd_resp_set_hdr(req, "X-LG-Omitted", om);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    return httpd_resp_sendstr(req, buf);
+}
+
+// ---------------------------------------------------------------------------
+// The diagnostic logger endpoints (docs/DESIGN_LOGGER.md §2, §3)
+// ---------------------------------------------------------------------------
+
+static void ui_diag_fields (char *buf, size_t len);   // defined with the diag handler below
+
+// GET /api/log?limit=N&mod=probe&min=info   - the ring, STREAMED (design §2 v4).
+// The assembly lives in the pure module (lg_log_stream) so its exact byte sequence -
+// head, one chunk per line, "]}", never an empty chunk - is host tested (the first
+// firmware image terminated the body at the head because an empty separator chunk IS
+// the chunked-response terminator in esp_http_server). The callbacks below are the
+// locked ring readers; the handler owns no static JSON buffer, so it cannot truncate.
+static bool lg_sink_httpd (void *ctx, const char *data, size_t len)
+{
+    return httpd_resp_send_chunk((httpd_req_t *)ctx, data, (ssize_t)len) == ESP_OK;
+}
+
+static bool lg_src_get (size_t i, lg_line_t *out)
+{
+    return lg_ring_read(i, out);
+}
+
+static size_t lg_src_count (void)
+{
+    return lg_ring_lines();
+}
+
+static esp_err_t ui_log_get_handler (httpd_req_t *req)
+{
+    static const lg_source_t lg_fw_source = { lg_src_count, lg_src_get };
+    lg_module_t mod;
+    lg_level_t min = LG_LVL_DEBUG;
+    char v[16];
+    unsigned limit = 0;                        // 0 = every held line (cap is the ring)
+
+    // ?cfg=1 answers with the module table instead of the ring (design §3)
+    if(ui_query_str(req, "cfg", v, sizeof(v)) && v[0] == '1') {
+        char buf[768];                          // 9 rows x ~64 B, a local: no static buffer
+        lg_cfg_t cfg;
+        size_t pos;
+        unsigned m;
+
+        pos = (size_t)snprintf(buf, sizeof(buf),
+                               "{\"max\":%d,\"drops\":%u,\"lines\":%u,\"size\":%u,\"cfg\":[",
+                               LOG_MAX_LEVEL, (unsigned)lg_drops(), (unsigned)lg_ring_lines(),
+                               (unsigned)LG_RING_LINES);
+
+        lg_cfg_get_all(&cfg);
+        for(m = 0; m < LG_MOD_COUNT; m++)
+            pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos,
+                                    "%s{\"id\":\"%s\",\"name\":\"%s\",\"on\":%u,\"lvl\":\"%s\",\"lv\":%u}",
+                                    m ? "," : "", lg_mod_name((lg_module_t)m), lg_mod_title((lg_module_t)m),
+                                    (unsigned)cfg.mods[m].on, lg_lvl_name((lg_level_t)cfg.mods[m].lvl),
+                                    (unsigned)cfg.mods[m].lvl);
+
+        snprintf(buf + pos, sizeof(buf) - pos, "]}");
+
+        return ui_send_json(req, buf);
+    }
+
+    mod = LG_MOD_COUNT;                          // no filter below the count
+    if(ui_query_str(req, "mod", v, sizeof(v))) {
+        if(!lg_mod_by_name(v, &mod))
+            return ui_ok(req, false, "unknown module");
+    }
+
+    if(ui_query_str(req, "min", v, sizeof(v))) {
+        if(!lg_lvl_by_name(v, &min))
+            return ui_ok(req, false, "unknown level");
+    }
+
+    {
+        char lv[16];
+        if(ui_query_str(req, "limit", lv, sizeof(lv))) {
+            long want = atol(lv);
+            if(want <= 0 || want > (long)LG_RING_LINES)
+                return ui_ok(req, false, "limit out of range");   // the cap is the ring, not a guess
+            limit = (unsigned)want;
+        }
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    if(!lg_log_stream(&lg_fw_source, lg_sink_httpd, req,
+                      mod == LG_MOD_COUNT ? -1 : (int)mod, (int)min, limit, lg_run_id()))
+        return ESP_FAIL;
+
+    return ESP_OK;
+}
+
+// POST /api/log  {"id":"probe","on":1,"lvl":4}  - set one module, persist, answer the
+// new state (design §3). Body first; query parameters as a fallback (every POST route in
+// this file takes them too).
+static esp_err_t ui_log_post_handler (httpd_req_t *req)
+{
+    char body[128] = "";
+    char id[16] = "";
+    int on = -1, lvl = 0;
+    lg_module_t mod;
+    lg_cfg_t cfg;
+
+    if(req->content_len > 0) {
+        int got = httpd_req_recv(req, body, sizeof(body) - 1);
+        if(got > 0)
+            body[got] = '\0';
+    }
+
+    {   // minimal field scan - the codec for this POST lives in lg_cfg (one format, one parse)
+        const char *p;
+
+        if((p = strstr(body, "\"id\"")) != NULL && (p = strchr(p, ':')) != NULL && *++p == '"') {
+            unsigned k = 0;
+            while(p[1] && p[1] != '"' && k < sizeof(id) - 1)
+                id[k++] = *++p;
+            id[k] = '\0';
+        }
+        if((p = strstr(body, "\"on\"")) != NULL && (p = strchr(p, ':')) != NULL)
+            on = atoi(p + 1);
+        if((p = strstr(body, "\"lvl\"")) != NULL && (p = strchr(p, ':')) != NULL)
+            lvl = atoi(p + 1);
+    }
+
+    if(!id[0])
+        ui_query_str(req, "id", id, sizeof(id));
+    if(on < 0)
+        on = (int)ui_query_float(req, "on", 1.0f);
+    if(!lvl)
+        lvl = (int)ui_query_float(req, "lvl", 0.0f);
+
+    if(!lg_mod_by_name(id, &mod) || (on != 0 && on != 1) || lvl < LG_LVL_ERR || lvl > LG_LVL_DEBUG)
+        return ui_ok(req, false, "bad id/on/lvl");
+
+    lg_set(mod, on != 0, (lg_level_t)lvl);
+
+    lg_cfg_get_all(&cfg);
+    if(!lg_cfg_save(&cfg))                          // the only writer of /cfg/log.json (§3)
+        return ui_ok(req, false, "persist failed");
+
+    LG_I(LG_MOD_UI, "log cfg: %s %s lvl %d", lg_mod_name(mod), on ? "on" : "off", lvl);
+
+    {
+        char buf[128];
+        lg_mod_cfg_t m;
+        lg_cfg_get(mod, &m);
+        snprintf(buf, sizeof(buf),
+                 "{\"ok\":true,\"id\":\"%s\",\"name\":\"%s\",\"on\":%u,\"lvl\":\"%s\",\"lv\":%u}",
+                 lg_mod_name(mod), lg_mod_title(mod), (unsigned)m.on,
+                 lg_lvl_name((lg_level_t)m.lvl), (unsigned)m.lvl);
+        return ui_send_json(req, buf);
+    }
+}
+
+// POST /api/log/bundle - write /hm/bundle.json (ring + /api/diag fields + config + record)
+// and return its path; the existing GET /api/file serves the download (design §2).
+static esp_err_t ui_log_bundle_handler (httpd_req_t *req)
+{
+    static char diag[512];
+
+    ui_diag_fields(diag, sizeof(diag));
+
+    if(!lg_bundle_write(diag))
+        return ui_ok(req, false, "bundle write failed");
+
+    {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "{\"ok\":true,\"path\":\"%s\"}", lg_bundle_path());
+        return ui_send_json(req, buf);
+    }
+}
+
+// GET /api/hmrun - the last run's flight record as JSON numbers (design §4). A missing,
+// foreign-magic or version-mismatched file is "no usable record", not an error.
+static esp_err_t ui_hmrun_handler (httpd_req_t *req)
+{
+    static char head[384];
+    static char chunk[96];
+    lg_record_t rec;
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    if(!lg_record_read(&rec) || !lg_record_json_head(&rec, head, sizeof(head)))
+        return ui_send_json(req, "{\"ok\":true,\"record\":false,\"msg\":\"no usable record\"}");
+
+    if(httpd_resp_send_chunk(req, head, HTTPD_RESP_USE_STRLEN) != ESP_OK)
+        return ESP_FAIL;
+
+    for(unsigned i = 0; i < rec.count && i < LG_REC_POINTS; i++)
+        if(lg_record_point_json(&rec, i, chunk, sizeof(chunk)) &&
+           httpd_resp_send_chunk(req, chunk, HTTPD_RESP_USE_STRLEN) != ESP_OK)
+            return ESP_FAIL;
+
+    return httpd_resp_send_chunk(req, "]}", 2);
+}
+
+// One builder, two readers: GET /api/diag and the bundle file use the SAME fields,
+// so the bundle can never disagree with the endpoint it claims to include.
+static void ui_diag_fields (char *buf, size_t len)
+{
+    snprintf(buf, len,
              "{\"ok\":true,\"hook_installed\":%s,\"orig_set\":%s,\"head\":%u,\"tail\":%u,"
              "\"write_ptr\":%u,\"ui_write_ptr\":%u,"
              // Job/stream state: a suspended file stream is invisible in '?' and in the
@@ -1271,6 +1605,13 @@ static esp_err_t ui_diag_handler (httpd_req_t *req)
              hal.tool.change != NULL ? "true" : "false",
              hal.stream.suspend_read != NULL ? "true" : "false",
              grbl.on_toolchange_ack != NULL ? "true" : "false");
+}
+
+static esp_err_t ui_diag_handler (httpd_req_t *req)
+{
+    static char buf[512];
+
+    ui_diag_fields(buf, sizeof(buf));
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1412,16 +1753,27 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 
     ui_query_str(req, "action", action, sizeof(action));
 
+    /* Row 13: which action, with which parameters - the operator action is a fact
+       worth keeping after the page moved on. */
+    LG_I(LG_MOD_UI, "heightmap action: %s", action[0] ? action : "(none)");
+
     if(!strcmp(action, "probe")) {
-        char vx[16], vy[16], vs[16];
-        // Optional probe area from the UI (design centre + covering size), so
-        // the grid follows the PCB instead of wherever the tool happens to be.
-        if(ui_query_str(req, "x", vx, sizeof(vx)) &&
-           ui_query_str(req, "y", vy, sizeof(vy)) &&
-           ui_query_str(req, "size", vs, sizeof(vs)))
-            heightmap_plugin_set_area((float)atof(vx), (float)atof(vy), (float)atof(vs));
-        else
-            heightmap_plugin_set_area(0.0f, 0.0f, 0.0f);      // no area: legacy behaviour
+        char vx[16], vy[16], vsx[16] = "", vsy[16] = "";
+        // Optional probe area from the UI (design centre + the width and height that
+        // cover it), so the grid follows the PCB instead of wherever the tool happens to
+        // be. A rectangle: the design is usually wider than it is tall, and a square grid
+        // sized by the short side leaves a band of the board unmeasured. `size` is still
+        // accepted for an older page and means a square.
+        if(ui_query_str(req, "x", vx, sizeof(vx)) && ui_query_str(req, "y", vy, sizeof(vy))) {
+            if(!ui_query_str(req, "sx", vsx, sizeof(vsx)))
+                ui_query_str(req, "size", vsx, sizeof(vsx));        // older page: a square
+            if(!ui_query_str(req, "sy", vsy, sizeof(vsy)))
+                snprintf(vsy, sizeof(vsy), "%s", vsx);
+            heightmap_plugin_set_area((float)atof(vx), (float)atof(vy),
+                                      (float)atof(vsx), (float)atof(vsy));
+        } else
+            heightmap_plugin_set_area(0.0f, 0.0f, 0.0f, 0.0f);    // no area: legacy behaviour
+        heightmap_plugin_set_resume(ui_query_str(req, "resume", vx, sizeof(vx)));
         return ui_ok(req, grbl.enqueue_gcode("M102"), "busy");
     }
 
@@ -1523,10 +1875,15 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              "\"mx\":%.3f,\"my\":%.3f,\"mz\":%.3f,"
              "\"limits\":%u,\"limits_seen\":%u,\"homed\":%u,\"alarm\":%u,\"last_alarm\":%u,"
              "\"probe\":%s,\"door\":%s,\"estop\":%s,"
-             "\"spindle\":%s,\"wco_z\":%.3f,\"uptime\":%lu,\"tool\":%u,\"tool_pending\":%d,"
+             "\"spindle\":%s,\"wco_z\":%.3f,\"clearance_mm\":%.3f,\"uptime\":%lu,"
+             "\"tool\":%u,\"tool_pending\":%d,"
              "\"home_z\":%.3f,\"tc_flags\":%u,\"tc_mode\":%u,"
              "\"state_raw\":%u,\"last_error\":%u,\"end_line\":%lu,"
-             "\"fr\":%u,\"rr\":%u,\"zc\":%.4f,\"zcn\":%u,\"job\":%s,\"out\":\"%s\"}",
+             "\"fr\":%u,\"rr\":%u,\"zc\":%.4f,\"zcn\":%u,\"job\":%s,\"out\":\"%s\","
+             // the closing brace of the whole object is the third } here: the seq object is
+             // nested, and forgetting it produced JSON that no browser could parse
+             "\"seq\":{\"name\":\"%s\",\"step\":%u,\"total\":%u,\"state\":\"%s\",\"ok\":%u},"
+             "\"probe_ok\":%u}",
              tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
 #if N_AXIS > 3
@@ -1543,6 +1900,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_status.estop ? "true" : "false",
              ui_status.spindle ? "true" : "false",
              ui_num(ui_status.wco_z),
+             (double)PCB_CLEARANCE_MM,
              (unsigned long)ui_status.uptime_ms,
              (unsigned)ui_status.tool,
              (int)gc_state.tool_pending,
@@ -1557,7 +1915,12 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              (double)heightmap_comp_last(),           // last Z compensation applied (mm)
              (unsigned)heightmap_comp_count(),
              (ui_job_json(job, sizeof(job)), job),
-             esc);
+             esc,
+             ui_seq_name(ui_seq_current()), ui_seq_step(), ui_seq_steps(),
+             ui_seq_run_state() == UI_SEQ_RUNNING ? "running" :
+             (ui_seq_run_state() == UI_SEQ_FAILED ? "failed" : "done"),
+             (unsigned)(ui_seq_result_ok() ? 1 : 0),
+             (unsigned)(sys.flags.probe_succeeded ? 1 : 0));
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1641,6 +2004,7 @@ static void ui_start (void *arg)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     static const httpd_uri_t routes[] = {
         { .uri = "/",              .method = HTTP_GET,    .handler = ui_root_handler },
+        { .uri = "/newui",           .method = HTTP_GET,    .handler = ui_newui_handler },
         { .uri = "/manifest.webmanifest", .method = HTTP_GET, .handler = ui_manifest_handler },
         { .uri = "/sw.js",         .method = HTTP_GET,    .handler = ui_sw_handler },
         { .uri = "/icon-32.png",   .method = HTTP_GET,    .handler = ui_icon32_handler },
@@ -1657,6 +2021,7 @@ static void ui_start (void *arg)
         { .uri = "/api/job",       .method = HTTP_DELETE, .handler = ui_job_stop_handler },
         { .uri = "/api/toolchange", .method = HTTP_GET,   .handler = ui_toolchange_handler },
         { .uri = "/api/jog",       .method = HTTP_GET,    .handler = ui_jog_handler },
+        { .uri = "/api/seq",       .method = HTTP_POST,   .handler = ui_seq_handler },
         { .uri = "/api/zero",      .method = HTTP_GET,    .handler = ui_zero_handler },
         { .uri = "/api/home",      .method = HTTP_GET,    .handler = ui_home_handler },
         { .uri = "/api/files",     .method = HTTP_GET,    .handler = ui_files_handler },
@@ -1671,6 +2036,11 @@ static void ui_start (void *arg)
         { .uri = "/api/limits/clear", .method = HTTP_POST,   .handler = ui_limits_clear_handler },
         { .uri = "/api/alarm/clear", .method = HTTP_POST,   .handler = ui_alarm_clear_handler },
         { .uri = "/api/diag",      .method = HTTP_GET,     .handler = ui_diag_handler },
+        { .uri = "/api/hmlog",     .method = HTTP_GET,     .handler = ui_hm_log_handler },
+        { .uri = "/api/log",       .method = HTTP_GET,     .handler = ui_log_get_handler },
+        { .uri = "/api/log",       .method = HTTP_POST,    .handler = ui_log_post_handler },
+        { .uri = "/api/log/bundle", .method = HTTP_POST,   .handler = ui_log_bundle_handler },
+        { .uri = "/api/hmrun",     .method = HTTP_GET,     .handler = ui_hmrun_handler },
         { .uri = "/api/pins/raw",  .method = HTTP_GET,     .handler = ui_pins_raw_handler },
         { .uri = "/api/sd/mount",   .method = HTTP_POST,   .handler = ui_sd_mount_handler },
         { .uri = "/api/sd/unmount", .method = HTTP_POST,   .handler = ui_sd_unmount_handler },

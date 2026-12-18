@@ -76,6 +76,16 @@ bool heightmap_begin (uint8_t n, float x0, float y0, float dx, float dy)
     return true;
 }
 
+bool heightmap_resume_begin (void)
+{
+    if(heightmap.state == Heightmap_Empty || heightmap.n < 2 || heightmap.count == 0)
+        return false;
+
+    heightmap.state = Heightmap_Probing;         // points, n, x0/y0, dx/dy are kept
+
+    return true;
+}
+
 bool heightmap_add_point (uint8_t ix, uint8_t iy, float machine_z)
 {
     if(heightmap.state != Heightmap_Probing)
@@ -125,6 +135,16 @@ void heightmap_reset (void)
 {
     memset(&heightmap, 0, sizeof(heightmap));
     heightmap.state = Heightmap_Empty;
+}
+
+void heightmap_fail (void)
+{
+    // The points already measured are measurements, not a guess: keep them and the
+    // geometry, and only say the map is not usable. Without this the state stayed
+    // Probing, so heightmap_begin() and the plugin's own precondition both refused the
+    // next run - the failure message said "resume available" and no resume was possible.
+    if(heightmap.state == Heightmap_Probing)
+        heightmap.state = Heightmap_Invalid;
 }
 
 const heightmap_t *heightmap_get (void)

@@ -54,10 +54,22 @@ void heightmap_init (void);
 /// Register settings/M-codes; called from the driver init.
 void heightmap_plugin_init (void);
 
-// Probe area supplied by the UI (work coordinates): centre plus the size of the
-// square that covers the design. size <= 1 restores the legacy behaviour
-// (grid anchored at the current tool position).
-void heightmap_plugin_set_area (float x, float y, float size);
+// Probe area supplied by the UI (work coordinates): centre plus the width (sx) and the
+// height (sy) to cover. A RECTANGULAR area, not just a size: a square grid over a
+// rectangular design has to be sized by the short side to keep its corner points on
+// copper, which left 18 mm of this 72.5 x 60.3 mm board with no measurement at all and
+// the compensation frozen at the last probed column. sx/sy <= 1 restores the legacy
+// behaviour (square HEIGHTMAP_PROBE_SIZE_MM grid anchored at the current tool position).
+void heightmap_plugin_set_area (float x, float y, float sx, float sy);
+
+/// Resume the next probe run at the stored count instead of point 0 (the points already
+/// measured are kept; see heightmap_resume_begin()).
+void heightmap_plugin_set_resume (bool resume);
+
+/// The last run's /api/hmlog page (PROBE+HMRUN lines of the logger ring, plain strings,
+/// capped at LG_HMLOG_MAX). Returns the number of matching lines the cap left out - the
+/// handler answers with it in X-LG-Omitted (design §2 v4).
+unsigned heightmap_plugin_log_json (char *buf, size_t len);
 
 // Load a map from the text format written by the UI ("HM1 n=.. x0=.. y0=.. dx=.. dy=.." then
 // n*n machine Z values). Returns false and fills err when the text is not a usable map.
@@ -68,6 +80,7 @@ float heightmap_comp_last (void);
 uint32_t heightmap_comp_count (void);
 void heightmap_comp_range (float *lo, float *hi);
 void heightmap_comp_reset (void);
+void heightmap_comp_summary (void);   // per-job COMP line (design §5 row 8), safe to call twice
 
 heightmap_state_t heightmap_get_state (void);
 const char *heightmap_state_name (heightmap_state_t state);
@@ -75,6 +88,10 @@ const char *heightmap_state_name (heightmap_state_t state);
 /// Start a new map. Returns false if a probe is already running or parameters
 /// are out of range. Any previous map is invalidated.
 bool heightmap_begin (uint8_t n, float x0, float y0, float dx, float dy);
+
+/// Re-open the stored grid (state -> Probing) keeping every point already measured, so a run
+/// that stopped can continue at `count`. False when there is nothing to resume.
+bool heightmap_resume_begin (void);
 
 /// Store one probed point. ix/iy are grid indices, machine_z is the machine
 /// Z coordinate of the surface at that point (mm). Rejects duplicates/out of
@@ -87,9 +104,19 @@ bool heightmap_complete (void);
 /// Invalidate/clear the map.
 void heightmap_reset (void);
 
+/// Close a run that stopped before the grid was complete: state -> Invalid, every point
+/// already measured is KEPT. This is the failure path's exit, and it is not optional -
+/// without it the module stays in Heightmap_Probing for ever, which refuses every later
+/// M102 ("probing already running") including the resume the failure message advertises,
+/// and leaves the web UI waiting for a state that never arrives.
+void heightmap_fail (void);
+
 /// Bilinear interpolation of the probed surface (machine Z) at work XY.
 /// Returns false unless the map is complete and the value is finite. XY
-/// outside the grid is clamped to the closest edge point.
+/// outside the grid is EXTRAPOLATED with the outermost cell's slope (capped at one
+/// cell past the last probed point), not held at the edge value: a board keeps
+/// tilting past the probed square, and holding the edge left the unprobed margin
+/// uncorrected.
 bool heightmap_surface_z (float x, float y, float *machine_z);
 
 /// Compensation offset at work XY: surface height relative to the current

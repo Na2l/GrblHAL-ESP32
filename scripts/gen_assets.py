@@ -122,6 +122,25 @@ def main():
     out.append("};")
     out.append(f"static const unsigned int index_html_gz_len = {len(gz)};")
     out.append("")
+
+    # The air-test UI page, served at /newui alongside the stock page.
+    page2_path = os.path.join(ROOT, "main", "newui.html")
+    if os.path.exists(page2_path):
+        with open(page2_path, encoding="utf-8") as fh:
+            page2 = fh.read().replace("__BUILD__", read_build_stamp())
+        if ')HTML"' in page2:
+            raise SystemExit("newui.html contains the C raw-string terminator )HTML\"")
+        raw2 = page2.encode("utf-8")
+        gz2 = gzip.compress(raw2, compresslevel=9, mtime=0)
+        out.append("/* Air-test UI page (/newui), plain + gzip. */")
+        out.append('static const char newui_html[] = R"HTML(' + page2 + ')HTML";')
+        out.append("static const unsigned char newui_html_gz[] = {")
+        for i in range(0, len(gz2), 20):
+            out.append("  " + ",".join(f"0x{b:02x}" for b in gz2[i:i + 20]) + ",")
+        out.append("};")
+        out.append(f"static const unsigned int newui_html_gz_len = {len(gz2)};")
+        out.append("")
+        print("wrote newui page %d B -> %d B gzip" % (len(raw2), len(gz2)))
     out.append("#endif")
     with open(os.path.join(ROOT, "main", "app_assets.h"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(out) + "\n")

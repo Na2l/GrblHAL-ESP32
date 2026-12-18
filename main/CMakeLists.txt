@@ -83,8 +83,14 @@ set(SRCS
  heightmap.c
  heightmap_math.c
  heightmap_plugin.c
+ lg.c
+ lg_ring.c
+ lg_cfg.c
+ lg_record.c
  ota.c
  ui.c
+ ui_seq.c
+ ui_seq_plan.c
  littlefs/lfs.c
  littlefs/lfs_util.c
  sdcard/fs_littlefs.c

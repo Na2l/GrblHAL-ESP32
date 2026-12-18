@@ -53,7 +53,10 @@ h2{font-size:15px;margin:0 0 10px}
 .tile img{height:34px;image-rendering:pixelated}
 .tile .g{font-size:22px}
 .tile b{font-size:12px}.tile small{color:var(--dim);font-size:10px}
-.tile.off{opacity:.45;cursor:default;pointer-events:none}
+/* Dimmed, not dead: a tile that cannot do its job still answers the click and says why.
+   A tile with pointer-events:none looks broken and teaches nothing ("Return to WCS" after a
+   reset: the origin had not loaded yet and the tile silently ignored every tap). */
+.tile.off{opacity:.45;cursor:pointer}
 .wide{grid-column:span 3;flex-direction:row;justify-content:space-between;text-align:left;padding:12px 14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
 .card h3{margin:0 0 8px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
@@ -73,15 +76,23 @@ button:disabled{opacity:.4}
 .jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1}
 .jogpad button span{transform:translateY(-1px)}
 #statusbar{position:fixed;left:12px;right:12px;top:8px;z-index:35;margin:0;box-shadow:0 6px 18px rgba(0,0,0,.45)}
-/* One halt control for the whole app, out of the flow: it never reflows the page, and it is
-   reachable on every page - the header scrolls away on the long wizard pages. */
-#haltfab{position:fixed;right:14px;bottom:14px;z-index:34}
-#haltfab .d{box-shadow:0 6px 18px rgba(0,0,0,.5);padding:10px 16px;font-weight:700}
-/* Anchored to the bottom: a dialog in the middle of the screen hides the board view and the
-   toolpath canvas, which are the two things you want to watch while something runs. */
-#busyoverlay{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:20px;z-index:30}
-#busyoverlay.on{display:flex}
-.busybox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 22px;font-weight:600;display:flex;align-items:center;gap:4px}
+/* The halt control is a dialog, not a button on a page. One place to stop the machine, the
+   same on every page, and it can say what is running. Anchored to the bottom: a dialog in
+   the middle of the screen hides the board view and the toolpath canvas, which are the two
+   things you want to watch while something runs. */
+#workdlg{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:74px;z-index:30}
+#workdlg.on{display:flex}
+/* The sheet carries its own panel here: #workdlg is not a .modal, so .modal .sheet's
+   styles do not apply to it and the dialog would otherwise float as bare text. */
+#workdlg .sheet{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  width:100%;max-width:560px;margin:0;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+#workdlg .hdr{display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:4px}
+#workdlg .row{margin-top:10px}
+#workdlg .row .spacer{flex:1}
+/* While a jog button is held the halt dialog would swallow the release: this one is a
+   control, not a modal - it sits above the nav and only the button itself takes events. */
+#joghalt{position:fixed;right:12px;bottom:74px;z-index:33;pointer-events:none;display:none}
+#joghalt button{pointer-events:auto;box-shadow:0 4px 14px rgba(0,0,0,.5);font-weight:700}
 .spin.big{width:20px;height:20px;border-width:3px;margin-right:8px}
 .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -110,6 +121,7 @@ button[disabled]{opacity:.45;cursor:not-allowed}
 .wizsteps div.done{border-color:rgba(63,185,80,.5);color:var(--ok)}
 .wizsteps div.done.lock,.wizsteps div.lock{opacity:.4;cursor:not-allowed}
 .modal h4{margin:0 0 8px;font-size:14px}
+.modal #dlgbody{white-space:pre-line}
 .modal p{margin:0 0 9px;font-size:12.5px;color:#cbd5e1}
 .modal .close{margin-top:10px;width:100%}
 code{background:#0b1016;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:11px}
@@ -134,7 +146,8 @@ ul.files li .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 ul.files li .sz{color:var(--dim);font-size:11px}
 pre.term{background:#0b1016;border:1px solid var(--line);border-radius:10px;padding:10px;height:calc(100vh - 330px);min-height:260px;overflow:auto;font:12px/1.35 ui-monospace,Menlo,monospace;color:#9fe3b0;white-space:pre-wrap;margin:0 0 8px}
 .matrix{display:grid;gap:4px}
-.matrix div{aspect-ratio:1;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#e8eef5}
+.matrix div{aspect-ratio:1;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#e8eef5;font-variant-numeric:tabular-nums}
+.hmxax{font-size:9px;color:var(--dim);text-align:center;margin-top:4px}
 .legend{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:6px}
 canvas{width:100%;height:220px;display:block}
 .muted{color:var(--dim);font-size:12px}
@@ -205,8 +218,10 @@ canvas{width:100%;height:220px;display:block}
    <button class="ok" data-need-idle onclick="cmdLine('$H')">Home</button>
    <button data-need-idle onclick="zero('xy')">Zero XY</button>
    <button data-need-idle onclick="zero('z')">Zero Z</button>
-   <button class="d" onclick="rt('21')">Stop</button>
-   <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button>
+   <!-- Feed hold, not "Stop": it pauses the current motion and keeps the position. The real
+        stop is HALT in the halt dialog, which is the same control on every page. -->
+   <button onclick="rt('21')" title="Feed hold: pause the motion, keep the position">Feed hold</button>
+   <button onclick="rt('7e')" title="Cycle start: resume after a feed hold">Resume</button>
   </div>
 
   <div id="mvjog"></div>
@@ -229,7 +244,7 @@ canvas{width:100%;height:220px;display:block}
    <div class="wicon" onclick="go('wizard-flat')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAACPElEQVR4nNVaSW4DMQyTB/n/l6eXGlUF2aS2AuUt4000ZYuZRGQY7zem11lTE3vBr7XG1nsmJt0k1jfs8wmMEBH52X1NSn/uRjuRW0r9u9RCuz+hSisRHaBNqY0pVdqIeIFPppJFqyLMgd5t3enVQiRaMyaU+nRNFFEDwfZjiJcVqajhjdXPIrWn9bBH1PDI3jYFkSkRidaJW/D21ovefmki1k/ZAJh08GxM9oyVFDnluw2QUQ4pgFRJEWFS52QavTERFU990ooweXvrEzlHt/4bYSLoyoyALYxIVZGkIpkcRkCbgepPiEjFH3nO2IKpLacNCytiJ3rf90VqVBVsrSN/8SaksiZlGlFanFTpIM8qRyuyHOiFmLzvVNXOBYlEqvIt0EhN0QaUNZKUIreqzAQaWYOtU7a/S+RV8CbKGrtb+14vkrq67YMW346Uuc+Re2XaNTE0Tlf8X7cWk0JTBzaamta2PPpDJC2y6cW6Yq/Nprpuf+wgL43sYCZvT/DmYYA24LGdvSC9wWzA3ThtgHtreeqcAs/WjihO7mHjWEeY3e8M9AZEQgQUxMwl0AldW1BfWNkjXur27BQk2gRW9ZBFYRbWsBeGrRvo3EVSN+x+bYAIiLydM0NCpPANkSmIywDNnSUhUnz5wFb6GxgPx6D8XityCdyeozaE8ivTrlpSnaflZ4XMJaD7d2xG2+8jiMzp+0WXoiM/hqL2bhIiMvOnGhtoxu5HMWb6ordZFePu1Z6N6fVGMeWONb4AbTx4g5qzxa0AAAAASUVORK5CYII="><b>Flatten</b></div>
    <div class="wicon" onclick="go('wizard-simple')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAAA7klEQVR4nO2Yyw7DIAwETZX//2V6CWoUhVDiNWzpzqmHFHkwj03MhBB/QSo/cs55ZiFeXma/L2G2iyxD3kGMM2uMZToiETYkwoZE2JDImW8uMtTFe8XWW8wIntSxzNKCoqwFQCJsUIl49hhc5Gkx5X8ppdR69gqoSClixn1EsbS83TALEPEU4yGsI73LyzsBISI9RbHku1taaReZhqdtdsQGPzJEpDbryIMh/IS5WzpIkfCO1IqddUxDiHzVHUqkBEVEQSARNiTChkTY2NqPfOi5B6KifG1cmhcrL2EiUVnKPUGInBT5bbirI8yJ9Q0Z3Zf1bBsRFgAAAABJRU5ErkJggg=="><b>Simple job</b></div>
    <div class="wicon" onclick="go('heightmap')"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAyCAYAAAAeP4ixAAAA40lEQVR4nO2aQQ6DMAwE6/7/z+aGIgQkIbtosXZubcF4cKI4lPgRycxsP0dEsK71ZwU+Slx9h4IicpcwSwYuMpIoQ4Y2tN7GImpYRA2LqGERNSyihkXUsIgawdy1vUmdiqADjlYY/SDCFWlZnWeI6pSpiEXUsIgaFlEDIrKyDqBWeFhFniSEbFOgQ2smMfleayRB5j9XxnwZ5raaMul6CTMme5mVHcqxEtnQO3YVWIlH33JgvQ0BHauzd9ktylm81QBtFc6Su/u9d+4MUJE9aCepJ+f0KPNcq8xkp7XTV1KsFn4DxbpwQ8Q3W8kAAAAASUVORK5CYII="><b>Heightmap</b></div>
-   <div class="wicon" onclick="go('files')"><div style="font-size:36px">↺</div><b>Resume</b></div>
+   <div class="wicon" onclick="go('wizard-pcb')" title="Reopen the PCB wizard where the session file left it"><div style="font-size:36px">↺</div><b>Resume</b></div>
   </div>
   <p class="muted">Each wizard walks its own pages. The PCB one runs the job from the card:
    project → change bit → set WCS → probe Z0 → heightmap → run → done.</p>
@@ -245,7 +260,7 @@ canvas{width:100%;height:220px;display:block}
    <span class="spacer"></span>
    <button id="wizskip" onclick="wizSkip()">Skip</button>
    <button id="wizaction" class="p" data-need-idle style="display:none" onclick="wizTraceBoundary()"
-           title="Zero X0 Y0 at this corner, then walk the head around the design so you can see where it will cut">Zero XY &amp; trace</button>
+           title="Zero X0 Y0 at this corner, then walk the head around the design in X/Y. Z is not changed.">Zero XY &amp; trace</button>
    <button id="wizback" onclick="wizBack()">‹ Back</button>
    <button id="wizprobe" class="p" data-need-idle style="display:none" onclick="wizProbeZ()">Probe Z</button>
    <button id="wiznext" class="p" onclick="wizNext()">Continue →</button>
@@ -256,17 +271,24 @@ canvas{width:100%;height:220px;display:block}
  <section class="page" id="p-heightmap">
   <h2>Heightmap</h2>
   <div class="row" style="margin-bottom:10px">
-   <button class="ok" id="hmprobe" onclick="hmAction('probe')">Probe</button>
+   <button class="ok" id="hmprobe" data-need-idle onclick="hmAction('probe')">Probe</button>
    <button onclick="hmAction('clear')">Clear</button>
    <button onclick="hmLoad()">Refresh</button>
    <span class="muted" id="hmstate">…</span>
   </div>
   <div class="tabs"><button class="on" id="tab3d" onclick="hmView('3d')">3D</button><button id="tab2d" onclick="hmView('2d')">Matrix</button></div>
   <div class="card" id="hm3dwrap"><canvas id="hm3d" width="600" height="260"></canvas>
-   <div class="legend"><span>low</span><span>0</span><span>high</span></div></div>
-  <div class="card" id="hm2dwrap" style="display:none"><div class="matrix" id="hmmatrix"></div>
-   <div class="legend"><span>low</span><span>0</span><span>high</span></div></div>
-  <p class="muted">Values relative to work Z0. Importing and exporting maps is not implemented yet.</p>
+   <div class="legend"><span>low</span><span>high</span></div>
+   <div class="small muted" style="margin-top:4px">Seen from the operator's side: +X right, +Y away from you.
+    Height is exaggerated to make the tenths of a millimetre visible.</div></div>
+  <div class="card" id="hm2dwrap" style="display:none">
+   <div class="hmxax">X →</div>
+   <div class="matrix" id="hmmatrix"></div>
+   <div class="legend"><span>low</span><span>high</span></div>
+   <div class="small muted" style="margin-top:4px">Columns = X, rows = Y with the <b>far side at the top</b>.
+    Values in mm relative to the map's zero; <b>·</b> = not probed yet.</div></div>
+  <p class="muted">Values relative to the map zero. A map is saved and loaded per project from the
+   PCB wizard's heightmap step.</p>
  </section>
 
  <!-- FILES -->
@@ -354,10 +376,6 @@ canvas{width:100%;height:220px;display:block}
    </div>
    <div class="small" id="calresult" style="margin-top:8px"></div></div>
 
-  <div class="modal" id="helpmodal" onclick="if(event.target===this)closeHelp()">
-   <div class="sheet"><h4 id="helptitle"></h4><div id="helpbody"></div>
-    <button class="close" onclick="closeHelp()">Close</button></div></div>
-</div>
  </section>
 
  <!-- MACHINE SETUP WIZARD -->
@@ -420,6 +438,13 @@ canvas{width:100%;height:220px;display:block}
     <button onclick="document.getElementById('restorefile').click()">Restore setup</button>
     <input type="file" id="restorefile" accept=".json" style="display:none" onchange="restoreSetup(this)"></div>
   </div>
+  <div class="card" style="margin-top:12px"><h3>Logging <span class="muted small" id="logstat"></span></h3>
+   <div class="small">What the firmware remembers of the last runs: enable a module, set the
+    loudest level it may write, and the ring keeps the newest <span id="logcap">128</span> lines.
+    Disabled lines cost nothing - their arguments never run.</div>
+   <div id="logrows" class="small" style="margin-top:8px">loading…</div>
+   <div class="row" style="margin-top:10px"><button onclick="logBundle()" id="logbundle">Copy debug bundle</button></div>
+  </div>
  </section>
 
  <!-- JOB -->
@@ -429,15 +454,18 @@ canvas{width:100%;height:220px;display:block}
    <div class="small" id="jobinfo">No job running.</div>
    <div class="prog" style="margin-top:8px"><i id="jobbarpage"></i></div>
    <div class="row" style="margin-top:10px">
-    <button data-need-idle onclick="rt('7e')">Resume</button>
-    <button onclick="rt('21')">Pause (hold)</button>
-    <button class="d" onclick="rt('18')">Stop / abort</button>
+    <!-- The same handlers the Run page's job card uses: Resume has to go through the
+         controller (it also releases a pending tool change); a raw cycle start (0x7E) does
+         not, and leaves the machine waiting in "Tool change" with the job suspended. -->
+    <button id="jobpageresume" onclick="jobResumeClick()">Resume</button>
+    <button id="jobpagepause" onclick="jobPauseClick()">Pause (hold)</button>
+    <button id="jobpagestop" class="d" onclick="jobStopClick()">Stop / abort</button>
    </div>
   </div>
   <div class="card"><h3>Starting a job</h3>
    <div class="small">Jobs start from a wizard's Run page, which knows the project and the phase.
     The controller streams the file from the card - this page only watches and controls it.</div>
-   <div class="row" style="margin-top:10px"><button onclick="go('files')">Browse files</button><button onclick="go('console')">${ico('play')}Open console</button></div>
+   <div class="row" style="margin-top:10px"><button onclick="go('files')">Browse files</button><button onclick="go('console')">Open console</button></div>
   </div>
  </section>
 
@@ -528,6 +556,7 @@ canvas{width:100%;height:220px;display:block}
     <button onclick="rawMonitor()">Monitor raw inputs (15 s)</button>
    </div>
    <div class="small" id="polstatus" style="margin-top:6px"></div>
+   <div class="small" id="rawhint" style="margin-top:6px"></div>
    <pre id="rawlog" style="display:none;background:#0b1016;border:1px solid var(--line);border-radius:8px;padding:8px;height:120px;overflow:auto;font:11px/1.35 ui-monospace,Menlo,monospace;color:#9fe3b0;margin:8px 0 0"></pre>
 
    <div class="split" style="margin:12px 0"></div>
@@ -581,6 +610,87 @@ function api(url, opt) {
     url += (url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now();
   return fetch(url, opt).then(r => r.json());
 }
+
+// ---- one dialog for the whole app -----------------------------------------
+// The page used to mix the browser's alert()/confirm() with its own modal: the
+// browser ones cannot be styled, they ignore the design, they queue behind each
+// other and they cannot show the machine state. Everything the operator has to
+// read, confirm or choose goes through the one sheet at the bottom of the page.
+//
+//   await dialogAlert('...', 'Notice')     -> acknowledged
+//   await dialogConfirm('...', 'Confirm')  -> true / false
+//   await dialogChoose({title, body, options:[{label, value, primary, danger}]})
+//
+// One at a time: opening a second dialog answers the first with its cancel value
+// (null), so a stale question can never hold a newer one off the screen.
+let DLG_ANSWER = null;
+
+function dlgOpen (o) {
+  const el = $('#dlg');
+  if (!el) return Promise.resolve(null);
+  if (DLG_ANSWER) { const prev = DLG_ANSWER; DLG_ANSWER = null; prev(null); }
+
+  $('#dlgtitle').textContent = o.title || 'Notice';
+  $('#dlgbody').innerHTML = o.body || '';
+  const row = $('#dlgbtns');
+  row.innerHTML = '';
+  const buttons = (o.options || []).map(opt => {
+    const b = document.createElement('button');
+    b.textContent = opt.label;
+    if (opt.primary) b.className = 'p';
+    if (opt.danger)  b.className = 'd';
+    b.onclick = () => dlgAnswer(opt.value);
+    row.appendChild(b);
+    return b;
+  });
+  // A question always offers a way out; an empty button row would be a trap.
+  if (!buttons.length) {
+    const b = document.createElement('button');
+    b.className = 'p'; b.textContent = 'OK'; b.onclick = () => dlgAnswer(true);
+    row.appendChild(b);
+  }
+  el.classList.add('on');
+  const first = row.querySelector('button');
+  if (first) first.focus();
+
+  const answer = new Promise(resolve => { DLG_ANSWER = resolve; });
+  workSync();                 // the halt dialog stands down while a question is on screen
+  return answer;
+}
+
+function dlgAnswer (value) {
+  const el = $('#dlg');
+  if (el) el.classList.remove('on');
+  const resolve = DLG_ANSWER;
+  DLG_ANSWER = null;
+  if (resolve) resolve(value);
+  // A closed dialog may have been holding the halt dialog back (see workSync): re-evaluate
+  // now, so a running job's halt control comes back the moment the question is answered.
+  if (typeof workSync === 'function') workSync();
+}
+
+function dialogAlert (body, title) {
+  return dlgOpen({ title: title || 'Notice', body,
+    options: [{ label: 'OK', value: true, primary: true }] });
+}
+
+function dialogConfirm (body, title, okLabel, danger) {
+  return dlgOpen({ title: title || 'Confirm', body,
+    options: [ { label: 'Cancel', value: false },
+               // A destructive answer is red, never the primary blue: the eye should land on
+               // "Cancel" first when the machine or the card is about to lose something.
+               { label: okLabel || 'OK', value: true, primary: !danger, danger: !!danger } ] })
+    .then(v => v === true);
+}
+
+function dialogChoose (o) {
+  return dlgOpen({ title: o.title, body: o.body, options: o.options });
+}
+
+// Esc closes; it means "cancel" (null), never "ok".
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && DLG_ANSWER) dlgAnswer(null);
+});
 
 function go(name, from) { location.hash = '#/' + name + (from ? '?from=' + from : ''); }
 
@@ -928,7 +1038,10 @@ async function travelApply (p, manual) {
 const SETUPW = { step: 1, skipped: {} };
 const SETUPW_STEPS = ['Motors','Limit switches','Probe','Homing','Steps/mm','Speeds','Travel & limits'];
 
-function setupWCancel () { if (confirm('Exit the setup wizard?')) { SETUPW.step = 1; SETUPW.skipped = {}; go('settings'); } }
+async function setupWCancel () {
+  if (!(await dialogConfirm('Exit the setup wizard?\n\nNothing on the controller changes - only the wizard closes. It keeps the step until you finish it.', 'Exit setup', 'Exit'))) return;
+  SETUPW.step = 1; SETUPW.skipped = {}; go('settings');
+}
 function setupWBack () { if (SETUPW.step > 1) { SETUPW.step--; setupWRender(); } }
 async function setupWNext () {
   if (SETUPW.step === 1) {                       // motors: save before leaving the page
@@ -948,11 +1061,13 @@ function setupWSkip () {
 
 async function setupHardLimits () {
   const r = await cmdLine('$21=1');
-  alert(r && r.ok ? 'Hard limits enabled ($21=1)' : 'failed to enable hard limits');
+  await dialogAlert(r && r.ok ? 'Hard limits enabled ($21=1).' : 'The controller refused $21=1 - it must be idle.',
+                    'Hard limits');
 }
 
 async function setupHomeTest () {
-  if (!confirm('Home the machine now? Z first, then X/Y. Keep your hand near the power switch.')) return;
+  if (!(await dialogConfirm('Home the machine now?\n\nZ homes first, then X and Y. Keep your hand near the power switch.',
+                            'Home the machine', 'Home now'))) return;
   await cmdLine('$H');
 }
 
@@ -1023,7 +1138,10 @@ const CALW = { step: 1 };
 const CALW_STEPS = ['Home','X steps','Y steps','Z steps','Max feed / accel','Limits','Travel'];
 const CAL_AXES = ['', 'X', 'Y', 'Z'];
 
-function calCancel () { if (confirm('Exit the calibration wizard?')) { CALW.step = 1; go('settings-machine'); } }
+async function calCancel () {
+  if (!(await dialogConfirm('Exit the calibration wizard?\n\nNothing on the controller changes - only the wizard closes.', 'Exit calibration', 'Exit'))) return;
+  CALW.step = 1; go('settings-machine');
+}
 function calBack () { if (CALW.step > 1) { CALW.step--; calRender(); } }
 function calNext () { if (CALW.step < CALW_STEPS.length) { CALW.step++; calRender(); } else go('settings-machine'); }
 
@@ -1061,8 +1179,9 @@ async function calLimits () {
   $('#calres3').textContent = 'Soft + hard limits enabled. Re-home to apply the envelope.';
 }
 
-function confirmHome () {
-  if (confirm('Start homing now? Keep your hand near the power switch.')) { cmdLine('$H'); go('move'); }
+async function confirmHome () {
+  if (!(await dialogConfirm('Start homing now? Keep your hand near the power switch.', 'Home the machine', 'Home now'))) return;
+  cmdLine('$H'); go('move');
 }
 
 // ---- view settings ----
@@ -1110,10 +1229,13 @@ async function restoreSetup (input) {
   const file = input.files[0];
   if (!file) return;
   let data;
-  try { data = JSON.parse(await file.text()); } catch (e) { alert('Not a valid backup file'); return; }
-  if (!data.axes || !data.axes.length) { alert('Backup has no axis data'); return; }
-  if (!confirm('Apply this setup to the controller? Current settings will be overwritten.')) return;
-  if (S.state !== 'Idle') { alert('Machine must be Idle'); return; }
+  try { data = JSON.parse(await file.text()); } catch (e) {
+    await dialogAlert('That file is not a JSON backup.', 'Restore setup'); return;
+  }
+  if (!data.axes || !data.axes.length) { await dialogAlert('That backup has no axis data.', 'Restore setup'); return; }
+  if (!(await dialogConfirm('Apply this setup to the controller?\n\nThe current steps/mm, rates, travel, ' +
+                            'limits and homing values are overwritten.', 'Restore setup', 'Apply'))) return;
+  if (S.state !== 'Idle') { await dialogAlert('The machine must be Idle to write settings (it is ' + S.state + ').', 'Restore setup'); return; }
 
   const cmds = [];
   data.axes.forEach((a, i) => {
@@ -1141,7 +1263,8 @@ async function restoreSetup (input) {
     if (r && r.ok) ok++;
     await sleep(120);
   }
-  alert(`Restored ${ok}/${cmds.length} settings. Re-home afterwards.`);
+  await dialogAlert(`Restored ${ok}/${cmds.length} settings.\n\nHome the machine before moving anything: ` +
+                    'the envelope and the travel limits changed under it.', 'Restore setup');
   input.value = '';
   machineLoad();
 }
@@ -1477,15 +1600,18 @@ function wizPages () {
 
 function wizPage () { return wizPages()[WIZ.step - 1] || { key: 'done' }; }
 function wizKey ()  { return wizPage().key; }
-let WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null };
+let WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null, probed: false };
 
 function wizReset () {
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
-  WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null };
+  WIZ = { step: 1, project: null, skipped: {}, done: {}, lifted: {}, hmPoll: null, probed: false };
 }
 
 async function wizCancel () {
-  if (!confirm('Cancel the PCB wizard? The machine, if moving, will be stopped.')) return;
+  if (!(await dialogConfirm('Cancel the PCB wizard?\n\nThe machine, if it is moving, is stopped with a soft ' +
+                            'reset (it loses its position and must home again). The session file is cleared, ' +
+                            'so reopening the wizard starts at the project page.',
+                            'Cancel the wizard', 'Cancel the wizard', true))) return;
   if (S.state && S.state !== 'Idle') { try { await rt('18'); } catch (e) {} }   // stop it, do not leave it running
   if (WIZ.hmPoll) { clearInterval(WIZ.hmPoll); WIZ.hmPoll = null; }
   await wizSessionClear();
@@ -1557,7 +1683,10 @@ async function wcsLoad (attempt) {
     if (r.ok) WCS = await r.json();
   } catch (e) {}
   wcsPaint();
-  if (!WCS && attempt < 4) setTimeout(() => wcsLoad(attempt + 1), 1500 * (attempt + 1));
+  // The card can still be mounting when the page loads (a reset drops the mount), and the
+  // read blocks until it is up. Retry with backoff for ~40 s before giving up: giving up
+  // early is what left "Return to WCS" greyed out after a reset.
+  if (!WCS && attempt < 7) setTimeout(() => wcsLoad(attempt + 1), 1500 * (attempt + 1));
 }
 
 async function wcsSave (patch) {
@@ -1600,100 +1729,109 @@ function wcsWaitIdle (timeout) {
 let OP_BUSY = 0;
 
 function busyOverlay (on, label) {
-  const el = document.getElementById('busyoverlay'), lbl = document.getElementById('busylbl');
-  if (label && lbl) lbl.textContent = label;
   OP_BUSY = on ? Math.max(1, OP_BUSY) : 0;
-  if (el) el.classList.toggle('on', !!on);
-  haltFabSync();
+  if (on) workShown(label);
+  else workSync();
 }
 
-// Send a move, retrying while the controller reports busy, and wait for it.
-async function wcsRun (line) {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const r = await cmdLine(line);
-    if (r && r.ok) { await wcsWaitIdle(); return true; }
-    await wcsWaitIdle(8000);
-    await new Promise(x => setTimeout(x, 300));
-  }
-  return false;
-}
-
+// "Return to WCS": home if needed, move to the stored origin, restore the offset.
+//
+// This is the action an operator reaches for *after* a reset or an unlock, so the two things
+// that used to make it do nothing are handled first:
+//   - it decided on the cached poll, which can still say "Alarm" for a moment after the
+//     unlock, and then refused with a message;
+//   - a failed step threw into the void: no dialog, nothing on screen, the machine wherever
+//     it stopped. Now every step has a name and the failure is reported with it.
+// The busy counter also drives the halt dialog, so the operator can stop the sequence
+// between two moves.
 async function wcsGo () {
-  if (!wcsValid()) await wcsLoad();       // always re-read: another device may have moved it
-  if (!wcsValid()) { alert('No work origin saved yet - finish the X/Y and Z steps of a wizard first.'); return; }
   if (WCS_BUSY) return;
-
-  // An alarm means the position is suspect: moving on it is how the last return
-  // ended in a limit switch.
-  if (S.state === 'Alarm') {
-    alert('The controller is in Alarm. Unlock it (and home if it lost position) before returning to the origin.');
+  if (!wcsValid()) await wcsLoad();          // always re-read: another device may have moved it
+  if (!wcsValid()) {
+    const act = await dialogChoose({
+      title: 'Return to WCS',
+      body: 'No work origin is saved yet, so there is nowhere to return to.\n\n' +
+            'The origin is stored when a wizard sets X0 Y0 (and again when it probes Z). ' +
+            'Run the PCB wizard to the "Zero X and Y" step first.',
+      options: [ { label: 'Close', value: null },
+                 { label: 'Retry reading the card', value: 'retry' },
+                 { label: 'Run the wizard', value: 'wizard', primary: true } ]
+    });
+    if (act === 'retry') { WCS = null; await wcsLoad(); if (!wcsValid()) return wcsGo(); }
+    else if (act === 'wizard') go('wizard-pcb');
     return;
+  }
+
+  let live = await livePoll().catch(() => null) || S;
+  if (live.state === 'Alarm') {
+    const act = await dialogChoose({
+      title: 'Return to WCS',
+      body: 'The controller is in Alarm' + (live.last_alarm ? ' (code ' + live.last_alarm + ')' : '') +
+            ' and will not move.\n\nUnlock it first; the return homes the machine if it lost its position.',
+      options: [ { label: 'Cancel', value: null },
+                 { label: 'Unlock ($X) and continue', value: 'unlock', primary: true } ]
+    });
+    if (act !== 'unlock') return;
+    const u = await cmdLine('$X');
+    if (!u || !u.ok) { await dialogAlert('Unlock ($X) was refused - is the controller idle?', 'Return to WCS'); return; }
+    await wizWaitState(['Idle', 'Alarm'], 10000);
+    live = await livePoll().catch(() => null) || S;
+    if (live.state === 'Alarm') {
+      await dialogAlert('Still in Alarm after Unlock. Clear the cause and try again.', 'Return to WCS');
+      return;
+    }
   }
 
   WCS_BUSY = true;
   try {
-    // Machine coordinates are only valid after homing, so trust the CONTROLLER's
-    // homed mask here, not the latch this page watched: a stale latch plus G53 is
-    // a move to a coordinate that means nothing.
-    const need = (1 << 3) - 1;
-    if (((S.homed || 0) & need) !== need) {
-      busyOverlay(true, 'Homing all axes...');
-      if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
-      await wcsWaitIdle(30000);
-    } else {
-      busyOverlay(true, 'Homing Z...');
-      if (!(await wcsRun('$HZ'))) {
-        busyOverlay(true, 'Z homing unavailable - homing all axes...');
-        if (!(await wcsRun('$H'))) throw new Error('Homing was rejected');
-      }
-      await wcsWaitIdle(30000);
+    // The stored origin is machine coordinates - the data this page owns. The sequence
+    // (home Z, go there, restore the offsets, finish 5 mm above the surface) is the
+    // firmware's: ui_seq.c, one line per tick.
+    const origin = { x: WCS.x, y: WCS.y };
+    if (typeof WCS.z === 'number') origin.z = WCS.z;    // absent = the origin was saved without Z
+    if (!(await runSeq('wcs.return', origin))) {
+      await dialogAlert('The controller refused the return (it must be idle).', 'Return to WCS');
+      return;
     }
-
-    busyOverlay(true, 'Moving to X/Y...');
-    if (!(await wcsRun(`G90 G53 G0 X${WCS.x.toFixed(3)} Y${WCS.y.toFixed(3)}`)))
-      throw new Error('XY move rejected');
-    await wcsWaitIdle(30000);
-
-    // The stored point IS the work origin: re-establish the offset here, or the
-    // machine sits on the origin while every coordinate still reads otherwise.
-    if (!(await wcsRun('G90 G10 L20 P1 X0 Y0')))
-      throw new Error('Could not restore the work origin');
-
-    if (typeof WCS.z === 'number') {
-      // Restore the Z zero WITHOUT driving there. The old code plunged to the
-      // stored surface height, which goes through the board as soon as the setup
-      // changed (new bit, new board, other side). Set the offset so the stored
-      // surface reads 0 and leave the head where it is.
-      const p = await livePoll();
-      const mz = typeof p.mz === 'number' ? p.mz : (typeof S.mz === 'number' ? S.mz : null);
-      if (mz === null) throw new Error('No machine Z to work from');
-
-      busyOverlay(true, 'Restoring the Z zero...');
-      if (!(await wcsRun(`G90 G10 L20 P1 Z${(mz - WCS.z).toFixed(3)}`)))
-        throw new Error('Could not restore the Z zero');
-
-      // Finish 5 mm ABOVE the surface - close enough to start work, never at Z0.
-      // Slow feed: this is the only downward move in the whole sequence and it must
-      // stop with clear air under the tip.
-      busyOverlay(true, 'Setting Z 5 mm above the surface...');
-      if (!(await wcsRun('G90 G0 Z5 F200')))
-        throw new Error('Z move rejected');
-      await wcsWaitIdle(15000);
-    }
+    await seqWait(180000);
+    const after = await pollNow();
+    if (after.state === 'Alarm')
+      await dialogAlert('Return to WCS stopped on ALARM:' + (after.last_alarm || '?') + '.\n\n' +
+                        'The console shows the controller\'s own answer; nothing else was moved.',
+                        'Return to WCS');
   } finally {
     WCS_BUSY = false;
-    busyOverlay(false);
     wcsPaint();
   }
+}
+
+// One immediate poll, used between the steps of a sequence: S is up to 700 ms old and the
+// decision "did that alarm?" must be made on what the controller says now.
+async function pollNow () {
+  const r = await api('/api/poll').catch(() => null);
+  if (r) { S = r; adoptClearance(r); }
+  return S;
 }
 
 function wizCanSkip () { return !!wizPage().optional; }   // flatten and heightmap
 
 // Which axes must be homed before the wizard continues past the Home step.
-// Clearance above the surface while processing a PCB: 1 mm, not 5. The board deviates by
-// ~0.1 mm, so 1 mm clears it and keeps the Z travel short. The Return-to-WCS end point
-// stays at 5 mm on purpose - that is a repositioning height, not a processing one.
-const PCB_RETRACT_MM = 1;
+// THE clearance above the probed surface. The CONTROLLER owns this number
+// (main/motion_defaults.h: PCB_CLEARANCE_MM) and reports it as clearance_mm in every
+// /api/poll and /api/status answer; the page adopts what it is told and never keeps a
+// second copy. The fallback below is only what is in force before the first answer lands,
+// and it is NAMED a fallback so that a search for the constant finds one instead of a
+// silent duplicate. (Two numbers is how the machine kept climbing: the probe retracted one
+// value and the heightmap step then lifted to *its* own.)
+// The Return-to-WCS end point stays at 5 mm on purpose - that is a repositioning height,
+// not a processing one, and it is not measured from a probed surface.
+const PCB_CLEARANCE_MM_FALLBACK = 2;
+let PCB_CLEARANCE_MM = PCB_CLEARANCE_MM_FALLBACK;
+
+// Every poll carries the controller's number: adopt it, so no page step can disagree.
+function adoptClearance (r) {
+  if (r && typeof r.clearance_mm === 'number') PCB_CLEARANCE_MM = r.clearance_mm;
+}
 
 const WIZ_HOMED_MASK = (1 << 3) - 1;               // X, Y, Z in axes_signals_t
 
@@ -1739,6 +1877,9 @@ async function wizNext () {
       if (typeof S.mx === 'number')
         await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
       WIZ.step++;
+      // The origin is the board corner; probing belongs over the copper. Move there now, in
+      // X/Y only, while the operator is still standing at the machine.
+      await wizGoToProbeCentre();
       break;
 
     case 'probez':
@@ -1779,32 +1920,31 @@ async function wizProbeHeightmap () {
   try { hm = await api('/api/heightmap'); } catch (e) {}
   if (hm && hm.state === 'ready') return true;
 
-  if (S.state === 'Alarm') {
-    alert('The controller is in Alarm. Unlock first, then probe.');
-    return true;
+  const live = await pollNow();
+  if (live.state === 'Alarm') {
+    const act = await dialogChoose({ title: 'Heightmap',
+      body: 'The controller is in Alarm and cannot probe.\n\nUnlock it first; if it lost its position, home it.',
+      options: [ { label: 'Skip the map', value: null },
+                 { label: 'Unlock ($X) and continue', value: 'unlock', primary: true } ] });
+    if (act !== 'unlock') return true;
+    if (!(await cmdLine('$X')) || (await pollNow()).state === 'Alarm') {
+      await dialogAlert('The controller is still in Alarm after Unlock - nothing was probed.', 'Heightmap');
+      return true;
+    }
   }
 
   const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
 
   if (box) {
-    // Z first, then XY: never travel across the work at an unknown height.
-    if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) {
-      alert('Could not raise Z safely - nothing was probed.');
+    // Only the clearance: M102 travels to the grid origin itself (heightmap_plugin.c), and
+    // moving here too would be a second mover for the same action.
+    if (!(await ensureClear('heightmap'))) {
+      await dialogAlert('Could not raise Z safely - nothing was probed.', 'Heightmap');
       return true;
     }
-    if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
-      alert('Could not move to the centre of the design - nothing was probed.');
-      return true;
-    }
-    // The probe is refused unless the machine is idle: wait for the move to end
-    // instead of firing the probe into the middle of it.
     const st = await wizWaitState(['Idle', 'Alarm'], 30000);
-    if (st === 'Alarm') {
-      alert('The machine alarmed while moving to the centre - nothing was probed.');
-      return true;
-    }
     if (st !== 'Idle') {
-      alert('The machine did not settle (state: ' + st + ') - nothing was probed.');
+      await dialogAlert('The machine is not idle (state: ' + st + ') - nothing was probed.', 'Heightmap');
       return true;
     }
   }
@@ -1813,19 +1953,21 @@ async function wizProbeHeightmap () {
   // not the same surface, and the map would be offset by the board's own tilt.
   {
     if (!(await wizProbeZ())) {
-      alert('The centre probe did not find contact - Z0 is unchanged and the grid was not started.');
+      await dialogAlert('The centre probe did not find contact - Z0 is unchanged and the grid was not started.',
+                        'Heightmap');
       return true;
     }
     await wcsSave({z:+(WIZ.wosZ ?? S.mz).toFixed(3), project:WIZ.project});
   }
 
-  const size = box ? box.size.toFixed(1) : null;
   const query = '/api/heightmap?action=probe' +
-    (box ? `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${size}` : '');
+    (box ? `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}` +
+           `&sx=${box.sizex.toFixed(2)}&sy=${box.sizey.toFixed(2)}` : '');
 
   const r = await api(query, { method: 'POST' });
   if (!r.ok) {
-    alert('Cannot start probing: ' + (r.msg || 'machine not idle?'));
+    await dialogAlert('Cannot start probing: ' + (r.msg || 'machine not idle?') +
+                      '\n\nThe controller refuses a probe while it is not idle.', 'Heightmap');
     return true;
   }
 
@@ -2179,10 +2321,15 @@ async function designBox (folder, side) {
     box.side = side || null;
     box.cx = (box.minx + box.maxx) / 2;
     box.cy = (box.miny + box.maxy) / 2;
-    // Square grid over a rectangular board: size it by the SHORT side (minus a
-    // margin) so every probed point lands on copper. Sizing by the long side
-    // overhangs, and a point off the board never makes contact.
-    box.size = Math.min(box.maxx - box.minx, box.maxy - box.miny) * 0.9;
+    // The whole design, not a square inside it. A square sized by the SHORT side kept
+    // every probe point on copper but left 9.15 mm of this 72.5 x 60.3 mm board with no
+    // measurement on each side, and the compensation held the last probed column there
+    // while the board kept tilting: those traces cut too deep on one side and floated
+    // above the copper on the other. The grid is rectangular now (sx/sy), so it can cover
+    // the design in both axes; the small margin keeps the outer points on copper rather
+    // than exactly on the bbox edge, where a corner of the rectangle is often bare.
+    box.sizex = (box.maxx - box.minx) * 0.96;
+    box.sizey = (box.maxy - box.miny) * 0.96;
   }
   WIZ.box = box;
   return box;
@@ -2734,28 +2881,111 @@ function bindJogTemplate (pfx) {
   });
 }
 
+// ---- the halt dialog ------------------------------------------------------
+// HALT is a dialog, not a button: it is the one halt control on every page, it can say
+// what is running, and it cannot be doubled by a second copy in the header or a card.
+// It opens by itself while the machine is busy:
+//   - a blocking multi-step operation (Return to WCS, trace, probe) - the operator is
+//     waiting on it anyway and must be able to stop it;
+//   - Run / Homing, which are long and unattended.
+// Jog is deliberately not in the list: it lasts as long as the button is held, and a
+// dialog over the jog pad would be in the way.
+// Hide closes it until the machine is idle again; the status pill and the Job page keep
+// Stop/Pause, so nothing is lost by hiding it.
+let WORK_HIDDEN = false, WORK_SHOWN_FOR = '', WORK_LABEL = '';
+
+function workBusyLabel () {
+  if (OP_BUSY > 0) return WORK_LABEL || 'Working…';
+  const st = S.state || 'Idle';
+  const j = S.job || {};
+  if (j.state === 'running' || j.state === 'paused')
+    return 'Job ' + j.state + (j.file ? ' · ' + j.file : '') +
+           (j.line ? ` · line ${j.line}${j.total ? ' of ' + j.total : ''}` : '');
+  if (st === 'Homing') return 'Homing the machine…';
+  if (st === 'Run')    return 'Running…';
+  return st;
+}
+
+function workSync () {
+  const el = $('#workdlg');
+  if (!el) return;
+
+  const st = S.state || 'Idle';
+  const jobRunning = !!(S.job && (S.job.state === 'running' || S.job.state === 'paused'));
+  const moving = OP_BUSY > 0 || jobRunning || st === 'Run' || st === 'Homing';
+  // Jog: a held button is the motion. No dialog (it would eat the release), but HALT must
+  // still be reachable - non-blocking, above the nav.
+  const jogging = st === 'Jog' && !moving;
+  const jb = $('#joghalt');
+  if (jb) jb.style.display = jogging ? '' : 'none';
+  if (jogging) { el.classList.remove('on'); return; }
+
+  if (!moving) {                     // idle: forget the dismissal, hide
+    WORK_HIDDEN = false;
+    WORK_SHOWN_FOR = '';
+    el.classList.remove('on');
+    return;
+  }
+
+  // Another dialog on screen owns the operator's attention; the halt one waits rather than
+  // stacking on top of it (and an alert must never be unclickable behind an overlay).
+  if (DLG_ANSWER || $('#toolmodal')?.classList.contains('on') || $('#helpmodal')?.classList.contains('on')) {
+    el.classList.remove('on');
+    return;
+  }
+
+  // What counts as "the same operation": a job keeps its identity while it runs and pauses
+  // (Hide must not pop the dialog again on every pause); a new file or a move state does not.
+  const sig = OP_BUSY > 0 ? 'busy'
+            : jobRunning ? 'job:' + ((S.job && S.job.file) || 'job')
+            : st;
+  if (WORK_HIDDEN && sig === WORK_SHOWN_FOR) { el.classList.remove('on'); return; }
+
+  $('#worktitle').textContent = OP_BUSY > 0 ? 'Working' : (st === 'Homing' ? 'Homing' : 'Machine moving');
+  $('#workbody').textContent = workBusyLabel();
+  el.classList.add('on');
+}
+
+// A new blocking operation always re-opens the dialog, even if the operator hid it for the
+// previous one: hiding a job's halt dialog must not also hide the next operation's.
+function workShown (label) {
+  WORK_LABEL = label || '';
+  WORK_HIDDEN = false;
+  workSync();
+}
+
+function workHide () {
+  WORK_HIDDEN = true;
+  const st = S.state || 'Idle';
+  const jobRunning = !!(S.job && (S.job.state === 'running' || S.job.state === 'paused'));
+  WORK_SHOWN_FOR = OP_BUSY > 0 ? 'busy'
+                 : jobRunning ? 'job:' + ((S.job && S.job.file) || 'job')
+                 : st;
+  const el = $('#workdlg');
+  if (el) el.classList.remove('on');
+}
+
 // Emergency stop. Clears any hold-to-repeat jog timers in the browser first (so
 // no further jog requests are queued), then sends 0x18 (CAN) - a soft reset,
 // which the controller executes in the realtime path even mid-move: steppers
 // stop, spindle/coolant are switched off and the planner buffer is flushed.
 // It is not a power cut: the machine loses its position and must be homed
 // again, and Z can drop once the motors are disabled.
-// The floating halt follows the machine state from the poll loop, not the page.
-function haltFabSync () {
-  const el = $('#haltfab');
-  if (!el) return;
-  // While the busy dialog is up it carries its own HALT: two of them on screen at once is
-  // just clutter. The floating one covers everything else (state changes, jobs).
-  const moving = OP_BUSY === 0 &&
-                 ((S.state && S.state !== 'Idle') ||
-                  (S.job && S.job.state && S.job.state !== 'idle'));
-  el.style.display = moving ? '' : 'none';
-}
-
 function haltNow () {
   JOG_STOPS.forEach(stop => { try { stop(); } catch (e) {} });
   JOG_STOPS.length = 0;
+  // A running sequence lives in the firmware: cancel it, or the tick would queue the next
+  // line after the reset and the machine would carry on where it stopped.
+  api('/api/seq?name=cancel', { method: 'POST' }).catch(() => {});
+  const el = $('#workdlg');
+  if (el) el.classList.remove('on');
+  WORK_HIDDEN = false;
   rt('18');
+  // The dialog comes back by itself with the next state; say what happened now, because a
+  // soft reset also drops the position and the operator has to know to home.
+  dialogAlert('HALT sent: stops the motors, switches the spindle off and flushes the planner.\n\n' +
+              'It is not a power cut, but the controller has lost its position - home the machine ' +
+              'before anything else moves.', 'HALT');
 }
 
 // Tool change (TODO section 2): the dialog is derived from the machine state on
@@ -2862,14 +3092,6 @@ function statusBanner () {
   el.style.display = '';
 }
 
-// HALT is only useful while something moves; shown from render() on state changes.
-function haltHTML () {
-  // visibility, not display: the button keeps its space so the page does not jump
-  // every time the state flips between Idle and moving.
-  return `<button class="d" id="wizhalt" onclick="haltNow()" title="Stop now (soft reset)"
-            style="${(S.state && S.state !== 'Idle') ? '' : 'visibility:hidden'}">■ HALT</button>`;
-}
-
 function ico (name) {
   return '<svg class="btnico" viewBox="0 0 24 24" aria-hidden="true">' + (ICO[name] || '') + '</svg>';
 }
@@ -2919,18 +3141,28 @@ async function wizTraceBoundary () {
   // homed mask, not the page's fallback latch - a stale latch after a reboot
   // would otherwise let it drive to coordinates it only thinks it knows.
   if (((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK) {
-    alert('Home the machine first - the boundary is drawn in machine coordinates and the position is unknown.');
+    await dialogAlert('Home the machine first - the boundary is drawn in machine coordinates and the ' +
+                      'position is unknown.', 'Trace');
     return;
   }
-  if (S.state !== 'Idle') { alert('Machine must be idle.'); return; }
-  // The head must be AT the corner. The old test compared machine with work coordinates,
-  // which only matches when there is no offset at all - so it never fired, this action
-  // zeroed X0 Y0 wherever the head happened to be (the design centre, after the heightmap)
-  // and the trace then ran tens of mm off the corner into a limit switch.
+  if (S.state !== 'Idle') { await dialogAlert('The machine must be idle to trace (it is ' + S.state + ').', 'Trace'); return; }
+  // The head must be at the corner the operator wants as the origin - which is NOT
+  // necessarily the CURRENT origin: re-clamping the board, or moving it, is exactly when
+  // X0 Y0 has to be re-zeroed, and that is normal work. What must never happen is this
+  // action zeroing silently wherever the head happens to be (the design centre, after the
+  // heightmap), which is how the trace ended up tens of mm off the corner in a limit
+  // switch. So an off-origin head is put to the operator as a question, not refused: they
+  // can see where the tool is, and confirming is what makes it the new origin.
   if (Math.abs(S.x ?? 99) > 5 || Math.abs(S.y ?? 99) > 5) {
-    alert(`The head is at X${(S.x ?? 0).toFixed(1)} Y${(S.y ?? 0).toFixed(1)}, not at the work origin. ` +
-          'Jog to the corner first - zeroing here would move the origin, and the trace would leave the table.');
-    return;
+    const ok = await dialogChoose({
+      title: 'Trace',
+      body: `The head is at **X${(S.x ?? 0).toFixed(1)} Y${(S.y ?? 0).toFixed(1)}**, which is not the ` +
+            'current work origin (X0 Y0).\n\nZeroing here makes THIS the new X0 Y0, and the boundary ' +
+            'is traced from it over the design.',
+      options: [ { label: 'Cancel', value: null },
+                 { label: 'Zero X0 Y0 here', value: 'zero', primary: true } ]
+    });
+    if (ok !== 'zero') return;
   }
 
   // The head is on the corner: zero here first, so the boundary is drawn from the
@@ -2950,7 +3182,7 @@ async function wizTraceBoundary () {
       x0 = Math.min(t.X || 0, 0); x1 = Math.max(t.X || 0, 0);
       y0 = Math.min(t.Y || 0, 0); y1 = Math.max(t.Y || 0, 0);
       label = 'travel';
-    } catch (e) { alert('No design selected and travel limits unavailable.'); return; }
+    } catch (e) { await dialogAlert('No design is selected and the travel limits are unavailable.', 'Trace'); return; }
   }
 
   // The travel limits are MACHINE coordinates, the box is in WORK coordinates:
@@ -2979,29 +3211,28 @@ async function wizTraceBoundary () {
       if (mX0 < minX) fix.push(`the origin must sit at machine X ${(minX - x0).toFixed(1)} or higher`);
       if (mX1 > maxX) fix.push(`the origin must sit at machine X ${(maxX - x1).toFixed(1)} or lower`);
 
-      alert(`The ${label} is ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm and starts at the origin you set ` +
-            `(machine X ${wcoX.toFixed(1)}, Y ${wcoY.toFixed(1)}).\n\n` +
-            `It would need to reach machine X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
-            `but travel is X ${minX.toFixed(0)}..${maxX.toFixed(0)}, Y ${minY.toFixed(0)}..${maxY.toFixed(0)}.\n\n` +
-            `Out of range: ${need.join('; ')}.\n` +
-            (fix.length ? `Fix: ${fix.join('; ')}.` : ''));
+      await dialogAlert(`The ${label} is ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm and starts at the origin you set ` +
+                        `(machine X ${wcoX.toFixed(1)}, Y ${wcoY.toFixed(1)}).\n\n` +
+                        `It would need to reach machine X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
+                        `but travel is X ${minX.toFixed(0)}..${maxX.toFixed(0)}, Y ${minY.toFixed(0)}..${maxY.toFixed(0)}.\n\n` +
+                        `Out of range: ${need.join('; ')}.\n` +
+                        (fix.length ? `Fix: ${fix.join('; ')}.` : ''), 'Trace');
       return;
     }
   } catch (e) {}
 
+  // X/Y ONLY. The rectangle is the one thing this page knows (it read the design's bounds);
+  // the motion is a firmware sequence (ui_seq.c) that never touches Z, so there is nothing to
+  // lift, nothing to restore, and no second mover.
   busyOverlay(true, `Tracing the ${label} boundary...`);
   try {
-    if (S.z < 2 && !(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
-    // Round the rectangle from the corner nearest the origin, and come back to
-    // the origin itself: the head must end where the operator zeroed, not at a
-    // box corner.
-    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0], [0, 0]];
-    for (const [x, y] of pts) {
-      if (!(await wcsRun(`G90 G1 X${x.toFixed(3)} Y${y.toFixed(3)} F1500`))) {
-        alert('Boundary move rejected - check the machine state.');
-        return;
-      }
+    if (!(await runSeq('trace', { x0, y0, x1, y1 }))) {
+      await dialogAlert('The controller refused the trace (it must be idle).', 'Trace');
+      return;
     }
+    await seqWait(120000);
+    if (S.state === 'Alarm')
+      await dialogAlert('The trace stopped on an alarm - the machine is at ALARM:' + (S.last_alarm || '?') + '.', 'Trace');
   } finally {
     busyOverlay(false);
   }
@@ -3058,124 +3289,145 @@ function wizXYStep () {
 // probe card, so "move down to the copper" and "probe it" are one thought.
 function wizProbeStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Probe Z', WIZ.done.z,
-    'Jog down to a few millimetres above the copper, then press <b>Probe Z</b> (next to Continue): the machine ' +
-    'moves down slowly until the probe touches, Z is zeroed there and the tool is lifted 5 mm clear.',
-    `<button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and lift 5 mm">Zero at current Z</button>`) +
+    'The head is moved to the centre of the copper at the height it has now (Z is not touched). ' +
+    'Jog Z down until the tip is <b>&le; 5 mm above the surface</b> (closer is better). Then press <b>Probe Z</b>: ' +
+    'it searches down (up to 6 mm), stops on contact, zeroes Z there and retracts 2 mm. If it finds nothing ' +
+    'it comes straight back up and says so - it does not alarm.',
+    `<button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and retract the clearance">Zero at current Z</button>`) +
     `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}</div>` +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
-        <div class="joggrp"><span class="muted">max</span><input id="wizprobe-dist" value="10" size="4"><span class="muted">mm</span></div>
         <div class="joggrp"><span class="muted">feed</span><input id="wizprobe-feed" value="50" size="4"><span class="muted">mm/min</span></div>
       </div>
       <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>`;
   bindJogTemplate('wizz');
 }
 
-// Probe, zero and lift. Resolves true when Z was zeroed.
+// After zeroing X/Y the head sits on the board corner. Probing belongs at the centre of the
+// copper, so the firmware moves it there (X/Y only) and the page says what to do next.
+//
+// No "already centred" cache: it survived a cancelled wizard (it is page state, not
+// controller state), so the next run skipped the move. This runs once per Continue, which
+// is exactly when the operator expects the head to go to the copper.
+async function wizGoToProbeCentre () {
+  if (!WIZ.project || WIZ.done.z) return;
+  const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').catch(() => null);
+  const msg = $('#wizprobemsg');
+  if (!box) { if (msg) msg.textContent = 'No design chosen: jog to the copper by hand, then probe.'; return; }
+  if (!(await runSeq('move.center', { x: box.cx.toFixed(3), y: box.cy.toFixed(3) }))) {
+    if (msg) msg.textContent = 'Could not move to the centre - jog there by hand.';
+    return;
+  }
+  await seqWait(30000);
+  if (msg) msg.textContent = `At the design centre (X${box.cx.toFixed(1)} Y${box.cy.toFixed(1)}) - jog down to 1-2 mm above the copper, then Probe Z.`;
+}
+
+// Probe, zero and retract. Resolves true when Z was zeroed.
+//
+// The move sequence is deliberately small: the operator jogs to a few millimetres above
+// the copper (the jog pad is on this page), then this does exactly three things - move
+// over the design centre so the probe lands on copper rather than bare FR4, probe down,
+// and retract ONE clearance. It used to drive to work Z10 first, which is only a safe
+// height while this side's Z zero exists; with no zero it is an absolute machine move
+// through the top switch, and it added a lift nobody asked for.
 async function wizProbeZ () {
   const msg = $('#wizprobemsg');
-  const dist = parseFloat($('#wizprobe-dist')?.value) || 10;
   const feed = parseFloat($('#wizprobe-feed')?.value) || 50;
 
-  if (!wizHomed()) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return false; }
-  if (S.probe) {
-    // Already in contact (clip touching the tool, or the plate is under the bit):
-    // G38.2 would "find" the surface instantly and zero at the wrong height.
+  // Fresh facts: the cached poll can be a second old, and this moves the machine.
+  const live = await livePoll().catch(() => null);
+  const st = (live && live.state) || S.state;
+  const homed = ((live && live.homed) || S.homed || 0) & WIZ_HOMED_MASK;
+  if (homed !== WIZ_HOMED_MASK) { if (msg) msg.textContent = 'Home the machine first (step 2).'; return false; }
+  if (st !== 'Idle') { if (msg) msg.textContent = `The machine must be Idle to probe (it is ${st}).`; return false; }
+  if (live && live.probe) {
     if (msg) msg.textContent = 'Probe input is already triggered - check the clip and the tool, then retry.';
     return false;
   }
-  // Approach at speed before probing: probing from the top of travel at probe feed takes
-  // minutes. Bounded at 10 mm above Z0 - the plane the operator just zeroed on.
-  if (S.z > 12) {
-    // Probe over COPPER. The work origin is the board corner, which on this job is ~3.6 mm
-  // outside the copper: the probe would descend its full travel on bare FR4 and alarm.
-  // Move to the design centre at the current Z first.
-  try {
-    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
-    if (box && (Math.abs(S.x - box.cx) > 2 || Math.abs(S.y - box.cy) > 2)) {
-      if (msg) msg.textContent = `Moving over the design centre (X${box.cx.toFixed(1)} Y${box.cy.toFixed(1)})...`;
-      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
-        if (msg) msg.textContent = 'Could not move over the design centre.';
-        return false;
-      }
-      await wizWaitState(['Idle', 'Alarm'], 20000);
-    }
-  } catch (e) {}
 
-  if (msg) msg.textContent = 'Approaching 10 mm above Z0...';
-    if (await wizCmd('G90 G0 Z10 F600')) {
-      await wizWaitState(['Idle', 'Alarm'], 20000);
-      if (!wizHomed() || (S.state === 'Alarm')) {
-        if (msg) msg.textContent = 'Approach failed - raise Z and retry.';
-        return false;
-      }
-    }
-  }
+  // Tell the controller WHICH tool is in the collet: M61 sets it with no park and no pause (M6
+  // would block the parser, and the probe has to run next). It also arms the heightmap's
+  // "same board, new tool" exception, so the Z0 probe below keeps the map.
+  const tno = await pageToolNo();
+  if (tno !== null) await cmdLine('M61 Q' + tno);   // M61 takes Q in grblHAL, not T
 
-  if (msg) msg.textContent = `Probing: moving down up to ${dist} mm at ${feed} mm/min...`;
+  if (msg) msg.textContent = `Searching for the copper: down from here at ${feed} mm/min...`;
 
-  // G91: the probe target is relative to where Z is now. In G90 the same words
-  // would mean "move to absolute Z-10", i.e. upwards from any negative Z.
-  const r = await cmdLine(`G91 G38.2 Z-${Math.abs(dist)} F${Math.abs(feed)}`);
-  if (!r || !r.ok) {
-    await cmdLine('G90');
-    if (msg) msg.textContent = 'Probe command rejected: ' + ((r && r.msg) || 'machine not idle?');
+  // Relative probe from here: the travel is the number in the box, and a miss can only go
+  // that far. The firmware probes, zeroes Z on contact and retracts (ui_seq.c).
+  if (!(await runSeq('probe.z', { feed }))) {
+    if (msg) msg.textContent = 'The controller refused the probe - jog over the copper first, then retry.';
     return false;
   }
+  await seqWait(60000);
 
-  const state = await wizWaitState(['Idle', 'Alarm'], 30000);
-  await wizCmd('G90');                        // always restore absolute mode
-  if (state === 'Alarm') {
-    if (msg) msg.textContent = 'No contact (ALARM:' + (S.last_alarm || '?') + '). Unlock, jog lower and retry.';
+  const after = await pollNow();
+  if (after.state === 'Alarm') {
+    if (msg) msg.textContent = 'No contact (ALARM:' + (after.last_alarm || '?') + '). Unlock, jog lower and retry.';
     return false;
   }
-
-  if (!(await wizCmd('G10 L20 P1 Z0'))) {
-    if (msg) msg.textContent = 'Could not set Z0 - machine busy? Retract by hand and retry.';
+  if (!(S.seq && S.seq.ok)) {
+    // the sequence itself says whether it touched; G38.3 means a miss is not an alarm
+    if (msg) msg.textContent = 'No contact in the search window - the head returned to where it started. ' +
+                               'Check the clip on the bit, jog lower and press Probe Z again.';
     return false;
   }
   WIZ.done.z = true;
-  WIZ.wosZ = S.mz;                 // machine Z of the surface, before lifting
-  if (!(await wizLiftZ(PCB_RETRACT_MM))) {
-    if (msg) msg.textContent = 'Z0 set, but the retract was refused - lift Z by hand before moving XY!';
-    return false;
-  }
-  if (msg) msg.textContent = 'Z zeroed at the surface, lifted 5 mm.';
+  WIZ.probed = true;                    // this tool now has a zero: Start may be pressed
+  WIZ.wosZ = typeof after.mz === 'number' ? after.mz + PCB_CLEARANCE_MM : undefined;
+  // Render FIRST, then write the result: wizRender() re-creates the probe card (including
+  // #wizprobemsg) because WIZ.done.z changed, so a message written before it lived for exactly
+  // one line and the operator never saw the retract it just promised.
   wizRender();
+  {
+    const done = $('#wizprobemsg');
+    if (done) done.textContent = `Z zeroed at the surface, retracted ${PCB_CLEARANCE_MM} mm.`;
+  }
   return true;
 }
 
-// Clear the work: raise Z 5 mm above the zero just set (G91 then back to G90).
-// Send a command and insist: the controller refuses a line while the previous
-// one is still executing ("busy"), and a dropped retract leaves the tool in the
-// work - which is exactly what happened after probing.
-async function wizCmd (line, tries) {
-  for (let i = 0; i < (tries || 12); i++) {
-    const r = await cmdLine(line);
-    if (r && r.ok) return true;
-    await new Promise(x => setTimeout(x, 250));
+// ---- actions, not G-code ---------------------------------------------------
+// The page sends the intent and the data it owns; the firmware builds and runs the G-code
+// (main/ui_seq.c). Nothing here composes a motion line, so there is one mover per action and
+// one place to test it.
+async function runSeq (name, params) {
+  const q = Object.entries(params || {}).map(([k, v]) => '&' + k + '=' + encodeURIComponent(v)).join('');
+  const r = await api('/api/seq?name=' + encodeURIComponent(name) + q, { method: 'POST' });
+  return !!(r && r.ok);
+}
+
+// The controller reports the outcome in the same object: {name, step, total, state, ok}.
+// "state" is running | done | failed - that is what the page waits on, not a guess.
+function seqBusy () {
+  return !!(S.seq && S.seq.state === 'running');
+}
+
+// The controller reports {name, step, total} in every poll: wait for it to go idle.
+//
+// The poll is up to 700 ms old, so right after the POST "idle" means "I have not seen it
+// start yet", not "it is finished". Waiting for busy-then-idle fixes that; a sequence short
+// enough to start and finish between two polls is accepted after the settle window.
+async function seqWait (timeout) {
+  const t0 = Date.now();
+  let seen = false;
+
+  while (Date.now() - t0 < (timeout || 60000)) {
+    if (seqBusy()) seen = true;
+    else if (seen) return true;                     // it ran and finished
+    else if (Date.now() - t0 > 2500) return true;   // never seen: it was over before we looked
+    await sleep(200);
   }
   return false;
 }
 
-async function wizLiftZ (mm) {
-  // Ask the machine for its position and the top of travel now, rather than reusing the
-  // last poll: the head may have moved since.
-  const d = await livePoll().catch(() => null);
-  const mz = d && typeof d.mz === 'number' ? d.mz : null;
-  const top = d && typeof d.home_z === 'number' ? d.home_z : null;
-
-  let target = null;
-  if (mz !== null)
-    target = top === null ? mz + Math.abs(mm) : Math.min(mz + Math.abs(mm), top);
-
-  const lifted = target !== null
-    ? await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`)
-    : await wizCmd(`G91 G0 Z${Math.abs(mm)} F300`);
-  await wizWaitState(['Idle', 'Alarm'], 15000);
-  await wizCmd('G90');                        // never leave the parser in G91
-  await wizWaitState(['Idle', 'Alarm'], 5000);
-  return lifted;
+// Make sure the head is at least the clearance above the surface this side was probed on.
+//
+// The firmware owns this now: work Z0 IS the probed surface, so the clearance is a machine
+// Z the controller can compute itself. It does nothing when the head is already clear, and
+// it cannot be talked into a height from a stale file.
+async function ensureClear (why) {
+  if (!(await runSeq('clearance'))) return false;
+  return await seqWait(20000);
 }
 
 function wizWaitState (wanted, timeout) {
@@ -3261,7 +3513,9 @@ function wizHeightmapStep () {
     // The bit and the clip were dealt with on the Probe Z0 page - repeating that here read like
     // an un-done step. This page does something specific: it re-zeros at the centre and runs.
     'Press Continue: the head moves to the centre of the design, probes Z0 again there - that contact ' +
-    'is the reference for this side - and then measures the grid over the copper. Nothing to jog.',
+    'is the reference for this side - and then measures the grid over the copper. Nothing to jog. ' +
+    'The grid only starts with the tip 0..6 mm above that reference (Z0) - not below it - so jog ' +
+    'down first if it is higher.',
     `<button onclick="go('heightmap','wizard-pcb')">${ico('grid')}Open heightmap page</button>`) +
     `<div class="card"><h3>Probe area</h3>
       <div class="small">Size: <span id="hmarea">...</span> · heightmap state: <span id="wizhmstate"><b>unknown</b></span></div>
@@ -3284,7 +3538,8 @@ function wizHeightmapStep () {
   designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').then(box => {
     const el = $('#hmarea');
     if (el) el.textContent = box
-      ? box.size.toFixed(0) + ' mm square at X' + box.cx.toFixed(1) + ' Y' + box.cy.toFixed(1)
+      ? box.sizex.toFixed(1) + ' × ' + box.sizey.toFixed(1) + ' mm at X' +
+        box.cx.toFixed(1) + ' Y' + box.cy.toFixed(1)
       : 'not available';
   }).catch(() => {});
 }
@@ -3328,23 +3583,40 @@ function wizPhaseStep (kind) {
     return;
   }
 
-  // One card and one sentence: the size is part of the instruction that tells you to fit it.
+  // One tool per file, and the clip comes off with the old bit - both have to be said here,
+  // because this is the only page between the copper phase and the drill.
   $('#wizbody').innerHTML = wizStepCard(name, false,
-    `Install the <b id="phasedia">${kind === 'Drilling' ? 'drill' : 'outline endmill'}</b>, ` +
-    `then <b>probe Z0 again</b>: it is a different tool, so the surface zero from the copper phase ` +
-    `does not apply. Then run <code>${file}</code>. File: <code>${path}</code>.` +
-    `<div class="small muted" style="margin-top:6px">What the CAM used, not a measurement of the collet.</div>`,
-    `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>`) +
+    `Fit the <b id="phasedia">${kind === 'Drilling' ? 'drill' : 'outline endmill'}</b> and ` +
+    `<b>clip the probe lead to the new bit</b>. The probe input must read <b>open</b> now - ` +
+    `triggered means the clip is shorted or the input is stuck. Then jog down over copper, ` +
+    `<b>probe Z0 again</b> (a different tool, so the copper phase's zero does not apply) and press Start.` +
+    `<div class="small muted" style="margin-top:6px">File <code>${path}</code>. The size is what the CAM ` +
+    `wrote in its header, not a measurement of the collet.</div>` +
+    `<div class="small" id="phasetools" style="margin-top:6px"></div>`,
+    `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>` +
+    `<div class="small muted" style="margin-top:6px">probe input: <b id="phaseprobe">...</b>` +
+    `${WIZ.probed ? ' &middot; Z0 probed, Start is enabled' : ' &middot; Z0 must be probed before Start'}</div>`) +
     jobCardHTML(path);
 
-  Promise.all([fileToolHeader(path), fileToolDia(path)]).then(([tool, d]) => {
+  Promise.all([fileToolHeader(path), fileToolDia(path), fileToolChanges(path)]).then(([tool, d, tc]) => {
     const el = $('#phasedia');
-    if (!el) return;
-    if (tool) { el.textContent = tool; return; }
-    if (d !== null) { el.textContent = `${d.toFixed(3)} mm ${kind === 'Drilling' ? 'drill' : 'endmill'}`; return; }
-    el.textContent = kind === 'Drilling' ? 'drill (size not stated by the CAM)' : 'outline endmill (size not stated by the CAM)';
+    if (el) {
+      if (d !== null) el.textContent = `${d.toFixed(3)} mm ${kind === 'Drilling' ? 'drill' : 'endmill'}`;
+      else if (tool && !/[,;]/.test(tool)) el.textContent = tool;
+      else el.textContent = kind === 'Drilling' ? 'drill' : 'outline endmill';
+    }
+    const warn = $('#phasetools');
+    if (!warn) return;
+    if (tc > 1) {
+      warn.style.color = 'var(--err)';
+      warn.innerHTML = `<b>This file asks for a new tool ${tc} times (M6).</b> The wizard runs one tool ` +
+        `per file: the machine stops at each change and cannot re-probe Z0 from there. Split it in the ` +
+        `CAM into one NC per tool and run them one at a time.`;
+    } else warn.textContent = '';
   });
-  jobUpdate();
+
+  phasePrepare();                       // Z home (room for the collet) + feed back to 100 %
+  jobUpdate();                          // also paints the probe-input state
 }
 
 function wizFlipStep () {
@@ -3374,6 +3646,7 @@ function wizFlipStep () {
 async function wizConfirmFlip () {
   WIZ.flipped = true;
   WIZ.done.z = false;               // the old zero referred to the other side
+  HM_CLEAR_EXPECTED++;                                        // a flip is meant to drop the map
   await api('/api/heightmap?action=clear', {method:'POST'});   // M104
   wizRender();
 }
@@ -3390,6 +3663,7 @@ async function wizHmPaint (canvasId, infoId, liveId) {
 
   let hm = null;
   try { hm = await api('/api/heightmap'); } catch (e) { return; }
+  hmNoteState(hm);
   const sig = hm ? (hm.state + '|' + hm.count + '|' + hm.n) : 'none';
   if (c.__sig === sig) return;                 // nothing new: do not repaint (no blinking)
   c.__sig = sig;
@@ -3411,10 +3685,13 @@ async function wizHmPaint (canvasId, infoId, liveId) {
   const lo = zs.length ? Math.min(...zs) : 0, hi = zs.length ? Math.max(...zs) : 0;
   const pad = 16, size = Math.min(W, H) - 2 * pad, cell = size / n;
 
+  // Same orientation as the heightmap matrix and the jog pad: X to the right, +Y away
+  // from the operator, so the far row is at the top. Drawing iy straight down put the
+  // operator's near edge at the top - the map read upside down.
   for (let ix = 0; ix < n; ix++)
     for (let iy = 0; iy < n; iy++) {
       const k = ix * n + iy;
-      const x = pad + ix * cell, y = pad + iy * cell;
+      const x = pad + ix * cell, y = pad + (n - 1 - iy) * cell;
       if (k >= done) {
         ctx.strokeStyle = 'rgba(139,152,165,0.18)';
         ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
@@ -3450,7 +3727,7 @@ function jobCardHTML (path) {
     <div class="small" style="margin-top:6px">State <b id="jobstate">${st}</b> · line <b id="jobline">${j.line || 0}</b><span id="jobtotal">${j.total ? ' of ' + j.total : ''}</span> · <span id="jobpercent">${j.percent || 0}</span>%</div>
     <div class="prog"><i id="jobbar"></i></div>
     <div class="row" style="margin-top:10px">
-      <button class="p" id="jobstart" onclick="jobStartClick('${path}')" ${busy ? 'disabled' : ''}>${ico('play')}Start</button>
+      <button class="p" id="jobstart" onclick="jobStartClick('${path}')" ${busy || !WIZ.probed ? 'disabled' : ''}${busy || !WIZ.probed ? ' title="Probe Z0 for the tool in the collet first"' : ''}>${ico('play')}Start</button>
       <button id="jobpause" onclick="jobPauseClick()" ${st === 'running' ? '' : 'disabled'}>Pause</button>
       <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
       <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
@@ -3653,8 +3930,13 @@ function jobUpdate () {
       v.textContent = '';
     }
   }
+  const pp = $('#phaseprobe');
+  if (pp) {
+    pp.textContent = S.probe ? 'triggered - clip shorted or input stuck' : 'open';
+    pp.style.color = S.probe ? 'var(--err)' : '';
+  }
   const dis = (sel, d) => { const el = $(sel); if (el) el.disabled = !!d; };
-  dis('#jobstart', busy);
+  dis('#jobstart', busy || !WIZ.probed);
   dis('#jobpause', st !== 'running');
   dis('#jobresume', st !== 'paused');
   dis('#jobstop', !busy);
@@ -3662,6 +3944,10 @@ function jobUpdate () {
 
 async function jobStartClick (path) {
   const msg = $('#jobmsg');
+  if (!WIZ.probed) {                    // no zero for this tool, no cut
+    if (msg) msg.textContent = 'Probe Z0 for the tool in the collet first.';
+    return;
+  }
   if (msg) msg.textContent = 'Starting ' + path + '...';
   const r = await api('/api/job?path=' + encodeURIComponent(path), { method: 'POST' });
   if (msg) msg.textContent = (r && r.ok) ? 'Job started - the controller is streaming it.' : ('Refused: ' + ((r && r.msg) || 'no answer'));
@@ -3734,12 +4020,13 @@ function wizChangeBitStep (bit) {
 
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard(
     top ? 'Change bit - top side' : 'Change bit - bottom side', !!done,
-    `Fit the ${top ? 'isolation' : 'bottom-side'} bit, then press Continue. Z is lifted 5 mm first, so the ` +
-    `head is clear of the work. File: <code>${file}</code>.`,
+    `Fit the ${top ? 'isolation' : 'bottom-side'} bit and clip the probe lead to it, then press Continue. ` +
+    `Z goes to <b>home</b> first - 5 mm only clears the work, it does not give room to reach the collet. ` +
+    `File: <code>${file}</code>.`,
     alarm
       ? `<button class="p" onclick="unlockAlarm()">Unlock ($X)</button>`
       : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}
-           title="Raise Z 5 mm, but never past the top of travel">${ico('zup')}Lift Z 5 mm</button>
+           title="Raise Z to home so there is room to reach the collet">${ico('zup')}Lift Z home</button>
          <span class="small muted" id="bitliftmsg">${bitAtTop() ? 'Z is already at the top' : ''}</span>`) +
     (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
     `<div class="card"><h3>Which bit</h3>
@@ -3777,45 +4064,59 @@ function wizLiftTarget (mm) {
 
 async function wizBitLift (key, manual) {
   const msg = $('#bitmsg');
-
-  // ASK THE MACHINE, do not assume: a fresh poll at the moment of the press gives the real
-  // state, the real machine Z and the real top of travel. The cached S is up to a poll old
-  // and may describe a head that has since moved.
   const d = await livePoll().catch(() => null);
   if (!d) { if (msg) msg.textContent = 'The controller did not answer.'; return false; }
+  if (d.state !== 'Idle') { if (msg) msg.textContent = `The machine must be Idle to lift Z (it is ${d.state}).`; return false; }
+  if (((d.homed || 0) & 7) !== 7) { if (msg) msg.textContent = 'Home the machine first - a lift needs machine coordinates.'; return false; }
 
-  if (d.state !== 'Idle') {
-    if (msg) msg.textContent = `The machine must be Idle to lift Z (it is ${d.state}).`;
-    return false;
+  WIZ.lifted[key] = true;
+  WIZ.probed = false;                       // a new bit needs a new zero
+  const z = typeof d.home_z === 'number' ? d.home_z : -2;
+  if (msg) msg.textContent = 'Lifting Z to home (room to reach the collet)...';
+  // One machine-coordinate move to the homed Z: 5 mm only clears the work, it does not give
+  // room to reach the collet, and a relative G91 lift jams the axis at the top of travel.
+  const r = await cmdLine('G90 G53 G0 Z' + z.toFixed(3) + ' F300');
+  if (!r || !r.ok) { WIZ.lifted[key] = false; if (msg) msg.textContent = 'Lift refused - raise Z by hand before touching the bit.'; return false; }
+  if (msg) msg.textContent = 'Z is at home. Fit the bit and clip the probe lead to it.';
+  return true;
+}
+
+// Which tool does the file on this page ask for? Read from the file, not from the controller:
+// there is no tool table (N_TOOLS = 0), so the G-code is the only source of truth.
+async function pageToolNo () {
+  const key = wizKey();
+  const file = key === 'drills' ? 'drills.nc'
+             : key === 'profile' ? 'profile.nc'
+             : key === 'run_bottom' ? 'bottom.nc' : 'top.nc';
+  if (!WIZ.project) return null;
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent('/' + WIZ.project + '/' + file));
+    const m = (await r.text()).match(/^[ \t]*T(\d+)[ \t\r]*$/m);
+    return m ? parseInt(m[1], 10) : null;
+  } catch (e) { return null; }
+}
+
+// How many tool changes does a file contain? One per file is the rule the wizard runs on.
+async function fileToolChanges (path) {
+  try {
+    const r = await fetch('/api/file?path=' + encodeURIComponent(path));
+    return ((await r.text()).match(/^[ \t]*M0?6[ \t\r]*$/gim) || []).length;
+  } catch (e) { return 0; }
+}
+
+// Everything that must be true before a phase page may start: room to reach the collet, and a
+// feed override that is not a leftover from the last job. The lift is upward only, and it clears
+// the "probed" latch because the bit is about to change.
+async function phasePrepare () {
+  try { await rt('90'); } catch (e) {}
+  const d = await livePoll().catch(() => null);
+  if (!d || d.state !== 'Idle' || ((d.homed || 0) & 7) !== 7) return;
+  const z = typeof d.home_z === 'number' ? d.home_z : -2;
+  await cmdLine('G90 G53 G0 Z' + z.toFixed(3) + ' F300');
+  if (WIZ.probed) {                     // repaint so Start shows the gate, and only once
+    WIZ.probed = false;
+    wizRender();
   }
-  if (((d.homed || 0) & 7) !== 7) {
-    if (msg) msg.textContent = 'Home the machine first - a lift needs machine coordinates.';
-    return false;
-  }
-
-  const mz = typeof d.mz === 'number' ? d.mz : null;
-  const top = typeof d.home_z === 'number' ? d.home_z : null;
-  if (mz === null) { if (msg) msg.textContent = 'The controller did not report machine Z.'; return false; }
-
-  const target = top === null ? mz + 5.0 : Math.min(mz + 5.0, top);
-  const room = target - mz;
-
-  if (room < 0.05) {
-    if (msg) msg.textContent = `Z is already at the top (machine Z ${mz.toFixed(2)}, top ${top === null ? '?' : top.toFixed(2)}) - nothing to lift.`;
-    return true;
-  }
-
-  WIZ.lifted[key] = true;                       // a move is being attempted
-  if (msg) msg.textContent = `Lifting Z ${room.toFixed(1)} mm (machine Z ${mz.toFixed(2)} -> ${target.toFixed(2)})...`;
-
-  const ok = await wizCmd(`G90 G53 G0 Z${target.toFixed(3)} F300`);
-
-  // A refused lift must stay retryable.
-  if (!ok) WIZ.lifted[key] = false;
-  if (msg) msg.textContent = ok
-    ? 'Z lifted. Fit the bit, then press Continue.'
-    : 'Lift refused - raise Z by hand before touching the bit.';
-  return !!ok;
 }
 
 // Read-only on this page by design: where M6 parks is machine configuration and now lives
@@ -3861,7 +4162,7 @@ let WIZ_SIGNALLED = false;
 function wizSignal () {
   if (WIZ_SIGNALLED || !(S.end_line || 0) || S.last_error) return;
   WIZ_SIGNALLED = true;
-  cmdLine('M300 S1046 P200').then(() => cmdLine('M300 S1568 P260')).catch(() => {});
+  runSeq('tune').catch(() => {});        // two M300 notes, played by the firmware
 }
 
 function wizHome () { cmdLine('$H'); wizRender(); }
@@ -3881,7 +4182,12 @@ async function wizZero (axis, lift) {
     if (axis === 'xy') await wcsSave({x:+S.mx.toFixed(3), y:+S.my.toFixed(3), project:WIZ.project});
     else await wcsSave({z:+S.mz.toFixed(3), project:WIZ.project});
   }
-  if (lift) { WIZ.wosZ = S.mz; await wizLiftZ(PCB_RETRACT_MM); }
+  if (lift) {
+    // The machine Z at the zero, read now: this is the reference every later clearance uses.
+    const p = await livePoll().catch(() => null);
+    WIZ.wosZ = p && typeof p.mz === 'number' ? p.mz : S.mz;
+    await ensureClear('zero retract');
+  }
   if (msg) msg.textContent = axis === 'xy' ? 'X0 Y0 set at this corner.' : 'Z0 set at the surface.';
   wizRender();
   return true;
@@ -4002,6 +4308,82 @@ function motorsHTML () {
       <input type="checkbox" class="axchk" data-ax="${i}" ${axisOn(i) ? 'checked' : ''}> ${'XYZA'[i]}</label>`).join('');
 }
 
+// ---- logging settings ----------------------------------------------------
+// The Logging card on the Settings page (docs/DESIGN_LOGGER.md §3): rows = module
+// names, columns = enable + level, drops and ring usage in the header, and one
+// button that writes /hm/bundle.json on the controller and copies it. The page owns
+// no diagnostics logic - /api/log?cfg=1 is the same table the firmware gate reads, and
+// a POST answers with the row's new state, so the row can repaint from the reply.
+let LOGCFG = null;
+
+async function logLoad () {
+  try { LOGCFG = await api('/api/log?cfg=1'); } catch (e) { LOGCFG = null; }
+  logPaint();
+}
+
+function logPaint () {
+  const box = document.getElementById('logrows');
+  const st = document.getElementById('logstat');
+  if (!box) return;
+  if (!LOGCFG || !LOGCFG.cfg || !LOGCFG.cfg.length) {
+    box.innerHTML = '<span class="muted">logger not reachable</span>';
+    return;
+  }
+  const cap = LOGCFG.size || 128;
+  if (st) st.textContent = (LOGCFG.drops || 0) + ' dropped, ' + (LOGCFG.lines || 0) + ' of ' + cap;
+  const usedEls = document.getElementById('logcap');
+  if (usedEls) usedEls.textContent = String(cap);
+  box.innerHTML = LOGCFG.cfg.map((m, i) =>
+    `<div class="row" style="align-items:center;gap:8px;padding:3px 0" id="logrow-${m.id}">
+      <label style="flex:1"><input type="checkbox" class="lgen" data-id="${m.id}" ${m.on ? 'checked' : ''}> ${m.name}</label>
+      <select class="lglvl" data-id="${m.id}" style="max-width:90px">
+        ${[1,2,3,4].map(l => `<option value="${l}" ${m.lv === l ? 'selected' : ''}>${['err','warn','info','debug'][l-1]}</option>`).join('')}
+      </select>
+      <span class="muted">${m.on ? m.lvl : 'off'}</span>
+    </div>`).join('');
+  box.querySelectorAll('.lgen').forEach(el => el.onchange = logSave);
+  box.querySelectorAll('.lglvl').forEach(el => el.onchange = logSave);
+}
+
+async function logSave (ev) {
+  const id = ev.target.dataset.id;
+  const row = document.getElementById('logrow-' + id);
+  const on = row.querySelector('.lgen').checked ? 1 : 0;
+  const lvl = Number(row.querySelector('.lglvl').value);
+  try {
+    const r = await api('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ id, on, lvl }) });
+    if (r && r.ok && LOGCFG) {
+      const m = LOGCFG.cfg.find(x => x.id === id);
+      if (m) { m.on = on; m.lv = lvl; m.lvl = ['err','warn','info','debug'][lvl-1]; }
+    }
+  } catch (e) {}
+  logPaint();
+}
+
+async function logBundle () {
+  const btn = document.getElementById('logbundle');
+  try {
+    const r = await api('/api/log/bundle', { method: 'POST' });
+    if (!r || !r.ok || !r.path) { dialogAlert('The controller could not write the bundle (no card or flash space?).', 'Debug bundle'); return; }
+    const f = await fetch('/api/file?path=' + encodeURIComponent(r.path) + '&_=' + Date.now());
+    const txt = await f.text();
+    let done = false;
+    try { await navigator.clipboard.writeText(txt); done = true; } catch (e) {}
+    if (!done) {
+      const ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { done = document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+    }
+    if (btn) btn.textContent = done ? 'Copied (' + txt.length + ' B)' : 'Bundle at ' + r.path;
+    if (btn) setTimeout(() => { btn.textContent = 'Copy debug bundle'; }, 4000);
+    if (!done) dialogAlert('Copy failed; the file is at ' + r.path + ' on the controller.', 'Debug bundle');
+  } catch (e) {
+    dialogAlert('The bundle request did not answer.', 'Debug bundle');
+  }
+}
+
 // ---- tool change settings --------------------------------------------------
 // One place for the M6 behaviour: the mode, where it parks, and what it does afterwards.
 // The Change-bit page used to carry this, which put a configuration button in the middle of
@@ -4097,7 +4479,7 @@ async function tcGoPark () {
 async function motorsSave (scope) {
   let mask = 0;
   document.querySelectorAll(scope + ' .axchk').forEach(c => { if (c.checked) mask |= 1 << (+c.dataset.ax); });
-  if (!mask) { alert('Select at least one axis.'); return false; }
+  if (!mask) { await dialogAlert('Select at least one axis - a machine with none cannot home or move.', 'Motors'); return false; }
   const ok = await axesSave(mask);        // returns true/false: the wizard checks it
   if (ok) motorsPaint();
   return ok;
@@ -4172,9 +4554,29 @@ function parseRoute () {
   return { name: name, from: params.get('from') || '' };
 }
 
+// Pages that the IA names but the firmware does not have yet. Opening one must say so:
+// falling back to the main page silently looks like a broken tile (the Wizards page used to
+// have two of those - "Flatten" and "Simple job" both landed on Home).
+const NOT_BUILT = {
+  'wizard-flat': ['Flatten wizard',
+    'There is no separate flatten wizard yet: flattening is a step inside the PCB job ' +
+    '(and the routine itself is still to be built - the step offers Skip for now).'],
+  'wizard-simple': ['Simple job',
+    'The simple job wizard (stream a file with no project) is not built yet. ' +
+    'The PCB wizard runs a file from the card today.'],
+};
+
 function showPage(name, from) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('on'));
-  const el = $('#p-' + name) || $('#p-main');
+  let el = $('#p-' + name);
+  if (!el) {
+    el = $('#p-main');
+    const nb = NOT_BUILT[name];
+    if (nb) {
+      setTimeout(() => dialogAlert(nb[1], nb[0]), 60);
+      name = 'main';
+    }
+  }
   el.classList.add('on');
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.p === name || ((name.startsWith('wizard-') || name === 'heightmap') && a.dataset.p === 'wizards')));
   if (name === 'files') {
@@ -4199,6 +4601,7 @@ function showPage(name, from) {
   if (name === 'wizard-pcb') wizOpen();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
   if (name === 'settings-machine') { mountMachineCards(); machineLoad(); tcLoad(); }
+  if (name === 'settings') { logLoad(); }
   if (name === 'motors') { const box = document.querySelector('#p-motors .motorsbox'); if (box) box.innerHTML = motorsHTML(); axesPaint(); }
   const mb = document.querySelector('#p-settings-machine .motorsbox');
   if (mb && !mb.childElementCount) mb.innerHTML = motorsHTML();
@@ -4262,6 +4665,7 @@ function applyMachineState (r) {
   if (typeof r.fr === 'number') S.fr = r.fr;              // live feed override, percent
   if (typeof r.rr === 'number') S.rr = r.rr;              // live rapid override, percent
   if (typeof r.uptime === 'number') S.up = r.uptime;      // controller uptime (ms)
+  adoptClearance(r);                                      // the clearance is the controller's
   if (typeof r.tc_flags === 'number') S.tc_flags = r.tc_flags;
   if (typeof r.tc_mode === 'number') S.tc_mode = r.tc_mode;
   if (typeof r.home_z === 'number') S.home_z = r.home_z;   // where Z homes: a lift must never pass it
@@ -4281,7 +4685,7 @@ function hmPaintVisible () {
 }
 
 function render() {
-  haltFabSync();
+  workSync();                   // the halt dialog follows the machine, on every page
   hmPaintVisible();
   syncUiToState();              // whatever the controller is waiting for
   jobUpdate();                  // progress card, when one is on screen
@@ -4299,9 +4703,9 @@ function render() {
   const pn = $('#pn');
   if (pins.length) { pn.style.display = ''; pn.textContent = pins.join(' · '); pn.className = 'pill warn'; }
   else pn.style.display = 'none';
-  $('#jobline').textContent = S.spindle ? 'spindle on' : 'no job running';
-  const halt = document.getElementById('wizhalt');
-  if (halt) halt.style.visibility = (S.state && S.state !== 'Idle') ? '' : 'hidden';
+  $('#jobline').textContent = S.job && S.job.state && S.job.state !== 'idle'
+    ? (S.job.state + (S.job.file ? ' · ' + S.job.file : ''))
+    : (S.spindle ? 'spindle on' : 'no job running');
 
   ['x','y','z','a'].forEach((ax, i) => {
     const el = $('#lim' + ax);
@@ -4369,6 +4773,12 @@ function render() {
   }
   const jb = $('#jobbarpage');
   if (jb) jb.style.width = Math.max(0, Math.min(100, (jst === 'running' || jst === 'paused') ? (j.percent || 0) : 0)) + '%';
+  // The Job page controls follow the controller exactly like the Run card does, so the two
+  // pages cannot disagree about what is possible.
+  const jpp = $('#jobpagepause'), jpr = $('#jobpageresume'), jps = $('#jobpagestop');
+  if (jpp) jpp.disabled = jst !== 'running';
+  if (jpr) jpr.disabled = jst !== 'paused';
+  if (jps) jps.disabled = !(jst === 'running' || jst === 'paused');
 
   updateAlarm();
   document.querySelectorAll('[data-need-idle]').forEach(b => b.disabled = S.state !== 'Idle');
@@ -4382,7 +4792,7 @@ async function poll() {
     const onConsole = (parseRoute().name === 'console');
     const r = await api('/api/poll' + (onConsole ? '?console=1' : ''));
     if (r) {
-      S = r; render();
+      S = r; adoptClearance(r); render();
       if (r.out) {
         TERM += r.out;
         if (TERM.length > 20000) TERM = TERM.slice(-16000);
@@ -4513,7 +4923,8 @@ async function clearLimits () {
 
 async function unlockAlarm () {
   const r = await cmdLine('$X');
-  if (!r || !r.ok) alert('Unlock was rejected — is the controller idle?');
+  if (!r || !r.ok) await dialogAlert('Unlock ($X) was rejected - the controller must be idle, and the alarm ' +
+                                     'cause has to be cleared first.', 'Unlock');
   setTimeout(() => poll(), 300);
 }
 function jog(axis, dir) { api(`/api/jog?axis=${axis}&d=${dir*stepVal('xystep')}&feed=${feedVal('xyfeed',800)}`); }
@@ -4547,7 +4958,7 @@ async function sdMount() {
   const mountBtn = [...document.querySelectorAll('#p-files button')].find(b => b.textContent.includes('Mount SD'));
   setBusy(mountBtn, true, 'Mounting…');
   await api('/api/sd/mount', {method:'POST'});
-  setTimeout(() => { setBusy(mountBtn, false); filesLoad(); }, 1200);
+  setTimeout(() => { setBusy(mountBtn, false); filesLoad(); wcsLoad(); }, 1200);
 }
 
 let FILES_CHECKED = [];        // files ticked in the Files page viewer
@@ -4650,7 +5061,7 @@ async function filesDeleteSelected () {
              : FILES_SELECTED.length + ' items';
   const inside = FILES_SELECTED.length === 1 && !/\.\w+$/.test(FILES_SELECTED[0])
     ? '\n\nEverything inside it will be deleted as well.' : '';
-  if (!confirm('Delete ' + what + '?' + inside)) return;
+  if (!(await dialogConfirm('Delete ' + what + '?' + inside, 'Delete', 'Delete', true))) return;
 
   const btn = document.getElementById('ftrash');
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
@@ -4659,7 +5070,7 @@ async function filesDeleteSelected () {
     await deleteTree(path, failed);
   FILES_SELECTED.length = 0;
   if (btn) btn.textContent = '🗑';
-  if (failed.length) alert('Could not delete:\n' + failed.join('\n'));
+  if (failed.length) await dialogAlert('Could not delete:\n' + failed.join('\n'), 'Delete');
   filesLoad();
 }
 
@@ -4783,63 +5194,99 @@ function color(t) {
   return `rgb(${a[0]+(b[0]-a[0])*f|0},${a[1]+(b[1]-a[1])*f|0},${a[2]+(b[2]-a[2])*f|0})`;
 }
 
-// The controller publishes the grid point by point while the probe walks it: a cell
-// that has not been probed yet arrives as null. Draw the points that are there and
-// leave the rest pending - painting only a finished map is what kept the matrix
-// frozen at "probing" until someone pressed Refresh.
-function hmCells (hm) {
-  const n = hm.n, out = [];
-  for (let k = 0; k < n * n; k++) {
-    const v = (hm.z || [])[k];
-    out.push(typeof v === 'number' && isFinite(v) ? v : null);
-  }
-  return out;
+// The plugin stores the grid as [ix][iy] and the probe walks it ix (X) slowest, iy (Y)
+// fastest, so the JSON array is z[ix * n + iy]. Reading the array in order and laying it
+// out row-major therefore draws the bed TRANSPOSED (and with the operator's near side at
+// the far side), which is what made the matrix look upside down.
+//
+// Draw it the way the machine is oriented - the same axes the jog pad uses:
+//   column = X, left to right (x0 .. x0+dx*(n-1));
+//   row    = Y, bottom to top, so the top row is the FAR side (+Y, away from you).
+function hmAt (hm, ix, iy) {
+  if (!hm || !hm.z || !hm.n) return null;
+  const v = hm.z[ix * hm.n + iy];
+  return typeof v === 'number' && isFinite(v) ? v : null;
 }
 
 function hmRender() {
   const st = $('#hmstate'), grid = $('#hmmatrix'), c = $('#hm3d');
   const ctx = c && c.getContext('2d');
-  if (ctx) ctx.clearRect(0, 0, c.width, c.height);
   if (!HM || !HM.n || !HM.z) {
     if (st) st.textContent = (HM && HM.state) || 'no map';
-    if (grid) grid.innerHTML = '';
+    if (grid) { grid.innerHTML = ''; grid.removeAttribute('data-n'); }
+    if (ctx) ctx.clearRect(0, 0, c.width, c.height);
     return;
   }
-  const n = HM.n, z = hmCells(HM), total = n * n;
-  const known = z.filter(v => v !== null);
-  const mn = known.length ? Math.min.apply(null, known) : 0;
-  const mx = known.length ? Math.max.apply(null, known) : 0;
+  const n = HM.n, total = n * n;
+  const zs = HM.z.filter(v => typeof v === 'number' && isFinite(v));
+  const known = zs.length;
+  const mn = known ? Math.min.apply(null, zs) : 0;
+  const mx = known ? Math.max.apply(null, zs) : 0;
   const span = (mx - mn) || 1;
-  if (st) st.textContent = `${HM.state} · ${known.length}/${total} points`
-    + (known.length > 1 ? ` · delta ${(mx - mn).toFixed(3)} mm` : '');
 
+  if (st) st.textContent = `${HM.state} · ${known}/${total} points`
+    + (known > 1 ? ` · delta ${(mx - mn).toFixed(3)} mm` : '');
+
+  // The grid is rebuilt only when its size changes. While the probe walks, cells are
+  // updated in place: clearing the container on every poll is what made the matrix blink
+  // and reflow under the operator's eyes.
   if (grid) {
-    grid.style.gridTemplateColumns = `repeat(${n},1fr)`;
-    grid.innerHTML = '';
-    for (let k = 0; k < total; k++) {
-      const v = z[k], d = document.createElement('div');
-      if (v === null) {
-        d.style.background = 'rgba(139,152,165,0.12)';       // not measured yet
-        d.style.color = 'var(--dim)';
-        d.textContent = '·';
-      } else {
-        d.style.background = color((v - mn) / span);
-        d.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
+    if (grid.dataset.n !== String(n)) {
+      grid.dataset.n = String(n);
+      grid.style.gridTemplateColumns = `repeat(${n},1fr)`;
+      grid.innerHTML = '';
+      for (let r = 0; r < n; r++)
+        for (let col = 0; col < n; col++) {
+          grid.appendChild(document.createElement('div'));
+        }
+    }
+    for (let r = 0; r < n; r++) {              // r = 0 is the far side (iy = n-1)
+      const iy = n - 1 - r;
+      for (let ix = 0; ix < n; ix++) {
+        const cell = grid.children[r * n + ix];
+        if (!cell) continue;
+        const v = hmAt(HM, ix, iy);
+        const key = v === null ? 'x' : v.toFixed(3);
+        if (cell.dataset.v === key) continue;   // unchanged: leave the DOM alone
+        cell.dataset.v = key;
+        if (v === null) {
+          cell.style.background = 'rgba(139,152,165,0.12)';   // not measured yet
+          cell.style.color = 'var(--dim)';
+          cell.textContent = '·';
+        } else {
+          cell.style.background = color((v - mn) / span);
+          cell.style.color = '#e8eef5';
+          cell.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
+        }
       }
-      grid.appendChild(d);
     }
   }
 
   if (!ctx) return;
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  // Oblique view of the bed, seen from the operator's side: +X to the right, +Y away
+  // (up and slightly right), the far row at the top - the same orientation as the
+  // matrix above. The cell size follows the canvas and the grid, so a 5x5 map and a 9x9
+  // map both fill the card; the height scale is deliberately exaggerated (a PCB deviates
+  // by tenths of a millimetre) and the caption says so.
+  const stepX = 0.78, stepY = 0.40, stepYx = 0.33;
+  const size = Math.min(90, (c.width * 0.86) / (Math.max(1, n - 1) * (stepX + stepYx)));
+  const sz = 300, mid = (n - 1) / 2, ox = c.width / 2, oy = c.height * 0.50;
+  const proj = (ix, iy, v) => {
+    const u = ix - mid, w = iy - mid;
+    return [ox + u * size * stepX + w * size * stepYx,
+            oy - w * size * stepY - v * sz];
+  };
+
   // Only quads whose four corners are probed: a partial surface must not be closed
-  // up into triangles that the machine has not measured.
-  const S = 26, ox = c.width / 2, oy = c.height * 0.72, sz = 220;
-  const proj = (x, y, v) => [ox + (x - (n - 1) / 2) * S - (y - (n - 1) / 2) * S * 0.55,
-                             oy + ((x - (n - 1) / 2) * S * 0.32 + (y - (n - 1) / 2) * S * 0.52) - v * sz];
-  for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
-    const v0 = z[i * n + j], v1 = z[i * n + j + 1], v2 = z[(i + 1) * n + j + 1], v3 = z[(i + 1) * n + j];
+  // up into triangles that the machine has not measured. Far rows first, so a spike
+  // never gets painted over by the row in front of it (painter's algorithm).
+  for (let iy = n - 2; iy >= 0; iy--) for (let ix = 0; ix < n - 1; ix++) {
+    const v0 = hmAt(HM, ix, iy), v1 = hmAt(HM, ix + 1, iy),
+          v2 = hmAt(HM, ix + 1, iy + 1), v3 = hmAt(HM, ix, iy + 1);
     if (v0 === null || v1 === null || v2 === null || v3 === null) continue;
-    const pts = [proj(i, j, v0), proj(i, j + 1, v1), proj(i + 1, j + 1, v2), proj(i + 1, j, v3)];
+    const pts = [proj(ix, iy, v0), proj(ix + 1, iy, v1), proj(ix + 1, iy + 1, v2), proj(ix, iy + 1, v3)];
     ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
     for (let k = 1; k < 4; k++) ctx.lineTo(pts[k][0], pts[k][1]);
     ctx.closePath();
@@ -4847,6 +5294,20 @@ function hmRender() {
     ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;
     ctx.strokeStyle = '#0b1016'; ctx.lineWidth = 1; ctx.stroke();
   }
+
+  // Axis hints, so "which way is away from me" is answered on the picture itself.
+  const good = (v, fallback) => (v === null ? fallback : v);
+  const o0 = proj(0, 0, good(hmAt(HM, 0, 0), mn));
+  const oX = proj(n - 1, 0, good(hmAt(HM, n - 1, 0), mn));
+  const oY = proj(0, n - 1, good(hmAt(HM, 0, n - 1), mn));
+  ctx.font = '10px system-ui,sans-serif'; ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(79,156,249,.9)'; ctx.fillStyle = 'rgba(79,156,249,.95)';
+  ctx.beginPath(); ctx.moveTo(o0[0], o0[1]); ctx.lineTo(oX[0], oX[1]); ctx.stroke();
+  ctx.fillText('+X', oX[0] + 4, oX[1] + 3);
+  ctx.beginPath(); ctx.moveTo(o0[0], o0[1]); ctx.lineTo(oY[0], oY[1]); ctx.stroke();
+  ctx.fillText('+Y (away)', oY[0] + 4, oY[1] - 2);
+  ctx.fillStyle = 'rgba(139,152,165,.9)';
+  ctx.fillText('X0 Y0', o0[0] - 12, o0[1] + 12);
 }
 
 // ---- live matrix while probing -------------------------------------------
@@ -4867,6 +5328,7 @@ function hmWatch (on, mine) {
 
 async function hmTick () {
   try { HM = await api('/api/heightmap'); } catch (e) { return; }
+  hmNoteState(HM);
   hmRender();
   const s = HM.state, age = Date.now() - HM_WATCH_T0, mine = HM_WATCH_MINE, saw = HM_WATCH_SAW;
   if (s === 'probing') HM_WATCH_SAW = true;
@@ -4875,40 +5337,83 @@ async function hmTick () {
   hmWatch(false);
   setBusy($('#hmprobe'), false);
   if (!mine) return;                                // opened the page mid-probe: just watched
-  if (s === 'invalid' || (s === 'empty' && saw))
-    alert('Probing stopped before the grid was complete - the map is not usable. The console shows why (HM: ...); probe the surface again.');
+  if (s === 'invalid' || (s === 'empty' && saw)) {
+    // keep what was measured: resume continues at the first missing point
+    const act = await dialogChoose({
+      title: 'Heightmap stopped',
+      body: 'Probing stopped before the grid was complete, so no compensation is applied from this map.\n\n' +
+            'The points already measured are kept. **Resume** continues from the first missing point - the head ' +
+            'goes back to the clearance and probes on, using the centre as the reference as before.\n\n' +
+            'Resuming is only safe if Z was NOT zeroed, the bit was NOT changed and the board did not move since ' +
+            'the run stopped; otherwise the stored points belong to a different setup and the map would be a ' +
+            'mix of two measurements. Probe again from the centre instead.',
+      options: [ { label: 'Cancel', value: null },
+                 { label: 'Resume the grid', value: 'resume', primary: true } ]
+    });
+    if (act === 'resume') {
+      const r2 = await api('/api/heightmap?action=probe&resume=1', { method: 'POST' });
+      if (r2 && r2.ok) { setBusy($('#hmprobe'), true, 'Resuming…'); hmWatch(true, true); }
+    }
+  }
   else if (s === 'empty')
-    alert('Probing did not start - the controller refused it. The console shows why (HM: ...).');
+    await dialogAlert('Probing did not start - the controller refused it. The console shows why (HM: ...).',
+                      'Heightmap');
+}
+
+// A ready map can disappear without the operator touching this page: the firmware clears it
+// when the work zero changes (`hm_on_wco_changed`), which is what a probe's `G10 L20` or a
+// Zero Z does. That used to look like "the map showed for a second and then it was gone", so
+// the transition is reported. Clears this page asked for are not reported.
+let HM_SEEN_STATE = '', HM_CLEAR_EXPECTED = 0;
+
+function hmNoteState (hm) {
+  if (!hm) return;
+  const st = hm.state || '';
+  if (HM_SEEN_STATE === 'ready' && st === 'empty') {
+    if (HM_CLEAR_EXPECTED > 0) HM_CLEAR_EXPECTED--;
+    else dialogAlert('The controller dropped the surface map: the work zero changed.\n\n' +
+                     'The firmware invalidates a map whenever the Z reference moves - a probe sets it with ' +
+                     'G10 L20, "Zero Z" sets it, and a flip clears it. Zero Z first, then probe or load the map, ' +
+                     'and the compensation will be measured against the right plane.', 'Heightmap');
+  }
+  HM_SEEN_STATE = st;
 }
 
 async function hmLoad () {
   try { HM = await api('/api/heightmap'); hmRender(); } catch (e) { return; }
+  hmNoteState(HM);
   if (HM.state === 'probing') hmWatch(true);        // the page was opened mid-probe: follow it
 }
 async function hmAction (a) {
   if (a === 'probe') {
     const btn = $('#hmprobe');
+    // Same guard as every other motion button: the controller refuses a probe unless it is
+    // idle, and saying that on the page beats a dialog after the fact.
+    if (S.state !== 'Idle') {
+      await dialogAlert('The machine must be idle to probe (it is ' + (S.state || 'unknown') + ').', 'Heightmap');
+      return;
+    }
     const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
     let query = '/api/heightmap?action=probe';
     if (box) {
-      // Move to the centre of the copper area ourselves - no need to ask the
-      // operator to jog there. Z is already 5 mm up from the probe step; only
-      // lift if it is lower.
-      if (S.z < 2) {
-        if (!(await wcsRun('G90 G0 Z5 F300'))) { alert('Could not raise Z safely.'); return; }
-      }
-      if (!(await wcsRun(`G90 G0 X${box.cx.toFixed(3)} Y${box.cy.toFixed(3)} F800`))) {
-        alert('Could not move to the centre of the design.');
+      // Clearance only; M102 goes to the grid origin itself.
+      if (!(await ensureClear('heightmap page'))) {
+        await dialogAlert('Could not raise Z safely - nothing was probed.', 'Heightmap');
         return;
       }
-      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}&size=${box.size.toFixed(1)}`;
+      query += `&x=${box.cx.toFixed(3)}&y=${box.cy.toFixed(3)}` +
+               `&sx=${box.sizex.toFixed(2)}&sy=${box.sizey.toFixed(2)}`;
     }
     const r = await api(query, {method:'POST'});
-    if (!r.ok) { alert('Cannot start probing: ' + (r.msg || 'machine not idle?')); return; }
+    if (!r.ok) {
+      await dialogAlert('Cannot start probing: ' + (r.msg || 'machine not idle?'), 'Heightmap');
+      return;
+    }
     setBusy(btn, true, 'Probing…');
     hmWatch(true, true);              // live: the matrix fills in as the probe walks it
     return;
   }
+  if (a === 'clear') HM_CLEAR_EXPECTED++;          // our own clear: do not report it as a surprise
   await api('/api/heightmap?action=' + a, {method:'POST'});
   setTimeout(hmLoad, 500);
 }
@@ -5063,9 +5568,11 @@ async function fwInfo() {
 }
 
 async function fwRollback() {
-  if (!confirm('Roll back to the previous firmware slot?')) return;
+  if (!(await dialogConfirm('Roll back to the previous firmware slot?\n\nThe controller reboots into the ' +
+                            'other slot. Nothing moves, but a job cannot be running.',
+                            'Firmware rollback', 'Roll back'))) return;
   const r = await api('/api/fw/rollback', {method:'POST'});
-  alert(JSON.stringify(r));
+  await dialogAlert('Rollback answered: ' + JSON.stringify(r, null, 2), 'Firmware rollback');
 }
 
 async function fwUpload() {
@@ -5075,7 +5582,8 @@ async function fwUpload() {
   setBusy(btn, true, 'Uploading…');
   const r = await fetch('/api/fw', {method:'POST', body:f, headers:{'X-OTA-Password': pw}}).then(r => r.text()).catch(e => 'error: ' + e);
   setBusy(btn, false);
-  alert(r);
+  await dialogAlert('Upload answered: ' + r + '\n\nThe controller reboots when the image is accepted ' +
+                    'and the page reconnects by itself.', 'Firmware upload');
 }
 
 { const r = parseRoute(); CURRENT_ROUTE = routeKey(r.name, r.from); showPage(r.name, r.from); }
@@ -5088,6 +5596,12 @@ bindJogTemplate('mv');
 setTimeout(wcsLoad, 5000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
 </script>
+
+<!-- Dialogs live at body level: inside a .page they are children of a display:none element
+     whenever that page is not the current one, and the whole overlay disappears with it. -->
+
+<!-- Tool change (TODO section 2): state-driven, opens by itself while the controller waits
+     in "Tool change", so a reload or a second tablet re-arms it. -->
 <div class="modal" id="toolmodal">
    <div class="sheet"><h4 id="tooltitle">Tool change</h4>
     <div id="toolbody"></div>
@@ -5095,13 +5609,37 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
       <button class="p" id="toolok" onclick="toolChangeAck()">OK - bit is fitted</button>
       <button class="d" onclick="toolChangeCancel()">Cancel</button></div>
     <div class="small muted" id="toolmsg" style="margin-top:8px"></div></div>
-</div><!-- #toolmodal: it was never closed, which put the halt control and the busy dialog
-           inside a hidden modal - they could not render, on any page -->
+</div>
 
-<div id="haltfab" style="display:none">
-  <button class="d" onclick="haltNow()" title="Stop now (soft reset)">■ HALT</button></div>
+<div class="modal" id="helpmodal" onclick="if(event.target===this)closeHelp()">
+   <div class="sheet"><h4 id="helptitle"></h4><div id="helpbody"></div>
+    <button class="close" onclick="closeHelp()">Close</button></div></div>
 
-<div id="busyoverlay">
-  <div class="busybox"><span class="spin big"></span><span id="busylbl">Working...</span>
-    <button class="d" style="margin-left:14px" onclick="haltNow()">■ HALT</button></div></div>
+<!-- The one halt control. It is a dialog, so it says what is running and it is the same on
+     every page; there is no HALT button in the header, the footer or any card. -->
+<div id="joghalt">
+  <button class="d" onclick="haltNow()" title="Stop now: soft reset (0x18)">&#9632; HALT</button></div>
+
+<div id="workdlg">
+  <div class="sheet">
+    <div class="hdr"><span class="spin big"></span><span id="worktitle">Working</span></div>
+    <div class="small" id="workbody"></div>
+    <div class="row">
+      <button class="d" onclick="haltNow()" title="Stop now: soft reset (0x18)">■ HALT</button>
+      <span class="spacer"></span>
+      <button onclick="workHide()" title="Keep it running and go back to the page">Hide</button>
+    </div>
+  </div>
+</div>
+
+<!-- Every message, confirmation and choice in the app goes through this one sheet
+     (dialogAlert / dialogConfirm / dialogChoose). The browser's alert() is never used: it
+     cannot be styled, it stacks behind itself, and it cannot show the machine state. -->
+<div class="modal" id="dlg" onclick="if(event.target===this)dlgAnswer(null)">
+  <div class="sheet">
+    <h4 id="dlgtitle">Notice</h4>
+    <div id="dlgbody"></div>
+    <div class="row" id="dlgbtns" style="margin-top:12px"></div>
+  </div>
+</div>
 </body></html>

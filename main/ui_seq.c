@@ -1,0 +1,107 @@
+/*
+  ui_seq.c - see ui_seq.h. One line per call, built from the live machine state.
+
+  Every sequence here is bounded: it clamps Z to the homed position, it works from work Z0
+  (which IS the probed surface by definition), and it never guesses a height from a file.
+*/
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ui_seq.h"
+
+#include "grbl/driver_opts.h"
+
+#include "lg.h"
+#include "grbl/gcode.h"
+#include "grbl/grbl.h"
+#include "grbl/settings.h"
+#include "grbl/system.h"
+
+static struct {
+    ui_seq_id_t id;
+    unsigned step, total;
+    float p[6];
+    ui_seq_run_t run;        // DONE until a sequence runs: "running" must never be the default
+    bool ok;                 // probe result, latched when the sequence ends
+    char last[48];           // the line the last peek produced, for the §5 row-10 log
+    int last_r;              // 1 line, 0 skip ("no line"); read by the commit log only
+} seq = { .run = UI_SEQ_DONE };
+
+void ui_seq_start (ui_seq_id_t id, const float *params, unsigned n)
+{
+    memset(&seq, 0, sizeof(seq));
+    if(id <= UI_SEQ_NONE || id >= UI_SEQ_COUNT)
+        return;
+    seq.id = id;
+    seq.run = UI_SEQ_RUNNING;
+    seq.ok = false;
+    seq.total = ui_seq_plan_steps(id);
+    for(unsigned i = 0; i < n && i < sizeof(seq.p) / sizeof(seq.p[0]); i++)
+        seq.p[i] = params[i];
+
+    /* Row 11: the start of a sequence, with the parameters it was given. */
+    LG_I(LG_MOD_SEQ, "seq start %s p0=%.2f p1=%.2f p2=%.2f", ui_seq_plan_name(id),
+         (double)seq.p[0], (double)seq.p[1], (double)seq.p[2]);
+}
+
+void ui_seq_cancel (void)
+{
+    seq.ok = false;
+    seq.run = UI_SEQ_DONE;
+    seq.id = UI_SEQ_NONE;
+    seq.step = 0;
+    seq.total = 0;
+}
+bool ui_seq_active (void) { return seq.id != UI_SEQ_NONE; }
+ui_seq_id_t ui_seq_current (void) { return seq.id; }
+ui_seq_run_t ui_seq_run_state (void) { return seq.id == UI_SEQ_NONE ? seq.run : UI_SEQ_RUNNING; }
+bool ui_seq_result_ok (void) { return seq.ok; }
+const char *ui_seq_name (ui_seq_id_t id) { return ui_seq_plan_name(id); }
+unsigned ui_seq_step (void) { return seq.step; }
+unsigned ui_seq_steps (void) { return seq.total; }
+
+int ui_seq_peek (char *line, size_t len)
+{
+    ui_seq_state_t s;
+    char text[48];
+    int r;
+
+    if(seq.id == UI_SEQ_NONE || seq.step >= seq.total)
+        return -1;
+
+    s.mz = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+    s.wco_z = gc_get_offset(Z_AXIS, false);
+    s.home_z = sys.home_position[Z_AXIS];
+    s.z_homed = (sys.homed.mask & bit(Z_AXIS)) != 0;
+    s.fully_homed = (sys.homed.mask & sys.homing.mask) == sys.homing.mask;
+    s.probe_found = sys.flags.probe_succeeded != 0;
+
+    r = ui_seq_plan(seq.id, seq.step, &s, seq.p, text, sizeof(text));
+    if(r > 0)
+        snprintf(line, len, "%s", text);
+
+    seq.last_r = r;                       /* remembered for the commit log (row 10) */
+    snprintf(seq.last, sizeof(seq.last), "%s", text);
+
+    return r;
+}
+
+void ui_seq_commit (void)
+{
+    if(seq.id == UI_SEQ_NONE)
+        return;
+
+    /* Row 10: this step, by name and number, and the line it produced - or "no line"
+       for a step the planner skipped (a conditional retract). */
+    LG_I(LG_MOD_SEQ, "%s step %u/%u: %s", ui_seq_plan_name(seq.id), (unsigned)(seq.step + 1),
+         (unsigned)seq.total, seq.last_r > 0 ? seq.last : "no line");
+
+    if(++seq.step >= seq.total) {
+        seq.ok = seq.id == UI_SEQ_PROBE_Z && sys.flags.probe_succeeded;
+        seq.run = (seq.id == UI_SEQ_PROBE_Z && !seq.ok) ? UI_SEQ_FAILED : UI_SEQ_DONE;
+        seq.id = UI_SEQ_NONE;
+        seq.step = 0;
+    }
+}

@@ -24,31 +24,51 @@ bool hm_interp (uint8_t n, uint8_t stride, float x0, float y0, float dx, float d
     if(!isfinite(x) || !isfinite(y))
         return false;
 
-    // Clamp to the probed area (edge hold): outside the grid the nearest edge
-    // is the best available estimate of the surface.
-    if(x < x0)
-        x = x0;
-    else if(x > x0 + dx * (float)(n - 1))
-        x = x0 + dx * (float)(n - 1);
-
-    if(y < y0)
-        y = y0;
-    else if(y > y0 + dy * (float)(n - 1))
-        y = y0 + dy * (float)(n - 1);
-
     fx = (x - x0) / dx;
     fy = (y - y0) / dy;
 
-    ix = (uint8_t)floorf(fx);
-    iy = (uint8_t)floorf(fy);
+    /* Outside the probed square the surface is EXTRAPOLATED with the outermost cell's
+       own slope, not held at the edge value. Holding the edge is only right for a board
+       that stops tilting where the grid stops; a real board keeps tilting, so every move
+       outside the grid is off by (distance x slope). A clamped edge made a trace that
+       runs past the last probed row dig in at one end and float above the board at the
+       other - the compensation looked applied and the depth still walked away.
 
-    if(ix > n - 2)
-        ix = n - 2;
-    if(iy > n - 2)
-        iy = n - 2;
+       The cell is the nearest one and its fraction is allowed to run outside 0..1, which
+       is a straight-line continuation of that cell. The reach is capped at ONE cell past
+       the outermost probed point: further out the edge slope is no longer evidence, and an
+       unbounded extrapolation would command a Z nobody measured. */
+    if(fx < 0.0f) {
+        ix = 0;
+        dzx = fx;
+    } else if(fx >= (float)(n - 1)) {
+        ix = (uint8_t)(n - 2);
+        dzx = fx - (float)ix;
+    } else {
+        ix = (uint8_t)fx;
+        dzx = fx - (float)ix;
+    }
 
-    dzx = fx - (float)ix;
-    dzy = fy - (float)iy;
+    if(fy < 0.0f) {
+        iy = 0;
+        dzy = fy;
+    } else if(fy >= (float)(n - 1)) {
+        iy = (uint8_t)(n - 2);
+        dzy = fy - (float)iy;
+    } else {
+        iy = (uint8_t)fy;
+        dzy = fy - (float)iy;
+    }
+
+    if(dzx < -1.0f)
+        dzx = -1.0f;
+    else if(dzx > 2.0f)
+        dzx = 2.0f;
+
+    if(dzy < -1.0f)
+        dzy = -1.0f;
+    else if(dzy > 2.0f)
+        dzy = 2.0f;
 
     // stride, not n: the map lives in a fixed [HEIGHTMAP_MAX_GRID][...] array, so an n of 3
     // or 5 with a packed n*n index reads the wrong rows - zeros for everything past the first.

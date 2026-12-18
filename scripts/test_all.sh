@@ -19,4 +19,9 @@ node scripts/test_wizard_flow.mjs > /tmp/walkthrough.log 2>&1 || { tail -20 /tmp
 tail -2 /tmp/walkthrough.log
 
 echo
+echo "== page sweep: every page, every control, UI command -> G-code map =="
+node scripts/test_all_pages.mjs > /tmp/pagesweep.log 2>&1 || { tail -12 /tmp/pagesweep.log; echo "PAGE SWEEP FAILED"; exit 1; }
+tail -2 /tmp/pagesweep.log
+
+echo
 echo "ALL TESTS PASSED"

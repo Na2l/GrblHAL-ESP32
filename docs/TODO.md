@@ -18,11 +18,32 @@ what it says is a bug), no duplicated blocks (the trace code was pasted twice on
 already), no commented-out code left behind, no magic numbers without a named constant
 and a comment. Labels must tell the truth: if it says "Change bit", the bit changes.
 
+**One dialog, never the browser's.** `alert()`, `confirm()` and `prompt()` are banned in
+`main/index.html`: they cannot be styled, they ignore the design, they queue behind each
+other and they cannot show the machine state. Everything goes through the one sheet -
+`dialogAlert(body, title)`, `dialogConfirm(body, title, okLabel)` and
+`dialogChoose({title, body, options})` - and the HALT control lives in the halt dialog,
+not in a page. The walkthrough installs a `page.on('dialog')` trap and fails if the
+browser is ever asked to show one.
+
+**There is ONE clearance and it is a floor, not a raise.** `ensureClear()` keeps the head
+`PCB_RETRACT_MM` (2 mm) above the surface this side was probed on, and does **nothing** when
+it is already there. Two numbers is what made the machine climb: the probe retracted 1 mm
+and the heightmap step then lifted to *its* 5 mm, so every page pressed the head further up
+(and a 5 mm lift before probing is why Probe Z then found no contact - `ALARM:5`).
+The target is a `G53` machine coordinate computed from the machine Z just read and clamped
+to the Z home, never `G90 G0 Z5`: with no work zero (a reset, an unlock, the other side of
+the board) that is an absolute machine move through the top switch. With no probed surface
+and no saved origin there is nothing to measure against, so Z is left alone.
+Nothing moves before a probe - not Z (no "approach" lift) and not X/Y either.
+
 **Review the code you generate before claiming anything.**
 - read the diff you just wrote - every line, as if reviewing someone else's patch;
-- run the host checks (`tests/run_host_tests.sh`) and the UI walkthrough
-  (`scripts/test_wizard_flow.mjs`, 100+ checks) - they exist to be run *before* the
-  firmware is flashed, not after a bug report;
+- run the host checks (`tests/run_host_tests.sh`), the UI walkthrough
+  (`scripts/test_wizard_flow.mjs`, 100+ checks) and the live heightmap check
+  (`scripts/test_heightmap_live.mjs`, offline: the matrix must fill in while the
+  probe is still running) - they exist to be run *before* the firmware is flashed,
+  not after a bug report;
 - grep for the failure modes already seen: identifiers deleted but still referenced
   (`k is not defined`), work/machine frames mixed, values read from a stale parser cache,
   API fields produced but never consumed;
@@ -203,7 +224,7 @@ found and fixed on the way, both of which had driven the head into the Y switch:
       Code landed 2026-11-28 - **not yet seen against a real `M6`**, which needs the park
       position and `$341` set.
 - [x] The wizard's "Change bit" pages exist (top before page 4, bottom after the flip) and
-      **lift Z by themselves** - one relative 5 mm move per visit, then the prompt. Asking
+      **lift Z by themselves** - one clamped 5 mm move per visit, then the prompt. Asking
       the operator to press a "lift" button first is asking them to forget, and a head
       resting on the copper is how bits break. In Alarm the page offers Unlock instead of
       a button that would be refused. Park/`G30` is not automated yet (needs the park
@@ -257,8 +278,14 @@ The controller holds the pause; the browser holds nothing. So the dialog must be
 - [x] also re-arm after a *page* reload for the other blocking states, same rule:
       `Alarm` (banner with Unlock), `Door` (banner with Resume) and `E-Stop` (banner with
       Reset), shown from `syncUiToState()` on load and on every poll, on whatever page
-      is open; `Jog`/`Run` show HALT in the header. Verified in the walkthrough.
-  HALT). One function, `syncUiToState()`, run on load and on every poll.
+      is open. One function, `syncUiToState()`, run on load and on every poll.
+- [x] **HALT is a dialog, not a button** (2026-12-05). There is no HALT in the header,
+      the footer or any card; the one halt control is the `#workdlg` dialog, which opens
+      by itself for Run/Homing and for every blocking operation (Return to WCS, trace,
+      probe) and says what is running. Jog is excluded - it lasts as long as the button is
+      held and a dialog over the jog pad would be in the way. Hide dismisses it until the
+      machine is idle again, and a new operation re-opens it. It never stacks on another
+      dialog (the generic dialog wins, and the halt one comes back when it is answered).
 
 **Acceptance:** send `M6` from the console, reload the page - the dialog appears and OK
 resumes; open a second tab - the dialog is there and one OK resumes; close the tab
@@ -391,6 +418,16 @@ startup task), not a flag flip. Each step is verified before the next:
       the call site (`if(!grbl.mc_line) return Status_Unhandled;` plus one log line -
       `Status_Unhandled` out of `gc_execute_line` carries no status text of its own, so a
       mute stop would look like a hang). Then retest.
+- [ ] **Heightmap resume** (2026-12-06): a grid run that stops keeps its measured points
+      (`heightmap_resume_begin()`, state stays `Invalid`, no `heightmap_reset()`), and
+      `POST /api/heightmap?action=probe&resume=1` continues at `count`. The page asks before
+      resuming and says what makes it unsafe (Z re-zeroed, bit changed, board moved).
+      `heightmap_reset()` is now only for: a new run (`heightmap_begin`), a load, `M104`, a
+      WCO change, or a reboot.
+- [ ] **Probe floor**: each grid point is probed to a FLOOR of 0.2 mm below the centre
+      touch (`HEIGHTMAP_PROBE_DEPTH_MM`), never to a height derived from the start position -
+      deriving it from the start turned the floor into a 2 mm search window, which missed low
+      copper and entered high copper.
 - [ ] **A4. Air cut** with a probed map: `G1 Z-0.1` at a point 0.2 mm above Z0 must
       command `Z-0.3`; an invalid map must refuse.
 
@@ -468,6 +505,14 @@ probe (the controller refuses probes while moving, which is why the probe used t
 skipped silently), polls the map every 800 ms while it walks, and the Run page keeps the
 surface map on screen while the job runs.
 
+**Both map views are drawn in work coordinates** (2026-12-05): column = X (left to right),
+row = Y with the **far side at the top** (+Y runs away from the operator), on the 3D canvas
+and the matrix alike. The plugin stores `[ix][iy]` and the probe walks `ix` slowest
+(`z[ix*n+iy]`), so reading the array row-major drew the bed transposed and upside down -
+the matrix was never wrong about the numbers, only about which corner they belonged to.
+The matrix is also built once per grid size and updated cell by cell afterwards; clearing
+the container on every poll is what made it blink and reflow while the probe walked.
+
 **Implemented 2026-11-28**: `wizPages()` builds that list and drops 9-12 for a
 single-sided project; every page is dispatched, skipped and gated by **key**, so the
 repeated labels cannot confuse it. Jog Z is gone as a page - the jog pad lives inside
@@ -499,7 +544,11 @@ updated to the new order: 104/104.
    it booted into an alarm. Verified 2026-11-28: a flash reboot went `Homing` -> `Idle` with
    `homed:7` with no command sent.
 3. **Go to the backed-up WCS** (the "Return to WCS" tile) and check the DRO reads
-   `X0 Y0` with Z about 5 mm above Z0 before touching anything else.
+   `X0 Y0` with Z about 5 mm above Z0 before touching anything else. The action reads the
+   **live** state (a cached "Alarm" a moment after Unlock used to make it refuse and do
+   nothing), offers **Unlock ($X) and continue** when it really is in alarm, names the step
+   that failed in a dialog instead of failing silently, and its final 5 mm descent is a
+   `G1` - grbl ignores `F` on a `G0`, so the "slow" plunge was a rapid.
 4. Only then probe, jog or run - and never a blind relative Z move near the top of travel
    (that jammed the axis switch twice; the lift is clamped to the published `home_z`).
 
@@ -544,3 +593,7 @@ updated to the new order: 104/104.
   drawing upside down; that is a *view* decision and has nothing to do with page order.
 - The `Start job` button was removed while there was no runner and is back on the Run,
   Drills and Profile pages now that it starts a real job.
+
+---
+
+**Bug fixes in flight:** see [FIXBUG.md](FIXBUG.md) - the heightmap/probe frame bugs, what caused each, and the tests that must exist before the next grid run.

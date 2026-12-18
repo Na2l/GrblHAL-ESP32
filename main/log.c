@@ -31,10 +31,17 @@ static char ring[LOG_RING];
 static volatile size_t head, tail;
 static bool flushing;
 
+/* One spinlock for the push only: the console task, the httpd task and now the diagnostic
+   logger all append here, and two producers interleaving a multi-byte line would splice
+   their text together. The flush task reads head/tail under the same lock. */
+static portMUX_TYPE log_mux = portMUX_INITIALIZER_UNLOCKED;
+
 void log_write (const char *s)
 {
     if(s == NULL)
         return;
+
+    taskENTER_CRITICAL(&log_mux);
 
     while(*s) {
         size_t next = (head + 1) % LOG_RING;
@@ -43,6 +50,8 @@ void log_write (const char *s)
         ring[head] = *s++;
         head = next;
     }
+
+    taskEXIT_CRITICAL(&log_mux);
 }
 
 static void log_header (void)

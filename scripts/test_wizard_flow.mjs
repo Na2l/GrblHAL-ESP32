@@ -27,21 +27,212 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PAGE = fs.readFileSync(path.join(ROOT, 'main', 'index.html'));
 
+// The probe search window as the FIRMWARE defines it (main/ui_seq_plan.h). The mock expands the
+// same sequences, so it must not hand-write the number: one constant, read from the source, is
+// what keeps the walkthrough following the planner instead of a stale copy of it.
+const UI_PROBE_SEARCH_MM = Number((fs.readFileSync(path.join(ROOT, 'main', 'ui_seq_plan.h'), 'utf8')
+  .match(/#define\s+UI_PROBE_SEARCH_MM\s+([0-9.]+)f/) || [])[1]);
+if (!(UI_PROBE_SEARCH_MM > 0)) {
+  console.error('cannot read UI_PROBE_SEARCH_MM from main/ui_seq_plan.h');
+  process.exit(1);
+}
+
 const liveArg = process.argv.indexOf('--live');
 const LIVE = liveArg > 0 ? (process.argv[liveArg + 1] || 'http://192.168.1.66').replace(/\/$/, '') : null;
 
-// A machine that is homed and idle, so every page can be walked without
-// stubbing internals: the UI only reads state from /api/poll.
+// A mock controller that MOVES.
+//
+// A static mock cannot see motion bugs: "lift Z 5 mm and then probe" and "probe from here"
+// produce the same test result when the head never moves, which is how a 5 mm lift survived
+// the suite. This model applies the commands the page sends, converts work<->machine through
+// the work offsets, simulates probe contact (and the ALARM:5 when the travel runs out first),
+// keeps a console ring, and RECORDS INVARIANT VIOLATIONS that the run asserts on at the end.
+//
+// Machine numbers mirror the real board: it homes at the max end, so machine Z is negative
+// downwards (home -80.958, surface -90.958) and work = machine - wco.
 let axesMask = 7;
-const machine = { state: 'Idle', homed: 7, x: 0, y: 0, z: 0, a: 0, mx: -215, my: -120, mz: -90.958,
-                  limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
-                  estop: false, spindle: false, wco_z: 0, uptime: 1, tool: 0, tc_flags: 1, tc_mode: 0 };
+const machine = {
+  state: 'Idle', homed: 7, a: 0,
+  mx: -215, my: -120, mz: -90.958,
+  home_x: -2.001, home_y: -2.0, home_z: -80.958,
+  surface_mz: -90.958,          // where the probe would find copper (null = nothing to touch)
+  limits: 0, limits_seen: 0, alarm: 0, last_alarm: 0, probe: false, door: false,
+  estop: false, spindle: false, uptime: 1, tool: 0, tool_pending: 0, tc_flags: 1, tc_mode: 1,
+  job: { state: 'idle', line: 0, total: 0, percent: 0 }, fr: 100, rr: 100, zc: 0, zcn: 0,
+  clearance_mm: 2,              // the firmware's PCB_CLEARANCE_MM, reported like /api/poll does
+};
+const wco = { x: -215, y: -120, z: -90.958 };
+let absMode = true;
+const cmds = [];                  // every command the page sent, in order
+const violations = [];            // motion invariants the model saw broken
+const noteViolation = what => violations.push(what);
+const consoleRing = [];
+const say = line => { consoleRing.push(line); if (consoleRing.length > 300) consoleRing.shift(); };
+
+// /api/seq - the firmware owns the G-code (main/ui_seq.c). The mock expands the same
+// sequences so the walkthrough keeps asserting the real command stream.
+const seqState = { name: 'idle', step: 0, total: 0, lines: [] };
+// The two probe.z lines that depend on the machine at the time they run (ui_seq_plan.c:85-95).
+const PROBE_Z_GATE = { probeGate: 'g10' };
+const PROBE_Z_RETRACT = { probeGate: 'retract' };
+function clearanceTarget () {
+  let t = wco.z + (machine.clearance_mm || 2);
+  if ((machine.homed & 4) && t > machine.home_z) t = machine.home_z;
+  return t;
+}
+function seqStart (name, q) {
+  const out = [];
+  const f = (k, d) => q.get(k) !== null ? parseFloat(q.get(k)) : d;
+  if (name === 'clearance') {
+    const t = clearanceTarget();
+    if (machine.mz < t - 0.02) out.push(`G90 G53 G0 Z${t.toFixed(3)} F300`);
+  } else if (name === 'probe.z') {
+    /* The firmware builds one line per tick and its steps 2/3 read the machine (ui_seq_plan.c:
+       a miss sends NO G10 and returns the head by the window), so the mock decides those two
+       lines when it runs them, not here. G38.3 with the firmware's window, from one constant. */
+    out.push(`G91 G38.3 Z-${UI_PROBE_SEARCH_MM.toFixed(3)} F${Math.abs(f('feed', 50)).toFixed(0)}`);
+    out.push('G90');
+    out.push(PROBE_Z_GATE);               // step 2: "G10 L20 P1 Z0", only after a touch
+    out.push(PROBE_Z_RETRACT);            // step 3: clearance after a touch, the window after a miss
+    out.push('G90');
+  } else if (name === 'trace') {
+    const x0 = f('x0', 0), y0 = f('y0', 0), x1 = f('x1', 0), y1 = f('y1', 0);
+    for (const pt of [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0], [0, 0]])
+      out.push(`G90 G1 X${pt[0].toFixed(3)} Y${pt[1].toFixed(3)} F1500`);
+  } else if (name === 'bit.lift') {
+    let t = machine.mz + Math.abs(f('mm', 5));
+    if ((machine.homed & 4) && t > machine.home_z) t = machine.home_z;
+    if (t - machine.mz >= 0.05) out.push(`G90 G53 G0 Z${t.toFixed(3)} F300`);
+  } else if (name === 'wcs.return') {
+    out.push((machine.homed & 7) === 7 ? '$HZ' : '$H');
+    out.push(`G90 G53 G0 X${f('x', 0).toFixed(3)} Y${f('y', 0).toFixed(3)}`);
+    out.push('G90 G10 L20 P1 X0 Y0');
+    if (q.get('z') !== null) {
+      out.push(`G90 G10 L20 P1 Z${(machine.mz - f('z', 0)).toFixed(3)}`);
+      out.push('G90 G1 Z5.000 F200');
+    }
+  } else if (name === 'move.center') {
+    out.push(`G90 G0 X${f('x', 0).toFixed(3)} Y${f('y', 0).toFixed(3)} F800`);
+  } else if (name === 'tune') {
+    out.push('M300 S1046 P200');
+    out.push('M300 S1568 P260');
+  } else return null;
+  return out;
+}
+
+const work = () => ({ x: machine.mx - wco.x, y: machine.my - wco.y, z: machine.mz - wco.z });
+const pollState = () => {
+  const w = work();
+  return { ...machine, x: w.x, y: w.y, z: w.z, wco_z: wco.z, wco_x: wco.x, wco_y: wco.y,
+           seq: { name: seqState.name, step: seqState.step, total: seqState.total,
+                  state: seqState.state || 'done', ok: seqState.ok === undefined ? 1 : seqState.ok },
+           probe_ok: machine.probe_ok === undefined ? 1 : machine.probe_ok,
+           out: consoleRing.splice(0, consoleRing.length).join('') };
+};
+
+// A Z move is a *command*, so the invariants are checked on what is asked for, before the
+// position is updated - exactly the thing the real machine would act on.
+function applyZ (mz, why) {
+  if (mz > machine.home_z + 1e-6) {
+    noteViolation(`${why}: Z ${mz.toFixed(3)} is past the Z home ${machine.home_z.toFixed(3)}`);
+    mz = machine.home_z;                      // the switch stops it
+  }
+  if (/G53/.test(why) && machine.surface_mz !== null && mz < machine.surface_mz - 1e-6)
+    noteViolation(`${why}: Z ${mz.toFixed(3)} is below the probed surface ${machine.surface_mz.toFixed(3)}`);
+  machine.mz = mz;
+}
+
+function gc (line) {
+  const l = line.trim();
+  if (!l) return;
+  cmds.push(l);
+  // Only MOTION while the controller is not idle is a bug: the page is allowed to restore
+  // modal state after a failed probe (the real controller answers error:9 for the move).
+  const isMotion = /G38\.[23]|G0\b|G1\b|G53/.test(l);
+  if (isMotion && machine.state !== 'Idle')
+    noteViolation(`"${l}" moves the machine while the controller is ${machine.state}`);
+
+  if (l === '$H') {
+    machine.mx = machine.home_x; machine.my = machine.home_y; machine.mz = machine.home_z;
+    machine.homed = 7; machine.state = 'Idle'; return;
+  }
+  if (l === '$HZ') { machine.mz = machine.home_z; machine.homed |= 4; return; }
+  if (/^G10/.test(l)) {                        // set work coordinate: this is what zeroes Z
+    const z = l.match(/Z(-?\d*\.?\d+)/), x = l.match(/X(-?\d*\.?\d+)/), y = l.match(/Y(-?\d*\.?\d+)/);
+    if (z) wco.z = machine.mz - parseFloat(z[1]);
+    if (x) wco.x = machine.mx - parseFloat(x[1]);
+    if (y) wco.y = machine.my - parseFloat(y[1]);
+    if (z && hmState === 'ready') {            // the firmware drops the map on a WCO change
+      hmState = 'empty';
+      say('[MSG:Warning: HM: map invalidated (work zero changed)]');
+    }
+    return;
+  }
+
+  const probe = l.match(/G38\.[23]\s+Z(-?\d*\.?\d+)/);
+  if (probe) {
+    const target = machine.mz + parseFloat(probe[1]);       // G91 in every probe the page sends
+    if (machine.surface_mz !== null && target <= machine.surface_mz) {
+      machine.mz = machine.surface_mz;                      // contact
+      machine.probe_ok = 1;
+      say(`[PRB:${machine.mx.toFixed(3)},${machine.my.toFixed(3)},${machine.mz.toFixed(3)},0.000:1]`);
+    } else {
+      machine.mz = machine.surface_mz !== null ? Math.max(target, machine.surface_mz) : target;
+      machine.probe_ok = 0;                                 // G38.3: a miss is not an alarm
+      say(`[PRB:${machine.mx.toFixed(3)},${machine.my.toFixed(3)},${machine.mz.toFixed(3)},0.000:0]`);
+      noteViolation(`probe started ${(machine.mz - machine.surface_mz).toFixed(1)} mm above the surface, ` +
+                    `travel ${Math.abs(parseFloat(probe[1])).toFixed(1)} mm could not reach it (no contact)`);
+    }
+    return;
+  }
+
+  // G90/G91 are modal and can share the line with the move ("G90 G0 Z5"): set the mode and
+  // keep parsing, or the move they prefix is never seen (and never checked).
+  if (/\bG90\b/.test(l)) absMode = true;
+  if (/\bG91\b/.test(l)) absMode = false;
+  if (!/G0\b|G1\b|G53/.test(l)) return;
+  const words = {};
+  for (const m of l.matchAll(/([XYZ])(-?\d*\.?\d+)/g)) words[m[1]] = parseFloat(m[2]);
+  if ('Z' in words) {
+    let mz;
+    if (!absMode) mz = machine.mz + words.Z;
+    else mz = /G53/.test(l) ? words.Z : words.Z + wco.z;
+    applyZ(mz, l);
+  }
+  if ('X' in words) machine.mx = absMode ? (/G53/.test(l) ? words.X : words.X + wco.x) : machine.mx + words.X;
+  if ('Y' in words) machine.my = absMode ? (/G53/.test(l) ? words.Y : words.Y + wco.y) : machine.my + words.Y;
+}
+
 let wos = { x: -215, y: -120, z: -90.958, project: 'relay4' };
 let wizard = null;                     // /wizard.json, as the card would hold it
 let wizardWrites = 0;                  // how often the UI wrote it
 let hmState = 'empty';
 const sent = [];
 let probeQuery = '';
+// One planned line applied to the model. The two probe.z lines that depend on the machine
+// (ui_seq_plan.c:85-95: "G10 L20 P1 Z0" only after a touch, then the clearance retract or the
+// window's return after a miss) are decided HERE, when they run - that is the order the
+// firmware builds them in, one line per tick.
+function applyLine (l) {
+  if (l !== null && l.probeGate === 'g10') {
+    if (machine.probe_ok === 1) { sent.push('G10 L20 P1 Z0'); gc('G10 L20 P1 Z0'); }
+    return;
+  }
+  if (l !== null && l.probeGate === 'retract') {
+    const t = clearanceTarget();
+    const g = machine.probe_ok === 1
+      ? (machine.mz < t - 0.02 ? `G90 G53 G0 Z${t.toFixed(3)} F300` : null)
+      : `G91 G0 Z${UI_PROBE_SEARCH_MM.toFixed(3)} F300`;        // a miss: back by the window
+    if (g) { sent.push(g); gc(g); }
+    return;
+  }
+  if (l === null) {
+    const t = clearanceTarget();
+    if (machine.mz < t - 0.02) { const g = `G90 G53 G0 Z${t.toFixed(3)} F300`; sent.push(g); gc(g); }
+    return;
+  }
+  sent.push(l); gc(l);
+}
 const folders = { '/TEST1': [], '/test': [], '/logs': [], '/proj1': [], '/': ['TEST1', 'test', 'logs', 'relay4', 'proj1'],
                   '/relay4': ['top.nc', 'bottom.nc', 'drills.nc', 'profile.nc', 'project.json'] };
 // the machine homes at the max end, so work coordinates run negative
@@ -61,7 +252,24 @@ const server = http.createServer((req, res) => {
   req.on('data', c => { body += c; });
   req.on('end', () => {
     switch (url.pathname) {
-      case '/api/poll': return json(res, { ...machine, out: '' });
+      case '/api/poll': {
+        // the firmware ticks one line per 100 ms, so a sequence is NOT finished when the POST
+        // returns. Draining it across polls makes "idle right after POST" a lie - the bug that
+        // left Continue disabled after a good probe.
+        if (seqState.name !== 'idle' && seqState.lines && seqState.lines.length) {
+          if (seqState.delay > 0) seqState.delay--;
+          else {
+            applyLine(seqState.lines.shift());
+            seqState.step++;
+            if (!seqState.lines.length) {
+              seqState.name = 'idle'; seqState.step = 0; seqState.total = 0;
+              seqState.ok = machine.probe_ok === 1 ? 1 : 0;
+              seqState.state = seqState.ok ? 'done' : 'failed';
+            }
+          }
+        }
+        return json(res, pollState());
+      }
       case '/api/info': return json(res, { version: 'mock', commit: 'mock', branch: '3018-pro', built: 'mock',
         board: 'mock', slot: 'ota_0', ota_state: 2, free_heap: 1, uptime: 1 });
       case '/api/settings': return json(res, { ok: true, axes: [
@@ -123,9 +331,37 @@ const server = http.createServer((req, res) => {
       }
       case '/api/toolchange': return json(res, { ok: true, mode: 1, opts: 3, has_g30: true,
         x: -169.449, y: -87.314, z: -2.0, tool: 0, pending: -1 });
-      case '/api/command': sent.push(body); return json(res, { ok: true });
-      case '/api/zero': sent.push('zero ' + q.get('axis')); return json(res, { ok: true });
+      case '/api/command': sent.push(body); gc(body); return json(res, { ok: true });
+      case '/api/zero': {
+        const ax = q.get('axis');
+        sent.push('zero ' + ax);
+        if (ax === 'xy') { wco.x = machine.mx; wco.y = machine.my; }
+        else if (ax === 'z') {
+          wco.z = machine.mz;
+          if (hmState === 'ready') { hmState = 'empty'; say('[MSG:Warning: HM: map invalidated (work zero changed)]'); }
+        }
+        return json(res, { ok: true });
+      }
       case '/api/jog': sent.push('jog ' + q.toString()); return json(res, { ok: true });
+      case '/api/seq': {
+        if (req.method !== 'POST') return json(res, { ok: false, msg: 'POST only' });
+        const lines = seqStart(q.get('name') || '', q);
+        if (lines === null) return json(res, { ok: false, msg: 'unknown sequence' });
+        if (seqState.name !== 'idle') return json(res, { ok: false, msg: 'sequence running' });
+        if (machine.state !== 'Idle') return json(res, { ok: false, msg: 'machine not idle' });
+        // The firmware ticks one line per 100 ms, so a sequence is NOT finished when the POST
+        // returns. Keep it pending for a couple of polls and drain it from /api/poll.
+        // Apply the whole sequence now (a test that sleeps for the 100 ms tick tests the
+        // tick, not the contract); the state/ok fields below are what the page relies on.
+        for (const l of lines) {
+          if (machine.state !== 'Idle') break;
+          applyLine(l);
+        }
+        seqState.name = 'idle'; seqState.step = 0; seqState.total = 0;
+        seqState.ok = machine.probe_ok === 1 ? 1 : 0;
+        seqState.state = q.get('name') === 'probe.z' && !seqState.ok ? 'failed' : 'done';
+        return json(res, { ok: true });
+      }
       default: return json(res, { ok: true });
     }
   });
@@ -140,6 +376,7 @@ if (LIVE) {
   BASE = `http://127.0.0.1:${server.address().port}`;
 }
 
+const args = line => parseFloat((line.match(/Z(-?[\d.]+)/) || [])[1]);
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
@@ -150,6 +387,8 @@ const browser = await chromium.launch({ channel: 'chromium', headless: true, arg
 const page = await (await browser.newContext({ viewport: { width: 1000, height: 760 } })).newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
+page.on('crash', () => console.log('*** PAGE CRASHED (renderer died)'));
+browser.on('disconnected', () => console.log('*** BROWSER DISCONNECTED'));
 
 const heading = () => page.evaluate(() => (document.querySelector('#wizbody h3') || {}).textContent || '');
 const activeStep = () => page.evaluate(() => {
@@ -170,6 +409,48 @@ const waitHeading = async (want, ms = 4000) => {
     if (Date.now() - t0 > ms) return false;
     await page.waitForTimeout(150);
   }
+};
+
+// The page must never open the browser's own alert()/confirm(): every message is the #dlg
+// sheet (dialogAlert / dialogConfirm / dialogChoose). A browser dialog is recorded and
+// dismissed so the run continues, and a check fails at the end if one was ever used.
+const browserDialogs = [];
+page.on('dialog', async d => { browserDialogs.push(d.type() + ': ' + d.message()); await d.dismiss().catch(() => {}); });
+
+const dlgInfo = () => page.evaluate(() => {
+  const d = document.getElementById('dlg');
+  if (!d || !d.classList.contains('on')) return null;
+  return {
+    title: document.getElementById('dlgtitle').textContent,
+    body: document.getElementById('dlgbody').textContent,
+    buttons: [...document.querySelectorAll('#dlgbtns button')].map(b => b.textContent.trim()),
+  };
+});
+const dlgPress = async label => {
+  const ok = await page.evaluate(lbl => {
+    const b = [...document.querySelectorAll('#dlgbtns button')].find(x => x.textContent.trim() === lbl);
+    if (!b) return false;
+    b.click();
+    return true;
+  }, label);
+  await page.waitForTimeout(150);
+  return ok;
+};
+// Fire an action that may open a dialog, answer it, and return what it said.
+const actionWithDialog = async (jsExpr, label = 'OK', timeout = 8000) => {
+  const run = page.evaluate(jsExpr).catch(() => null);     // not awaited: the dialog needs an answer
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const d = await dlgInfo();
+    if (d) {
+      await dlgPress(label || d.buttons[d.buttons.length - 1]);
+      await run;
+      return d;
+    }
+    await page.waitForTimeout(100);
+  }
+  await run;
+  return null;
 };
 
 await page.goto(`${BASE}/#/wizard-pcb`, { waitUntil: 'domcontentloaded' });
@@ -306,20 +587,31 @@ check('console: split output shows the commands', (await page.evaluate(() => doc
 // ---- trace boundary -----------------------------------------------------
 await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 4; wizRender(); });
+// a previous wizard run left an origin on the card, so a surface reference exists (the
+// trace measures its clearance from it instead of guessing a work Z5)
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0;
+  WCS = { x: 0, y: 0, z: -88 }; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
     return !!b && getComputedStyle(b).display !== 'none'; }));
-check('HALT keeps its space while idle (visibility, not display)',
-  await page.evaluate(() => { const h = document.getElementById('wizhalt');
-    return !h || getComputedStyle(h).visibility === 'hidden'; }));
+check('no HALT button on the page: the halt control is the dialog only',
+  await page.evaluate(() => !document.getElementById('wizhalt') &&
+    ![...document.querySelectorAll('button')].some(b => /HALT/.test(b.textContent) &&
+      !b.closest('#workdlg') && !b.closest('#joghalt'))));
 sent.length = 0;
-await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+try {
+  await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+} catch (e) {
+  console.log('TRACE EVAL FAILED:', e.message, '| page errors so far:', errors.join(' ; ') || '(none)');
+}
 await page.waitForTimeout(1200);
-const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
-check('trace: lifts Z first, then draws the box and returns to the origin',
-  traceCmds[0].includes('Z5') && traceCmds.length === 7, JSON.stringify(traceCmds));
+const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G53 G0 Z/.test(c) || /^G90 G0 Z/.test(c));
+check('trace: draws the box in X/Y only - six moves, no Z command at all',
+  traceCmds.length === 6 && traceCmds.every(c => /^G90 G1 X-?[\d.]+ Y-?[\d.]+ F1500$/.test(c)) &&
+  !sent.some(c => /G53 G0 Z|G0 Z-?\d/.test(c)), JSON.stringify(traceCmds));
+check('trace: never raises Z with an absolute WORK move (that is how it drove to the top switch)',
+  !sent.some(c => /^G90 G0 Z[\d.]/.test(c)), JSON.stringify(sent.filter(c => /Z/.test(c))));
 // work coords are compared in machine space: with a -200 mm offset the box must
 // still pass, and with an offset that would leave travel it must be refused
 sent.length = 0;
@@ -328,19 +620,21 @@ await page.waitForTimeout(4000);   // six moves with the busy overlay
 check('trace: work->machine conversion keeps a valid box inside travel',
   sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
 sent.length = 0;
-let refused = '';
-page.once('dialog', async d => { try { refused = d.message(); await d.dismiss(); } catch (e) {} });
-await page.evaluate(() => { window.__wizZero = window.wizZero; window.wizZero = async () => true; S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0; wizTraceBoundary(); });
-await page.waitForTimeout(1200);
-await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
-check('trace: a box that would leave travel is refused and explained',
-  /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
+const dlgRefused = await actionWithDialog(`(async () => {
+  window.__wizZero = window.wizZero; window.wizZero = async () => true;
+  S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0;
+  await wizTraceBoundary();
+  window.wizZero = window.__wizZero;
+})()`);
+const refused = dlgRefused ? dlgRefused.body : '';
+check('trace: a box that would leave travel is refused and explained, in the app dialog',
+  /Out of range/.test(refused) && /Fix:/.test(refused) && dlgRefused && dlgRefused.title === 'Trace', refused || '(no dialog)');
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: goes round the box and returns to the origin',
-  traceCmds.slice(1).every((c, i) => {
+  traceCmds.every((c, i) => {
     const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
-  }), JSON.stringify(traceCmds.slice(1)));
+  }), JSON.stringify(traceCmds));
 
 // ---- return to WCS: Z homed first, then the stored origin -----------------
 check('the origin tile is called "Return to WCS"',
@@ -355,8 +649,52 @@ check('WCS: restores the X/Y origin at the stored point',
   sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
 check('WCS: restores the Z zero by offset, never by plunging to the old surface',
   sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
-check('WCS: ends 5 mm above the surface, never at Z0',
-  sent.some(c => /G90 G0 Z5 F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+check('WCS: ends 5 mm above the surface with a slow G1 (grbl ignores F on G0), never at Z0',
+  sent.some(c => /G90 G1 Z5\.0* F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+
+// ---- Return to WCS after a reset / unlock -------------------------------
+// WCS_BUSY is a top-level `let`, so it is not a window property: read it by name.
+await page.waitForFunction(() => !WCS_BUSY, null, { timeout: 25000 }).catch(() => {});
+await page.waitForTimeout(300);
+// The cached poll can still say "Alarm" for a moment after Unlock, which is exactly when
+// the tile gets pressed. The action must decide on the live state, and it must offer the
+// unlock instead of a dead end.
+{
+  sent.length = 0;
+  const run = page.evaluate(`(async () => { WCS = {x:-10,y:-20,z:-90.958}; S.state='Alarm'; await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(400);
+  const d = await dlgInfo();
+  await run;
+  check('WCS: a stale "Alarm" in the page cache does not block the return',
+    !d && sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent.slice(0, 4)));
+}
+{
+  machine.state = 'Alarm'; machine.last_alarm = 3;
+  sent.length = 0;
+  const run = page.evaluate(`(async () => { WCS = {x:-10,y:-20,z:-90.958}; S.state='Alarm'; await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(500);
+  const d = await dlgInfo();
+  machine.state = 'Idle';                     // the operator clears the alarm
+  await dlgPress('Unlock ($X) and continue');
+  await run;
+  check('WCS: a real Alarm offers Unlock, and Unlock then continues the return',
+    !!d && /Unlock/.test(d.buttons.join(' ')) && sent.includes('$X') &&
+    sent.some(c => /G90 G53 G0 X-10\.000/.test(c)), d ? JSON.stringify(d.buttons) : '(no dialog)');
+}
+{
+  const keep = wos;
+  wos = null;
+  await page.evaluate(() => { WCS = null; });
+  const run = page.evaluate(`(async () => { await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(600);
+  const d = await dlgInfo();
+  await dlgPress('Close');
+  await run;
+  wos = keep;
+  check('WCS: with no stored origin the tile still answers (it is not a dead tile)',
+    !!d && /No work origin/.test(d.body) && /wizard/i.test(d.buttons.join(' ')),
+    d ? d.body.split('\n')[0] : '(no dialog)');
+}
 
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {
@@ -383,10 +721,69 @@ sent.length = 0;
 const probed = await page.evaluate(() => wizProbeZ());
 await page.waitForTimeout(2500);
 check('probe: zeroes Z and retracts', probed === true, String(probed));
-check('probe: a "busy" retract is retried until it is accepted',
-  (await page.evaluate(() => window.__liftTries)) >= 2 &&
-  sent.some(c => /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test(c)),
-  'attempts ' + await page.evaluate(() => window.__liftTries) + ' | sent: ' + JSON.stringify(sent));
+{
+  // Reported twice: the probe step lifted Z before probing ("an extra 5 mm"), and later
+  // steps lifted it again to their own idea of "clear". It must move in Z only, probe,
+  // and leave the head at PCB_CLEARANCE_MM above the surface - nothing else.
+  const seq = sent.slice();
+  const probeAt = seq.findIndex(c => /G38\.[23]/.test(c));
+  const moved = seq.slice(0, probeAt < 0 ? seq.length : probeAt)
+    .filter(c => /G0|G1|G53/.test(c) && /Z/.test(c));      // no Z before a probe; X/Y is fine
+  const lifts = seq.slice(probeAt + 1).filter(c => /^G90 G53 G0 Z/.test(c));
+  check('probe: uses G38.3, so a miss is information and not ALARM:5',
+  sent.some(c => /^G91 G38\.3 /.test(c)), JSON.stringify(sent.filter(c => /G38/.test(c))));
+check('probe: nothing moves before it probes (no clearance lift, no XY jog)',
+    probeAt >= 0 && moved.length === 0, 'probeAt ' + probeAt + ' before: ' + JSON.stringify(moved));
+  check('probe: ends at the clearance (2 mm) above the touched surface, one retract at most',
+    lifts.length <= 1 && (!lifts.length ||
+      args(lifts[0]) === -88.958) && Math.abs(machine.mz - (-88.958)) < 0.02,
+    JSON.stringify(lifts) + ' mz ' + machine.mz.toFixed(3));
+  // and once it is there, a later step must NOT push it up again (next block)
+}
+{
+  const again = await page.evaluate(async () => {
+    const n = () => sent.filter(c => /^G90 G53 G0 Z/.test(c)).length;
+    const before = n();
+    await ensureClear('heightmap');            // what the heightmap step does before moving XY
+    return { added: n() - before, msg: 'ok' };
+  });
+  check('heightmap step after a probe: the head is already clear, so Z does not move again',
+    again.added === 0, JSON.stringify(again));
+}
+check('probe: a refused motion is reported, and the page does NOT retry it (no double move)',
+  await (async () => {
+    const before = sent.length;
+    const ok = await page.evaluate(async () => {
+      const keep = window.runSeq;
+      window.runSeq = async () => false;          // the controller refuses the action
+      const r = await wizProbeZ();
+      window.runSeq = keep;
+      return r;
+    });
+    await page.waitForTimeout(600);
+    return ok === false && sent.length === before;   // nothing re-sent
+  })(), 'sent grew by ' + (sent.length) + ' lines');
+check('probe: the message names the clearance the controller reports, not a page literal',
+  await page.evaluate(() => {
+    const shown = (document.getElementById('wizprobemsg') || {}).textContent || '';
+    const m = shown.match(/retracted ([\d.]+) mm/);
+    const told = typeof S.clearance_mm === 'number' ? S.clearance_mm : PCB_CLEARANCE_MM;
+    return !!m && Math.abs(parseFloat(m[1]) - told) < 1e-6;
+  }) &&
+  !(await page.evaluate(() => /lifted 5 mm/.test(document.querySelector('#wizbody').textContent))),
+  await page.evaluate(() => document.getElementById('wizprobemsg').textContent));
+{
+  // Probing again from a head that is already clear must not add another lift: raiseZ
+  // measures from the probed surface, so a second visit is a no-op, not "+5 mm again".
+  const r = await page.evaluate(async () => {
+    S.z = 2; WIZ.wosZ = -91;               // WIZ.wosZ is the surface; the head sits 2 mm above it
+    machine.mz = -89;                      // ... and the mock has to agree
+    const n = sent.filter(c => /^G90 G53 G0 Z/.test(c)).length;
+    await ensureClear('second visit');
+    return { added: sent.filter(c => /^G90 G53 G0 Z/.test(c)).length - n };
+  });
+  check('clearance: a head that is already clear is not lifted again', r.added === 0, JSON.stringify(r));
+}
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
 await page.waitForTimeout(600);
@@ -408,21 +805,19 @@ check('flip page tells the operator to zero at the opposite corner in Y',
   await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
-let msg = '';
-page.once('dialog', async d => { try { msg = d.message(); await d.dismiss(); } catch (e) {} });
 sent.length = 0;
-await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
-await page.waitForTimeout(600);
+const dlgStale = await actionWithDialog(
+  `(async () => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; await wizTraceBoundary(); })()`);
+const msg = dlgStale ? dlgStale.body : '';
 // the bug that left the table: the old guard compared machine with work coordinates (which
 // only match when there is no offset), so it zeroed X0 Y0 at the design centre and traced
 // 40-76 mm off the corner into a limit switch
 {
-  let msg2 = '';
-  page.once('dialog', async d => { try { msg2 = d.message(); await d.dismiss(); } catch (e) {} });
   sent.length = 0;
-  await page.evaluate(() => { S.homed = 7; WIZ.homedLatch = true; S.state = 'Idle';
-    S.x = 39.9; S.y = 31.3; S.mx = -170.1; S.my = -87.3; wizTraceBoundary(); });
-  await page.waitForTimeout(600);
+  const dlgCentre = await actionWithDialog(`(async () => {
+    S.homed = 7; WIZ.homedLatch = true; S.state = 'Idle';
+    S.x = 39.9; S.y = 31.3; S.mx = -170.1; S.my = -87.3; await wizTraceBoundary(); })()`);
+  const msg2 = dlgCentre ? dlgCentre.body : '';
   check('trace: refuses to zero from the design centre',
     /not at the work origin/.test(msg2) && !sent.some(c => /G10 L20/.test(c)), msg2 || '(no dialog)');
 }
@@ -492,15 +887,21 @@ const layerInfo = await page.evaluate(() => {
 });
 check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
-let delMsg = '';
-page.once('dialog', async d => { try { delMsg = d.message(); await d.dismiss(); } catch (e) {} });   // dismiss: no real delete
+let delMsg = '';                    // answered below, with Cancel: no real delete
 check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
 check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
 await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
 check('ticking a row enables the trash', !(await page.evaluate(() => document.getElementById('ftrash').disabled)));
-await page.evaluate(() => document.getElementById('ftrash').click());
-await page.waitForTimeout(800);
-check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+{
+  const run = page.evaluate(() => { document.getElementById('ftrash').click(); }).catch(() => null);
+  await page.waitForTimeout(600);
+  const d = await dlgInfo();
+  delMsg = d ? d.body : '';
+  await dlgPress('Cancel');        // cancel: nothing is deleted
+  await run;
+}
+check('trash asks before deleting, naming the target, in the app dialog',
+  /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 check('the prompt does not claim folders must be empty', !/must be empty/i.test(delMsg), delMsg);
 
 // ---- console quick commands ---------------------------------------------
@@ -527,9 +928,14 @@ await page.evaluate(() => {
     return of.apply(this, arguments);
   };
 });
-let confirmMsg = '';
-page.once('dialog', async d => { try { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); } catch (e) {} });
-await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
+const confirmMsg = await (async () => {
+  const run = page.evaluate(() => { FILES_SELECTED = ['/relay4']; return filesDeleteSelected(); }).catch(() => null);
+  await page.waitForTimeout(500);
+  const d = await dlgInfo();
+  await dlgPress('Delete');
+  await run;
+  return d ? d.body : '';
+})();
 await page.waitForTimeout(2500);
 const deleted = await page.evaluate(() => window.__deleted);
 check('deleting a folder removes its files first, the folder last',
@@ -547,6 +953,38 @@ check('travel moves are drawn in neutral grey, not the phase colour',
     paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head
     return true; }));
 
+{
+  // The Wizards page names two wizards the firmware does not have. Opening one must say so
+  // rather than silently landing on the main page (which looked like a broken tile).
+  await page.evaluate(() => { location.hash = '#/wizard-flat'; });
+  await page.waitForTimeout(700);
+  const d = await dlgInfo();
+  const shown = await page.evaluate(() => (document.querySelector('.page.on') || {}).id);
+  await dlgPress('OK');
+  check('a page the UI names but does not have explains itself instead of landing on Home',
+    shown === 'p-main' && !!d && /flatten/i.test(d.body), (shown || '?') + ' | ' + (d ? d.body.slice(0, 50) : 'no dialog'));
+  await page.evaluate(() => { location.hash = '#/wizards'; });
+  await page.waitForTimeout(400);
+}
+
+check('wait: seqWait does not treat "not started yet" as "finished"',
+  await page.evaluate(async () => {
+    const keep = S.seq;
+    S.seq = { name: 'probe.z', state: 'running', step: 0, total: 5, ok: 0 };
+    const t0 = Date.now();
+    setTimeout(() => { S.seq = { name: 'idle', state: 'done', step: 0, total: 0, ok: 1 }; }, 1200);
+    const seen = await seqWait(8000);
+    const fast = await (async () => {
+      S.seq = { name: 'idle', state: 'done', step: 0, total: 0, ok: 1 };
+      const t1 = Date.now(); await seqWait(8000); return Date.now() - t1;
+    })();
+    S.seq = keep;
+    return seen && Date.now() - t0 >= 1200 && fast >= 2000;   // it waits for the real end
+  }));
+check('controller model: no motion invariant was broken during the whole walkthrough',
+  violations.length === 0, violations.slice(0, 4).join(' | '));
+check('no browser dialogs were used anywhere (alert/confirm/prompt)',
+  browserDialogs.length === 0, browserDialogs.join(' | '));
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
   await browser.close();
   const failedLive = results.filter(r => !r.ok);
@@ -606,8 +1044,14 @@ check('page 5: Probe Z sits in the footer, between Back and Continue', await pag
          order.indexOf('wizprobe') === order.indexOf('wizback') + 1 &&
          order.indexOf('wiznext') === order.indexOf('wizprobe') + 1;
 }));
+// The operator jogs down to 1-2 mm above the copper before probing; the probe is relative
+// from here, so a head left 7 mm up would (correctly) find no contact and alarm.
+machine.mz = machine.surface_mz + 1.5;
+machine.state = 'Idle'; machine.alarm = 0; machine.last_alarm = 0;
+await page.waitForTimeout(900);
 await page.click('#wizprobe');                              // Probe Z
-await page.waitForTimeout(1200);
+await page.waitForFunction(() => !document.getElementById('wiznext').disabled, null, { timeout: 20000 })
+  .catch(() => {});
 check('page 5: Continue enabled once the probe finished', !(await footer()).nextDisabled);
 await page.click('#wiznext');
 check('page 6 is Flatten', await waitHeading('Flatten the spoil board'), await heading());
@@ -669,33 +1113,71 @@ console.log('      JT after an explicit paint:', JSON.stringify(await page.evalu
 console.log('      JT diag:', JSON.stringify(await page.evaluate(() => ({
   hasCanvas: !!document.getElementById('jobtrace'), want: JT.want, path: JT.path,
   loading: JT.loading, err: JT.err, segs: JT.segs ? JT.segs.length : null }))));
-check('the busy dialog is a real overlay, not swallowed by a hidden modal',
-  await page.evaluate(() => {
-    const el = document.getElementById('busyoverlay');
+{
+  const r = await page.evaluate(() => {
+    const el = document.getElementById('workdlg');
     busyOverlay(true, 'test');
-    const r = el.getBoundingClientRect();
-    const ok = el.parentElement === document.body && r.width > 200 && r.height > 200;
+    const q = el.getBoundingClientRect();
+    const out = { parent: el.parentElement.tagName, w: Math.round(q.width), h: Math.round(q.height),
+                  on: el.classList.contains('on') };
     busyOverlay(false);
-    return ok;
-  }),
-  await page.evaluate(() => {
-    const el = document.getElementById('busyoverlay');
-    const r = el.getBoundingClientRect();
-    return 'parent ' + el.parentElement.tagName + ', ' + Math.round(r.width) + 'x' + Math.round(r.height);
-  }));
+    return out;
+  });
+  check('the halt dialog is a real overlay, not swallowed by a hidden modal',
+    r.parent === 'BODY' && r.w > 200 && r.h > 200 && r.on, JSON.stringify(r));
+}
 
-check('halt is available during a multi-step operation, and only once',
+check('the halt dialog opens for a multi-step operation, with exactly one HALT in it',
   await page.evaluate(() => {
     S.job = { state: 'idle', line: 0, total: 0, percent: 0 }; S.state = 'Idle'; render();
-    const hiddenIdle = getComputedStyle(document.getElementById('haltfab')).display === 'none';
+    const idle = !document.getElementById('workdlg').classList.contains('on');
     busyOverlay(true, 'Moving to X/Y...');            // a WCS return between two moves
-    // the dialog owns the halt while it is up; the floating one must not double it
-    const shownBusy = getComputedStyle(document.getElementById('haltfab')).display === 'none';
-    const overlayOn = document.getElementById('busyoverlay').classList.contains('on');
+    const el = document.getElementById('workdlg');
+    const shown = el.classList.contains('on');
+    const label = document.getElementById('workbody').textContent;
+    const one = [...el.querySelectorAll('button')].filter(b => /HALT/.test(b.textContent)).length === 1;
+    // nothing outside the dialog may offer HALT as well
+    const noDup = ![...document.querySelectorAll('body > *:not(#workdlg):not(#joghalt) button')]
+      .some(b => /HALT/.test(b.textContent));
     busyOverlay(false);
-    const hiddenAgain = getComputedStyle(document.getElementById('haltfab')).display === 'none';
-    return hiddenIdle && shownBusy && overlayOn && hiddenAgain;
+    const hiddenAgain = !el.classList.contains('on');
+    return idle && shown && one && noDup && hiddenAgain && /Moving to X\/Y/.test(label);
   }));
+check('the halt dialog says what is running while a job streams, and Hide silences it',
+  await page.evaluate(() => {
+    S.state = 'Run'; S.job = { state: 'running', file: 'top.nc', line: 12, total: 40, percent: 30 };
+    workSync();
+    const el = document.getElementById('workdlg');
+    const shown = el.classList.contains('on') && /line 12/.test(document.getElementById('workbody').textContent);
+    workHide();
+    const hidden = !el.classList.contains('on');
+    render();                                        // a poll arrives: it must stay hidden
+    const stillHidden = !el.classList.contains('on');
+    S.state = 'Idle'; S.job = { state: 'idle', line: 0, total: 0, percent: 0 }; render();
+    const idle = !el.classList.contains('on');
+    // a NEW operation re-opens it even after Hide
+    busyOverlay(true, 'Tracing...'); const reopened = el.classList.contains('on'); busyOverlay(false);
+    S.state = 'Idle'; workSync();
+    return shown && hidden && stillHidden && idle && reopened;
+  }));
+{
+  const run = page.evaluate(`(async () => {
+    S.state = 'Run';
+    const p = dialogAlert('a question is already open');        // the generic dialog is up
+    busyOverlay(true, 'move');                                  // a blocking op starts
+    const hid = !document.getElementById('workdlg').classList.contains('on');
+    await p;                                                    // answer it (the test clicks OK)
+    const back = document.getElementById('workdlg').classList.contains('on');
+    busyOverlay(false); S.state = 'Idle'; workSync();
+    return { hid, back };
+  })()`).catch(() => null);
+  await page.waitForTimeout(400);
+  const shown = await dlgInfo();
+  await dlgPress('OK');
+  const r = await run;
+  check('the halt dialog does not stack on another dialog',
+    !!shown && r && r.hid && r.back, JSON.stringify(r || shown));
+}
 
 {
   const r = await page.evaluate(async () => {
@@ -807,30 +1289,111 @@ check('run page: the preview paints the path and the head',
   }),
   await page.evaluate(() => 'drawn ' + JT.drawn + ' of ' + (JT.segs ? JT.segs.length : 0)));
 // ---- nothing may reflow the page when the machine changes state ----------
-check('no inline HALT button that appears and reflows the page',
-  await page.evaluate(() => !document.getElementById('wizhalt')));
+check('no HALT button on any page, header or footer (the dialog and the jog control only)',
+  await page.evaluate(() => !document.getElementById('wizhalt') && !document.getElementById('haltfab') &&
+    ![...document.querySelectorAll('button')].some(b => /HALT/.test(b.textContent) &&
+      !b.closest('#workdlg') && !b.closest('#joghalt'))));
 check('the status banner is an overlay, not a card in the document flow',
   await page.evaluate(() => getComputedStyle(document.getElementById('statusbar')).position === 'fixed'));
-check('the busy dialog is anchored at the bottom so it cannot hide the canvas',
-  await page.evaluate(() => getComputedStyle(document.getElementById('busyoverlay')).alignItems === 'flex-end'));
+check('the halt dialog is anchored at the bottom so it cannot hide the canvas',
+  await page.evaluate(() => getComputedStyle(document.getElementById('workdlg')).alignItems === 'flex-end'));
 check('the Move page has no duplicate alarm card',
   await page.evaluate(() => !document.getElementById('alarmbar')));
+// ---- heightmap: orientation and a repaint that does not blink ------------
+{
+  const r = await page.evaluate(() => {
+    HM = { state: 'ready', n: 3, count: 9, z: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+           x0: -10, y0: -10, dx: 5, dy: 5, wco_z: -90 };
+    hmRender();
+    const g = document.getElementById('hmmatrix');
+    const first = g.children[0];
+    const cells = {
+      topLeft: g.children[0].textContent,       // row 0 = far side (iy=2), col 0 (ix=0) = z[2]
+      topRight: g.children[2].textContent,      // ix=2, iy=2 = z[8]
+      bottomLeft: g.children[6].textContent,    // iy=0, ix=0 = z[0]
+    };
+    const count = g.children.length;
+    hmRender();                                 // a second poll with the same map
+    const same = g.children[0] === first && g.children.length === count;
+    return { ...cells, count, same };
+  });
+  check('heightmap matrix: columns are X and the far side (+Y) is the top row',
+    r.topLeft === '+3.00' && r.topRight === '+9.00' && r.bottomLeft === '+1.00', JSON.stringify(r));
+  check('heightmap matrix: a repaint updates cells in place instead of clearing them',
+    r.same && r.count === 9, JSON.stringify(r));
+}
+{
+  // The wizard's own live map must use the same axes, or the two views disagree.
+  const r = await page.evaluate(async () => {
+    const fake = { ok: true, state: 'probing', n: 3, count: 9, z: [1, 2, 3, 4, 5, 6, 7, 8, 9] };
+    const origApi = window.api;
+    window.api = async u => (String(u).indexOf('heightmap') >= 0 ? fake : origApi(u));
+    const c = document.createElement('canvas');
+    c.id = 'wizhm'; c.width = 300; c.height = 300;
+    document.body.appendChild(c);
+    const seen = [];
+    const proto = CanvasRenderingContext2D.prototype;
+    const origFill = proto.fillRect;
+    proto.fillRect = function (x, y, w, h) { seen.push([x, y, this.fillStyle]); return origFill.apply(this, arguments); };
+    c.__sig = null;
+    await wizHmPaint('wizhm');
+    proto.fillRect = origFill;
+    window.api = origApi;
+    c.remove();
+    // the first column (x = pad) must have the FAR row (iy=2, value 3) at the top and the
+    // near row (iy=0, value 1) at the bottom
+    // cells are painted at (pad + ix*cell + 1, pad + (n-1-iy)*cell + 1)
+    const colorOf = v => {
+      const lo = 1, hi = 9, t = (v - lo) / (hi - lo);
+      // fillStyle reads back normalised (hex), so build the same form for the comparison
+      return '#' + [Math.round(60 + 185 * t),
+                    Math.round(90 + 140 * (1 - Math.abs(t - 0.5) * 2)),
+                    Math.round(60 + 185 * (1 - t))]
+        .map(n => n.toString(16).padStart(2, '0')).join('');
+    };
+    const col = seen.filter(q => q[0] === 17).sort((a, b) => a[1] - b[1]);
+    return { n: col.length, top: col[0] && col[0][2], bottom: col[col.length - 1] && col[col.length - 1][2],
+             wantTop: colorOf(3), wantBottom: colorOf(1), ys: col.map(q => Math.round(q[1])) };
+  });
+  check('wizard live map: same axes as the matrix (far row at the top)',
+    r.n === 3 && r.top === r.wantTop && r.bottom === r.wantBottom &&
+    r.ys[0] < r.ys[1] && r.ys[1] < r.ys[2], JSON.stringify(r));
+}
+
+// ---- the Job page and the Run card must agree about what is possible -----
+check('Job page: Resume goes through the controller like the Run card, never a raw 0x7E',
+  await page.evaluate(() => {
+    const on = document.getElementById('jobpageresume').getAttribute('onclick') || '';
+    const pause = document.getElementById('jobpagepause').getAttribute('onclick') || '';
+    const stop = document.getElementById('jobpagestop').getAttribute('onclick') || '';
+    return /jobResumeClick/.test(on) && /jobPauseClick/.test(pause) && /jobStopClick/.test(stop);
+  }));
+check('Job page: the buttons follow the controller state exactly like the card',
+  await page.evaluate(() => {
+    const st = (state, job) => {
+      S.state = state; S.job = job; render();
+      return ['jobpageresume', 'jobpagepause', 'jobpagestop']
+        .map(id => document.getElementById(id).disabled ? 0 : 1).join('');
+    };
+    const idle = st('Idle', { state: 'idle' });
+    const running = st('Run', { state: 'running', line: 3, total: 9, percent: 30 });
+    const paused = st('Hold', { state: 'paused', line: 3, total: 9, percent: 30 });
+    S.state = 'Idle'; S.job = { state: 'idle' }; render();
+    return idle === '000' && running === '011' && paused === '101';
+  }));
 
 {
   const r = await page.evaluate(() => {
-    const el = document.getElementById('haltfab');
-    const pos = el ? getComputedStyle(el).position : '(missing)';
     S.job = { state: 'idle', line: 0, total: 0, percent: 0 };   // no job running either
     S.state = 'Idle'; render();
-    const h1 = document.body.scrollHeight, d1 = getComputedStyle(el).display;
+    const h1 = document.body.scrollHeight, d1 = getComputedStyle(document.getElementById('workdlg')).display;
     S.state = 'Run'; render();
-    const h2 = document.body.scrollHeight, d2 = getComputedStyle(el).display;
+    const h2 = document.body.scrollHeight, d2 = getComputedStyle(document.getElementById('workdlg')).display;
     S.state = 'Idle'; render();
-    return { pos, d1, d2, h1, h2 };
+    return { d1, d2, h1, h2 };
   });
-  check('halt is a fixed control on every page, and it never reflows the page',
-    r.pos === 'fixed' && r.d1 === 'none' && r.d2 !== 'none' && r.h1 === r.h2,
-    JSON.stringify(r));
+  check('the halt dialog never reflows the page when the machine starts moving',
+    r.d1 === 'none' && r.d2 !== 'none' && r.h1 === r.h2, JSON.stringify(r));
 }
 
 check('run page: a restart wipes the green and starts again',
@@ -847,6 +1410,16 @@ check('page 8: the run page carries a compensation line, not a second copy of th
   await page.evaluate(() => !document.getElementById('runhm') && !!document.getElementById('runhmnote')),
   await page.evaluate(() => (document.getElementById('runhmnote') || {}).textContent || '(missing)'));
 sent.length = 0;
+check('run page: Start is refused until Z0 was probed for the tool in the collet',
+  await page.evaluate(() => {
+    const was = WIZ.probed;
+    WIZ.probed = false; wizRender();
+    const disabled = document.getElementById('jobstart').disabled;
+    jobStartClick('x.nc');
+    WIZ.probed = was; wizRender();
+    return disabled;
+  }) && !sent.some(c => /job\?path=/.test(c)), sent.join(' | '));
+await page.evaluate(() => { WIZ.probed = true; wizRender(); });   // as the probe does
 await page.click('#jobstart');
 await page.waitForTimeout(600);
 check('run page: Start asks the controller to run the file',
@@ -902,6 +1475,11 @@ check('heightmap: no jog needed, the head is positioned automatically',
 probeQuery = '';
 sent.length = 0;
 
+// The search window is the firmware's 6 mm now, and the page tells the operator to jog to
+// <= 5 mm above the surface before probing (main/index.html, wizProbeStep). The head is at the
+// Z home here - 10 mm up - so put it where a real operator would have it; a probe from further
+// away than the window is a miss by definition, not a bug.
+machine.mz = machine.surface_mz + 2.0;
 await page.click('#wiznext');                              // Continue = probe
 await page.waitForTimeout(5500);                           // two watcher polls
 
@@ -922,9 +1500,9 @@ check('heightmap: probe carries centre and size',
   /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
 check('heightmap: probes the centre of the current side (bottom, mirrored Y)',
   /x=-5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
-check('heightmap: the head is moved to that centre',
-  sent.some(c => /G90 G0 X-5\.000 Y5\.000 F800/.test(c)), sent.join(' | '));
-check('heightmap: area comes from the copper layer and fits inside it',
+check('heightmap: the page does not move the head itself - the firmware probe does (one mover)',
+  !sent.some(c => /^G90 G0 X/.test(c)),
+  JSON.stringify(sent.slice(-4)));check('heightmap: area comes from the copper layer and fits inside it',
   /size=9\.0/.test(probeQuery), probeQuery);   // 10 mm box, short side * 0.9
 
 // -- session file: a reload lands on the same page (section 2b) -----------
@@ -976,8 +1554,15 @@ check('no banner when the machine is fine',
   await page.evaluate(() => getComputedStyle(document.getElementById('statusbar')).display === 'none'));
 
 // -- cancel --------------------------------------------------------------
-page.once('dialog', async d => { try { await d.accept(); } catch (e) {} });                      // Cancel asks first
-await page.click('#p-wizard-pcb .wizfooter button.d');    // Cancel (the card also has a HALT)
+{
+  const clickCancel = page.click('#p-wizard-pcb .wizfooter button.d').catch(() => null);
+  await page.waitForTimeout(400);
+  const d = await dlgInfo();
+  check('Cancel asks first, in the app dialog', !!d && /Cancel the PCB wizard/.test(d.body),
+    d ? d.body : '(no dialog)');
+  await dlgPress('Cancel the wizard');
+  await clickCancel;
+}
 await page.waitForTimeout(600);
 check('Cancel leaves the wizard for the wizards page',
   (await page.evaluate(() => location.hash)).includes('wizards'),
@@ -1077,20 +1662,31 @@ check('console: split output shows the commands', (await page.evaluate(() => doc
 // ---- trace boundary -----------------------------------------------------
 await page.evaluate(() => go('wizard-pcb'));
 await page.waitForTimeout(500);
-await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0; WIZ.step = 4; wizRender(); });
+// a previous wizard run left an origin on the card, so a surface reference exists (the
+// trace measures its clearance from it instead of guessing a work Z5)
+await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.box = null; WIZ.homedLatch = true; S.homed = 7; S.z = 0;
+  WCS = { x: 0, y: 0, z: -88 }; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(400);
 check('XY step offers the action next to Continue',
   await page.evaluate(() => { const b = document.getElementById('wizaction');
     return !!b && getComputedStyle(b).display !== 'none'; }));
-check('HALT keeps its space while idle (visibility, not display)',
-  await page.evaluate(() => { const h = document.getElementById('wizhalt');
-    return !h || getComputedStyle(h).visibility === 'hidden'; }));
+check('no HALT button on the page: the halt control is the dialog only',
+  await page.evaluate(() => !document.getElementById('wizhalt') &&
+    ![...document.querySelectorAll('button')].some(b => /HALT/.test(b.textContent) &&
+      !b.closest('#workdlg') && !b.closest('#joghalt'))));
 sent.length = 0;
-await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+try {
+  await page.evaluate(() => wizTraceBoundary().catch(e => console.log('TRACE ERR', e.message)));
+} catch (e) {
+  console.log('TRACE EVAL FAILED:', e.message, '| page errors so far:', errors.join(' ; ') || '(none)');
+}
 await page.waitForTimeout(1200);
-const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G0 Z/.test(c));
-check('trace: lifts Z first, then draws the box and returns to the origin',
-  traceCmds[0].includes('Z5') && traceCmds.length === 7, JSON.stringify(traceCmds));
+const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G53 G0 Z/.test(c) || /^G90 G0 Z/.test(c));
+check('trace: draws the box in X/Y only - six moves, no Z command at all',
+  traceCmds.length === 6 && traceCmds.every(c => /^G90 G1 X-?[\d.]+ Y-?[\d.]+ F1500$/.test(c)) &&
+  !sent.some(c => /G53 G0 Z|G0 Z-?\d/.test(c)), JSON.stringify(traceCmds));
+check('trace: never raises Z with an absolute WORK move (that is how it drove to the top switch)',
+  !sent.some(c => /^G90 G0 Z[\d.]/.test(c)), JSON.stringify(sent.filter(c => /Z/.test(c))));
 // work coords are compared in machine space: with a -200 mm offset the box must
 // still pass, and with an offset that would leave travel it must be refused
 sent.length = 0;
@@ -1099,19 +1695,21 @@ await page.waitForTimeout(4000);   // six moves with the busy overlay
 check('trace: work->machine conversion keeps a valid box inside travel',
   sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
 sent.length = 0;
-let refused = '';
-page.once('dialog', async d => { try { refused = d.message(); await d.dismiss(); } catch (e) {} });
-await page.evaluate(() => { window.__wizZero = window.wizZero; window.wizZero = async () => true; S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0; wizTraceBoundary(); });
-await page.waitForTimeout(1200);
-await page.evaluate(() => { window.wizZero = window.__wizZero; });   // restore
-check('trace: a box that would leave travel is refused and explained',
-  /Out of range:/.test(refused) && /Fix:/.test(refused), refused);
+const dlgRefused = await actionWithDialog(`(async () => {
+  window.__wizZero = window.wizZero; window.wizZero = async () => true;
+  S.mx = -1000; S.my = -1000; S.x = 0; S.y = 0;
+  await wizTraceBoundary();
+  window.wizZero = window.__wizZero;
+})()`);
+const refused = dlgRefused ? dlgRefused.body : '';
+check('trace: a box that would leave travel is refused and explained, in the app dialog',
+  /Out of range/.test(refused) && /Fix:/.test(refused) && dlgRefused && dlgRefused.title === 'Trace', refused || '(no dialog)');
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: goes round the box and returns to the origin',
-  traceCmds.slice(1).every((c, i) => {
+  traceCmds.every((c, i) => {
     const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
-  }), JSON.stringify(traceCmds.slice(1)));
+  }), JSON.stringify(traceCmds));
 
 // ---- return to WCS: Z homed first, then the stored origin -----------------
 check('the origin tile is called "Return to WCS"',
@@ -1126,8 +1724,52 @@ check('WCS: restores the X/Y origin at the stored point',
   sent.includes('G90 G10 L20 P1 X0 Y0'), JSON.stringify(sent));
 check('WCS: restores the Z zero by offset, never by plunging to the old surface',
   sent.some(c => /G90 G10 L20 P1 Z-/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
-check('WCS: ends 5 mm above the surface, never at Z0',
-  sent.some(c => /G90 G0 Z5 F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+check('WCS: ends 5 mm above the surface with a slow G1 (grbl ignores F on G0), never at Z0',
+  sent.some(c => /G90 G1 Z5\.0* F200/.test(c)) && !sent.some(c => /G53 G0 Z-/.test(c)), JSON.stringify(sent));
+
+// ---- Return to WCS after a reset / unlock -------------------------------
+// WCS_BUSY is a top-level `let`, so it is not a window property: read it by name.
+await page.waitForFunction(() => !WCS_BUSY, null, { timeout: 25000 }).catch(() => {});
+await page.waitForTimeout(300);
+// The cached poll can still say "Alarm" for a moment after Unlock, which is exactly when
+// the tile gets pressed. The action must decide on the live state, and it must offer the
+// unlock instead of a dead end.
+{
+  sent.length = 0;
+  const run = page.evaluate(`(async () => { WCS = {x:-10,y:-20,z:-90.958}; S.state='Alarm'; await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(400);
+  const d = await dlgInfo();
+  await run;
+  check('WCS: a stale "Alarm" in the page cache does not block the return',
+    !d && sent.some(c => /G90 G53 G0 X-10\.000 Y-20\.000/.test(c)), JSON.stringify(sent.slice(0, 4)));
+}
+{
+  machine.state = 'Alarm'; machine.last_alarm = 3;
+  sent.length = 0;
+  const run = page.evaluate(`(async () => { WCS = {x:-10,y:-20,z:-90.958}; S.state='Alarm'; await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(500);
+  const d = await dlgInfo();
+  machine.state = 'Idle';                     // the operator clears the alarm
+  await dlgPress('Unlock ($X) and continue');
+  await run;
+  check('WCS: a real Alarm offers Unlock, and Unlock then continues the return',
+    !!d && /Unlock/.test(d.buttons.join(' ')) && sent.includes('$X') &&
+    sent.some(c => /G90 G53 G0 X-10\.000/.test(c)), d ? JSON.stringify(d.buttons) : '(no dialog)');
+}
+{
+  const keep = wos;
+  wos = null;
+  await page.evaluate(() => { WCS = null; });
+  const run = page.evaluate(`(async () => { await wcsGo(); })()`).catch(() => null);
+  await page.waitForTimeout(600);
+  const d = await dlgInfo();
+  await dlgPress('Close');
+  await run;
+  wos = keep;
+  check('WCS: with no stored origin the tile still answers (it is not a dead tile)',
+    !!d && /No work origin/.test(d.body) && /wizard/i.test(d.buttons.join(' ')),
+    d ? d.body.split('\n')[0] : '(no dialog)');
+}
 
 // ---- probe: a refused retract must be retried, not dropped ---------------
 await page.evaluate(() => {
@@ -1152,10 +1794,155 @@ sent.length = 0;
 const probed = await page.evaluate(() => wizProbeZ());
 await page.waitForTimeout(2500);
 check('probe: zeroes Z and retracts', probed === true, String(probed));
-check('probe: a "busy" retract is retried until it is accepted',
-  (await page.evaluate(() => window.__liftTries)) >= 2 &&
-  sent.some(c => /^(G90 G53 G0 Z[-\d.]+|G91 G0 Z[\d.]+) F300$/.test(c)),
-  'attempts ' + await page.evaluate(() => window.__liftTries));
+{
+  // Reported twice: the probe step lifted Z before probing ("an extra 5 mm"), and later
+  // steps lifted it again to their own idea of "clear". It must move in Z only, probe,
+  // and leave the head at PCB_CLEARANCE_MM above the surface - nothing else.
+  const seq = sent.slice();
+  const probeAt = seq.findIndex(c => /G38\.[23]/.test(c));
+  const moved = seq.slice(0, probeAt < 0 ? seq.length : probeAt)
+    .filter(c => /G0|G1|G53/.test(c) && /Z/.test(c));      // no Z before a probe; X/Y is fine
+  const lifts = seq.slice(probeAt + 1).filter(c => /^G90 G53 G0 Z/.test(c));
+  check('probe: uses G38.3, so a miss is information and not ALARM:5',
+  sent.some(c => /^G91 G38\.3 /.test(c)), JSON.stringify(sent.filter(c => /G38/.test(c))));
+check('probe: nothing moves before it probes (no clearance lift, no XY jog)',
+    probeAt >= 0 && moved.length === 0, 'probeAt ' + probeAt + ' before: ' + JSON.stringify(moved));
+  check('probe: ends at the clearance (2 mm) above the touched surface, one retract at most',
+    lifts.length <= 1 && (!lifts.length ||
+      args(lifts[0]) === -88.958) && Math.abs(machine.mz - (-88.958)) < 0.02,
+    JSON.stringify(lifts) + ' mz ' + machine.mz.toFixed(3));
+}
+{
+  // and once the head is at the clearance, a later step must NOT push it up again - this is
+  // the "it retracts 2 mm and then the heightmap lifts it again" report. The mock does not
+  // move by itself, so put the head where the retract just put it.
+  machine.mz = -88.958;                          // surface -90.958 + the 2 mm clearance
+  const n = () => sent.filter(c => /^G90 G53 G0 Z/.test(c)).length;
+  const before = n();
+  await page.evaluate(async () => { await ensureClear('heightmap'); });
+  await page.waitForTimeout(600);
+  check('heightmap step after a probe: the head is already clear, so Z does not move again',
+    n() - before === 0, 'added ' + (n() - before) + ' lift(s)');
+}
+{
+  // Row 1 (design D1, evidence matrix): the clearance is the CONTROLLER's number. The mock
+  // reports 2.5 and both the message and the Z handed to wcsSave() must follow it; a page-side
+  // literal would leave 2 and this would fail. It also covers R2: that Z becomes the stored
+  // origin Return-to-WCS restores, so a page number that disagrees writes a wrong origin.
+  // the probe card has to be on screen: that is where the page writes the message
+  const probePage = await page.evaluate(() => {
+    const keep = { step: WIZ.step, donez: WIZ.done.z };
+    WIZ.step = 5;                                  // page 5 = Probe Z0
+    WIZ.done.z = false;
+    S.state = 'Idle';
+    wizRender();
+    return keep;
+  });
+  machine.clearance_mm = 2.5;
+  machine.mz = -90.958;                            // start from the surface again
+  await page.waitForTimeout(1200);                 // a poll has to carry the new number
+  await page.evaluate(() => {
+    const of = window.fetch;
+    window.__origFetch = window.__origFetch || of;
+    window.__wcsBody = [];
+    window.fetch = function (u, o) {
+      if (String(u).includes('/api/files?path=/wcs.json') && o && o.body) window.__wcsBody.push(o.body);
+      return window.__origFetch.apply(this, arguments);
+    };
+  });
+  const c25 = await page.evaluate(async () => {
+    const ok = await wizProbeZ();
+    // What is ON SCREEN when the probe returns - not a string captured on the way through.
+    // (The message used to be written before the step re-rendered its card, which re-creates
+    // #wizprobemsg: it survived one line and the operator never saw the number.)
+    const out = { ok, msg: (document.getElementById('wizprobemsg') || {}).textContent || '',
+                  mz: S.mz, wosZ: WIZ.wosZ };
+    // exactly what the wizard's probez step does next (index.html:1871) - this is the origin
+    if (typeof (WIZ.wosZ ?? S.mz) === 'number')
+      await wcsSave({ z: +(WIZ.wosZ ?? S.mz).toFixed(3), project: WIZ.project });
+    out.wcsZ = WCS && WCS.z;
+    out.posted = (window.__wcsBody || []).slice(-1)[0] || '';
+    return out;
+  });
+  check('clearance: the page prints the firmware clearance (2.5), not its own literal',
+    c25.ok === true && /retracted 2\.5 mm/.test(c25.msg), c25.msg);
+  check('clearance: the stored origin Z is mz + the firmware clearance (2.5)',
+    typeof c25.wosZ === 'number' && Math.abs((c25.wosZ - c25.mz) - 2.5) < 1e-3 &&
+    Math.abs(c25.wcsZ - c25.wosZ) < 1e-3,
+    'wosZ ' + c25.wosZ + ' = mz ' + c25.mz + ' + 2.5, wcs.z ' + c25.wcsZ);
+  check('clearance: the saved /wcs.json carries that Z',
+    (() => { try { return Math.abs(JSON.parse(c25.posted).z - c25.wosZ) < 1e-3; } catch (e) { return false; } })(),
+    c25.posted);
+  machine.clearance_mm = 2;                        // the firmware default, for the rest of the walk
+  machine.mz = -88.958;
+  await page.evaluate(k => { WIZ.step = k.step; WIZ.done.z = k.donz; wizRender(); }, probePage);
+}
+
+{
+  // no probed surface and no saved origin: there is nothing to compare against, so it must
+  // not guess a height either - that guess is what drove the head into the top switch.
+  const n = () => sent.filter(c => /^G90 G53 G0 Z/.test(c)).length;
+  const keep = await page.evaluate(() => { const w = WCS; WCS = null; delete WIZ.wosZ; return !!w; });
+  const before = n();
+  await page.evaluate(async () => { await ensureClear('no reference'); });
+  await page.waitForTimeout(500);
+  const added = n() - before;
+  await page.evaluate(() => { WCS = { x: 0, y: 0, z: -88 }; });
+  check('clearance: with no reference at all it leaves Z alone instead of guessing a height',
+    added === 0, 'added ' + added + ' move(s), wcs was ' + keep);
+}
+{
+  // PROOF the model catches the bug that shipped: with no Z zero (after a reset/unlock) a
+  // work-coordinate "G0 Z5" is an absolute machine move to +5, i.e. through the top switch.
+  machine.state = 'Idle';
+  const wcoZ = wco.z;
+  wco.z = 0;                                   // this is what a reset leaves behind
+  const before = violations.length;
+  await page.evaluate(() => cmdLine('G90 G0 Z5 F300'));   // exactly what the old trace sent
+  await page.waitForTimeout(300);
+  wco.z = wcoZ;
+  check('controller model: the old absolute "G0 Z5" with no Z zero is caught as a move past home',
+    violations.length > before && /past the Z home/.test(violations[violations.length - 1]),
+    violations[violations.length - 1] || '(not caught)');
+  violations.length = before;                  // it was deliberate
+  machine.mz = -90.958;
+  machine.home_z = -80.958;
+}
+{
+  // ... and a probe that cannot reach the surface is NOT an alarm any more: G38.3 stops, the
+  // head is returned, and the run reports it (this is what used to bury the bit)
+  const keepSurface = machine.surface_mz;
+  machine.state = 'Idle'; machine.alarm = 0; machine.last_alarm = 0;
+  machine.mz = -80.958;                        // at the top, 10 mm+ away from any copper
+  machine.surface_mz = -115;                   // copper deeper than the search window
+  const before = violations.length;
+  const r = await page.evaluate(async () => { S.state = 'Idle'; S.homed = 7; return wizProbeZ(); });
+  await page.waitForTimeout(400);
+  const st = await page.evaluate(() => ({ state: S.state, msg: (document.getElementById('wizprobemsg') || {}).textContent }));
+  check('controller model: a probe that cannot reach the surface reports it, does not alarm, and does not zero',
+    // the page writes its message into #wizprobemsg, which only exists on the probe page -
+    // this check is about the machine state, so assert that and the recorded reason
+    r === false && st.state === 'Idle' &&
+    violations.length > before && /no contact/.test(violations[violations.length - 1]),
+    st.state + ' | ' + (st.msg || '') + ' | ' + (violations[violations.length - 1] || ''));
+  violations.length = before;
+  machine.surface_mz = keepSurface;
+  machine.state = 'Idle'; machine.alarm = 0; machine.last_alarm = 0;
+  machine.mz = -88.958;
+}
+check('probe: a refused motion is reported and NOT retried by the page (no double move)',
+  await (async () => {
+    const before = sent.length;
+    const ok = await page.evaluate(async () => {
+      const keep = window.runSeq;
+      window.runSeq = async () => false;
+      const r = await wizProbeZ();
+      window.runSeq = keep;
+      return r;
+    });
+    await page.waitForTimeout(600);
+    return ok === false && sent.length === before;
+  })(), 'sent grew by ' + sent.length + ' lines');
 
 // ---- version lives on the settings page, not in the header ---------------
 await page.evaluate(() => go('settings'));
@@ -1178,11 +1965,10 @@ check('flip page tells the operator to zero at the opposite corner in Y',
   await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
-let msg = '';
-page.once('dialog', async d => { try { msg = d.message(); await d.dismiss(); } catch (e) {} });
 sent.length = 0;
-await page.evaluate(() => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; wizTraceBoundary(); });
-await page.waitForTimeout(600);
+const dlgStale = await actionWithDialog(
+  `(async () => { S.homed = 0; WIZ.homedLatch = true; S.state = 'Idle'; await wizTraceBoundary(); })()`);
+const msg = dlgStale ? dlgStale.body : '';
 check('trace: refuses when the controller reports an unknown position, even with a stale latch',
   /Home the machine first/.test(msg) && sent.length === 0, msg || '(no dialog)');
 
@@ -1248,15 +2034,21 @@ const layerInfo = await page.evaluate(() => {
 });
 check('viewer draws every ticked file in its own colour',
   layerInfo.n >= 3 && new Set(layerInfo.colors).size >= 3, JSON.stringify(layerInfo));
-let delMsg = '';
-page.once('dialog', async d => { try { delMsg = d.message(); await d.dismiss(); } catch (e) {} });   // dismiss: no real delete
+let delMsg = '';                    // answered below, with Cancel: no real delete
 check('no per-row delete buttons (standard list)', (await page.evaluate(() => document.querySelectorAll('#flist button.mini').length)) === 0);
 check('the trash starts disabled', await page.evaluate(() => document.getElementById('ftrash').disabled));
 await page.evaluate(() => { const c = document.querySelector('#flist .selchk'); c.checked = true; c.onchange(); });
 check('ticking a row enables the trash', !(await page.evaluate(() => document.getElementById('ftrash').disabled)));
-await page.evaluate(() => document.getElementById('ftrash').click());
-await page.waitForTimeout(800);
-check('trash asks before deleting, naming the target', /^Delete \//.test(delMsg), delMsg || '(no dialog)');
+{
+  const run = page.evaluate(() => { document.getElementById('ftrash').click(); }).catch(() => null);
+  await page.waitForTimeout(600);
+  const d = await dlgInfo();
+  delMsg = d ? d.body : '';
+  await dlgPress('Cancel');        // cancel: nothing is deleted
+  await run;
+}
+check('trash asks before deleting, naming the target, in the app dialog',
+  /^Delete \//.test(delMsg), delMsg || '(no dialog)');
 check('the prompt does not claim folders must be empty', !/must be empty/i.test(delMsg), delMsg);
 
 // ---- console quick commands ---------------------------------------------
@@ -1283,9 +2075,14 @@ await page.evaluate(() => {
     return of.apply(this, arguments);
   };
 });
-let confirmMsg = '';
-page.once('dialog', async d => { try { if (d.type() === 'confirm') { confirmMsg = d.message(); await d.accept(); } else await d.dismiss(); } catch (e) {} });
-await page.evaluate(() => { FILES_SELECTED = ['/relay4']; filesDeleteSelected(); });
+const confirmMsg = await (async () => {
+  const run = page.evaluate(() => { FILES_SELECTED = ['/relay4']; return filesDeleteSelected(); }).catch(() => null);
+  await page.waitForTimeout(500);
+  const d = await dlgInfo();
+  await dlgPress('Delete');
+  await run;
+  return d ? d.body : '';
+})();
 await page.waitForTimeout(2500);
 const deleted = await page.evaluate(() => window.__deleted);
 check('deleting a folder removes its files first, the folder last',
@@ -1303,6 +2100,24 @@ check('travel moves are drawn in neutral grey, not the phase colour',
     paintLayers(c, c.__layers, {wcs:{x:0,y:0}, head:{x:999,y:999}});   // off-board head
     return true; }));
 
+{
+  // The Wizards page names two wizards the firmware does not have. Opening one must say so
+  // rather than silently landing on the main page (which looked like a broken tile).
+  await page.evaluate(() => { location.hash = '#/wizard-flat'; });
+  await page.waitForTimeout(700);
+  const d = await dlgInfo();
+  const shown = await page.evaluate(() => (document.querySelector('.page.on') || {}).id);
+  await dlgPress('OK');
+  check('a page the UI names but does not have explains itself instead of landing on Home',
+    shown === 'p-main' && !!d && /flatten/i.test(d.body), (shown || '?') + ' | ' + (d ? d.body.slice(0, 50) : 'no dialog'));
+  await page.evaluate(() => { location.hash = '#/wizards'; });
+  await page.waitForTimeout(400);
+}
+
+check('controller model: no motion invariant was broken during the whole walkthrough',
+  violations.length === 0, violations.slice(0, 4).join(' | '));
+check('no browser dialogs were used anywhere (alert/confirm/prompt)',
+  browserDialogs.length === 0, browserDialogs.join(' | '));
 check('no page errors during the walkthrough', errors.length === 0, errors.join('; '));
 
 await browser.close();

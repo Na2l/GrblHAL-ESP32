@@ -124,7 +124,74 @@ int main (void)
         }
     }
 
-    /* 7. cleared: back to nothing */
+    /* 7. a run that stops after N points KEEPS them (FIXBUG row 11): complete() fails, the
+       map is Invalid, the measurements survive, a resume re-enters probing at `count`, and
+       nothing applies compensation from a partial map. The failure path in the plugin must
+       not clear the grid - the points are measurements, not a guess. */
+    {
+        static const struct { uint8_t ix, iy; float z; } first[4] = {
+            { 0, 0, -2.500f }, { 0, 1, -2.400f }, { 0, 2, -2.300f }, { 1, 0, -2.450f }
+        };
+        static const struct { uint8_t ix, iy; float z; } rest[5] = {
+            { 1, 1, -2.350f }, { 1, 2, -2.300f }, { 2, 0, -2.500f },
+            { 2, 1, -2.450f }, { 2, 2, -2.400f }
+        };
+        int i;
+        unsigned kept;
+
+        heightmap_reset();
+        CHECK(heightmap_begin(3, -10.0f, -10.0f, 10.0f, 10.0f), "partial: begin a 3x3 grid");
+        for(i = 0; i < 4; i++)
+            heightmap_add_point(first[i].ix, first[i].iy, first[i].z);
+
+        kept = heightmap_get_live() ? (unsigned)heightmap_get_live()->count : 0u;
+        CHECK(!heightmap_complete(), "partial: a grid with 4 of 9 points does not complete");
+        CHECK(heightmap_get_state() == Heightmap_Invalid, "partial: the map is invalid, not ready");
+        CHECK(heightmap_get_live() != NULL && heightmap_get_live()->count == 4,
+              "partial: the 4 measured points are kept (count %u)", kept);
+        CHECK(heightmap_get() == NULL,
+              "partial: heightmap_get() still refuses it, so nothing applies compensation");
+        CHECK(!heightmap_offset(0.0f, 0.0f, -2.5f, &off),
+              "partial: no compensation is derived from a partial map");
+
+        CHECK(heightmap_resume_begin() && heightmap_get_state() == Heightmap_Probing &&
+              heightmap_get_live()->count == 4,
+              "resume: re-enters probing with the same 4 points (count %u)",
+              (unsigned)(heightmap_get_live() ? heightmap_get_live()->count : 0u));
+
+        for(i = 0; i < 5; i++)
+            heightmap_add_point(rest[i].ix, rest[i].iy, rest[i].z);
+
+        CHECK(heightmap_complete() && heightmap_get() != NULL && heightmap_get()->count == 9,
+              "resume: finishing the grid makes the map ready (count %u)",
+              (unsigned)(heightmap_get_live() ? heightmap_get_live()->count : 0u));
+        CHECK(heightmap_offset(0.0f, 0.0f, -2.5f, &off) && fabsf(off) < 1e-4f,
+              "resume: compensation at the centre is %.4f after the resume", (double)off);
+    }
+
+    /* 7b. the plugin's FAILURE path (heightmap_fail) must leave Invalid, not Probing.
+       Nothing else sets it there: complete() never runs on an aborted run, so the module
+       used to stay Probing, which refuses the next M102 - the resume - and hangs the page. */
+    {
+        heightmap_reset();
+        CHECK(heightmap_begin(3, 0.0f, 0.0f, 10.0f, 10.0f), "fail: begin a 3x3 grid");
+        for(int i = 0; i < 5; i++)
+            heightmap_add_point((uint8_t)(i / 3), (uint8_t)(i % 3), -2.5f);
+        heightmap_fail();
+        CHECK(heightmap_get_state() == Heightmap_Invalid, "fail: the run ends Invalid, not Probing");
+        CHECK(heightmap_get_live() != NULL && heightmap_get_live()->count == 5,
+              "fail: the 5 measured points survive");
+        CHECK(heightmap_get() == NULL, "fail: nothing applies compensation from a failed run");
+        CHECK(heightmap_resume_begin() && heightmap_get_state() == Heightmap_Probing &&
+              heightmap_get_live()->count == 5,
+              "fail: resume is possible after the failure (count %u)",
+              (unsigned)(heightmap_get_live() ? heightmap_get_live()->count : 0u));
+        heightmap_fail();
+        CHECK(heightmap_begin(3, 0.0f, 0.0f, 10.0f, 10.0f),
+              "fail: a new run may start again (begin is not refused)");
+    }
+
+    /* 8. cleared: back to nothing */
     heightmap_reset();
     CHECK(heightmap_get_live() == NULL && heightmap_get() == NULL, "reset: no map reported");
 

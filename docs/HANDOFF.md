@@ -50,6 +50,10 @@ pio run -e dlc32-max
 # app: .pio/build/dlc32-max/dlc32-max.bin
 ```
 
+- **After every flash, validate what the board actually sends**:
+  `node scripts/api_json_check.mjs http://<ip>` parses every endpoint and checks the fields
+  the page reads. The page tests all run against a JavaScript mock, so a malformed firmware
+  JSON (e.g. a missing brace in `/api/poll`) is invisible to them.
 - Recovery: `esptool.py --chip esp32s3 -p /dev/ttyUSB0 write_flash 0x10000 dlc32-max.bin`
   (or full image at `0x0`; stock 8 MB image + full dump in `backups/`, not in git).
 - A/B: keep the other slot on a known-good build; `$RS` reports slots,
@@ -85,6 +89,44 @@ pio run -e dlc32-max
   answers `Accept-Encoding: gzip` with `Content-Encoding: gzip` (108,348 B ->
   31,307 B, 71 % less; identity fallback byte-identical). `main/index_html.h`
   is gone - the page comes from the generated `main/app_assets.h`.
+
+## UI consistency pass (2026-12-05)
+
+The web page is one design language again; the walkthrough is 159/159 plus the 12
+heightmap checks, and no browser dialog may be used anywhere.
+
+- **One dialog.** `alert()`/`confirm()`/`prompt()` are gone from `main/index.html`
+  (32 call sites). Everything goes through `#dlg` - `dialogAlert`, `dialogConfirm`,
+  `dialogChoose` - with one question on screen at a time and `Esc` meaning cancel.
+  The browser's own dialog cannot be styled, queues behind itself and cannot show the
+  machine state, which is why the same app had two ways to ask one question.
+- **HALT is a dialog.** The floating `#haltfab`, the Move page's HALT and the wizard
+  footer control are removed; `#workdlg` is the only halt control, it opens by itself
+  for Run/Homing and for every blocking operation (Return to WCS, trace, probe), names
+  what is running, and never doubles with another dialog. `Hide` dismisses it until the
+  machine is idle; a new operation re-opens it. Jog is excluded on purpose.
+- **One clearance, and it is a floor.** `ensureClear()` keeps the head `PCB_RETRACT_MM`
+  (2 mm) above the surface this side was probed on (live `WIZ.wosZ`, else the saved origin's
+  machine Z) and does **nothing** when the head is already there. Machine coordinates,
+  clamped to `home_z`, never `G90 G0 Z5` (with no work zero that is an absolute move to +5,
+  i.e. through the top switch - the "zero and trace went all the way up" report).
+  Nothing moves before a probe: no approach lift, no XY jog. A 5 mm "approach" lift was
+  added on 12-05 and removed the same day - it made Probe Z probe from 5 mm too high and
+  end in `ALARM:5` (no contact), and the heightmap step then lifted the head again on top
+  of the probe's own retract.
+- **Return to WCS** decides on a live poll instead of the cached one (a stale "Alarm" a
+  moment after Unlock made it refuse), offers **Unlock ($X) and continue** in a real
+  alarm, names the step that failed, retries the `/wcs.json` read for ~40 s and again
+  after "Mount SD", and descends the last 5 mm with `G1 F200` (grbl ignores `F` on `G0`).
+  The tile is dimmed but **clickable** with no stored origin: it explains and offers a
+  retry or the wizard instead of silently ignoring taps (`pointer-events:none`).
+- **Heightmap view**: matrix and 3D are in work coordinates (X right, +Y away, far row at
+  the top) and the matrix is updated in place instead of cleared and rebuilt every poll.
+- **Page consistency**: the Job page's Resume/Pause/Stop now use the same handlers as the
+  Run card (`rt('7e')` stalls a pending tool change), the wizard's Resume tile opens the
+  PCB wizard instead of the Files page, the Job tile shows the job on the main page, the
+  `${ico('play')}` literal on the Job page is gone, and the help modal is a body child
+  (inside a hidden page it could not render).
 
 ## On the SD card (2026-11-25)
 
@@ -127,6 +169,11 @@ verify Edge).
   after a flip, so a stale map cannot be used against a new setup. A tool
   change without re-zeroing Z invalidates the reference - the wizard's flip
   step forces a re-zero for that reason.
+- **The map is published live while probing.** `GET /api/heightmap` returns the
+  points measured so far and `null` for the cells the probe has not reached, so
+  the matrix and the wizard's canvas fill in as the probe walks the grid
+  (`heightmap_get_live()` + `heightmap_json()`). This is reporting only:
+  `heightmap_get()`/`heightmap_offset()` still refuse anything but a complete map.
 
 - `docs/screens/` screenshots are partly **stale** (some show old breadcrumbs,
   old diagram, old wizard buttons). Regenerate after flow validation.

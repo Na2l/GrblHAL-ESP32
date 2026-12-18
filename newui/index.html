@@ -1,0 +1,1387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Air XY test · new UI</title>
+<style>
+  :root{ --bg:#0b1117; --panel:#111a24; --line:#22303e; --txt:#e9eef4; --dim:#8b98a5;
+         --blue:#4f9cf9; --green:#3ddc84; --red:#ff5c5c; --amber:#ffb020; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; }
+  body{ background:var(--bg); color:var(--txt); font:14px/1.45 system-ui,-apple-system,sans-serif; }
+  header{ display:flex; align-items:center; gap:14px; padding:8px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1{ font-size:15px; margin:0; font-weight:600; }
+  header .sub{ color:var(--dim); font-size:12px; }
+  #pill{ padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#233240; color:var(--dim); }
+  #pill.ok{ background:#12351f; color:var(--green); }
+  #pill.busy{ background:#122c4a; color:var(--blue); }
+  #pill.bad{ background:#3a1518; color:var(--red); }
+  #mstat{ font-size:11px; color:var(--dim); }
+  #dro{ margin-left:auto; display:flex; gap:14px; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  #dro .ax{ text-align:right; }
+  #dro .ax b{ font-size:17px; font-weight:600; }
+  #dro .ax span{ display:block; font-size:10px; color:var(--dim); }
+  main{ display:flex; gap:12px; padding:12px 14px; align-items:flex-start; }
+  #boardwrap{ position:relative; flex:1; min-width:0; }
+  #boardrow{ display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  #boardrow .mini{ padding:3px 9px; font-size:12px; }
+  #boardrow .hint{ font-size:11px; color:var(--dim); }
+  .canwrap{ position:relative; }
+  #board{ display:block; width:100%; background:#0b1117;
+          border:1px solid var(--line); border-radius:8px; }
+  #ovl{ display:block; width:100%; position:absolute; left:0; top:0;
+        pointer-events:none; background:transparent; border:none; }
+  aside{ width:342px; flex:none; display:flex; flex-direction:column; gap:10px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card h2{ margin:0 0 8px; font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--dim); }
+  select{ width:100%; background:#0e1620; color:var(--txt); border:1px solid var(--line);
+          border-radius:6px; padding:5px 6px; margin:0 0 6px; font:inherit; font-size:13px; }
+  .row{ display:flex; gap:6px; flex-wrap:wrap; }
+  button{ background:#1b2836; color:var(--txt); border:1px solid var(--line); border-radius:6px;
+          padding:6px 10px; cursor:pointer; font:inherit; font-size:13px; }
+  button:hover:not(:disabled){ background:#24344a; }
+  button:disabled{ opacity:.4; cursor:default; }
+  button.primary{ background:#173a5e; border-color:#2b5c8f; }
+  button.warn{ background:#3a2a12; border-color:#7a5a1e; color:var(--amber); }
+  #corners{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .kv{ display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12px; }
+  .kv b{ font-family:ui-monospace,Menlo,monospace; font-weight:500; }
+  .kv span{ color:var(--dim); }
+  #stats,#prog{ font-size:12px; color:var(--dim); margin-top:6px; }
+  #prog{ color:var(--amber); min-height:16px; }
+  #log{ max-height:170px; overflow-y:auto; font:11px/1.5 ui-monospace,Menlo,monospace; color:var(--dim); }
+  #log div{ white-space:pre-wrap; word-break:break-all; }
+  #log .err{ color:var(--red); }
+  #log .okk{ color:var(--green); }
+  .hint{ font-size:11px; color:var(--dim); margin-top:6px; }
+  /* heightmap dialog (reusable popup, window.HMDB) */
+  #hmdb{ position:fixed; inset:0; z-index:50; display:none; align-items:center;
+         justify-content:center; background:rgba(4,8,12,0.72); }
+  #hmdb .panel{ width:min(720px, 94vw); max-height:88vh; overflow-y:auto;
+                background:var(--panel); border:1px solid var(--line); border-radius:10px;
+                padding:14px 16px; box-shadow:0 12px 40px #000; }
+  #hmdb h3{ margin:0 0 4px; font-size:15px; }
+  #hmdb .sub{ font-size:12px; color:var(--dim); margin-bottom:10px; }
+  #hmStep{ font-size:13px; color:var(--amber); min-height:18px; margin:8px 0; }
+  #hmMsg{ font-size:12px; color:var(--dim); min-height:16px; }
+  #hmMsg.err{ color:var(--red); }
+  #hmJog{ display:flex; gap:6px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  #hmJog .z{ font-family:ui-monospace,Menlo,monospace; font-size:15px; min-width:90px; }
+  #hmTable{ border-collapse:collapse; margin:10px auto; font-family:ui-monospace,Menlo,monospace; }
+  #hmTable td{ border:1px solid var(--line); padding:3px 6px; font-size:11px; text-align:center; }
+  #hmMeta{ font-size:11px; color:var(--dim); margin-top:6px; }
+  #hmProg{ font-size:12px; color:var(--green); min-height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Air XY test</h1>
+  <span class="sub">new UI · board <b id="hdrBoard">–</b></span>
+  <span id="pill">connecting…</span>
+  <span id="mstat"></span>
+  <div id="dro">
+    <div class="ax"><b id="dx">–</b><span>work X</span></div>
+    <div class="ax"><b id="dy">–</b><span>work Y</span></div>
+    <div class="ax"><b id="dz">–</b><span>work Z</span></div>
+    <div class="ax"><b id="dmx">–</b><span>mach X</span></div>
+    <div class="ax"><b id="dmy">–</b><span>mach Y</span></div>
+    <div class="ax"><b id="dmz">–</b><span>mach Z</span></div>
+  </div>
+</header>
+<main>
+  <div id="boardwrap">
+    <div id="boardrow">
+      <button class="mini" onclick="zoomBy(document.getElementById('board'), 1.4)">＋</button>
+      <button class="mini" onclick="zoomBy(document.getElementById('board'), 1/1.4)">－</button>
+      <button class="mini" onclick="zoomReset(document.getElementById('board'))">fit</button>
+      <span class="hint">wheel / pinch to zoom, drag to pan, dbl-click to reset</span>
+    </div>
+    <div class="canwrap">
+      <canvas id="board"></canvas>
+      <canvas id="ovl"></canvas>
+    </div>
+  </div>
+  <aside>
+    <section class="card">
+      <h2>PCB file</h2>
+      <select id="selProject"></select>
+      <select id="selFile"></select>
+      <div class="row"><button id="btnLoad" class="primary">Load board</button></div>
+      <div id="checks" class="row" style="margin-top:6px"></div>
+      <div id="stats">nothing loaded</div>
+    </section>
+    <section class="card">
+      <h2>WCS · saved</h2>
+      <div class="kv" id="wcsKv"><span>loading…</span></div>
+      <div class="row" style="margin-top:8px"><button id="btnWcs" disabled>Go to WCS (0,0)</button></div>
+      <div class="hint">Moves the head to the saved work origin. Z stays where it is.</div>
+    </section>
+    <section class="card">
+      <h2>Air test · 10 mm above the board</h2>
+      <div class="row">
+        <button id="btnLift" disabled>Lift Z → 10 mm</button>
+        <button id="btnTour" disabled>Trace parameters (round trip)</button>
+      </div>
+      <select id="selTrace" style="margin-top:6px"></select>
+      <div id="traceInfo" class="hint"></div>
+      <div id="corners" style="margin-top:6px">
+        <button data-corner="0" disabled>C1</button>
+        <button data-corner="1" disabled>C2</button>
+        <button data-corner="2" disabled>C3</button>
+        <button data-corner="3" disabled>C4</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnHold" class="warn" disabled>Hold</button>
+        <button id="btnResume" class="warn" disabled>Resume</button>
+        <button id="btnHome" disabled>Home ($H)</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnHm">Heightmap…</button>
+        <button id="btnHmBoard">Heightmap on board: off</button>
+      </div>
+      <div class="hint">C1…C4 = the four corners of the selected trace parameter.
+        "Trace parameters (round trip)" walks C1→C2→C3→C4→C1 at the current Z.
+        Default parameter = the largest bounding box among the loaded files,
+        computed in the UI; pick another file in the selector to trace it.</div>
+      <div id="prog"></div>
+    </section>
+    <section class="card">
+      <h2>Event log</h2>
+      <div id="log"></div>
+      <div class="hint">Board painting: the stock page's paintLayers, verbatim.
+        Head motion: this page's interpolator + trail on an overlay canvas.</div>
+    </section>
+  </aside>
+</main>
+<script>
+'use strict';
+/* ---------------------------------------------------------------- API -- */
+// Same-origin when the controller serves this page (/newui); behind the dev
+// proxy on localhost every call goes through the '/m' prefix.
+const BASE = location.pathname.startsWith('/newui') ? '' : '/m';
+const api = (path, opts) => fetch(BASE + path, opts).then(r => r.json());
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const $ = s => document.querySelector(s);
+
+/* ------------------------------------------------------------- state --- */
+let S = null;                                  // last /api/poll
+let WCO = { x: 0, y: 0 };                      // machine - work, derived from poll
+let TRAVEL = null;                             // axis travel from /api/settings
+let FILES_CACHE = {};                          // folder -> file list, like the stock page
+let WCS_SAVED = null;                          // /wcs.json
+let DEFAULT_PROJECT = null;                    // the saved WCS's project, preferred on load
+let BOARD = null;                              // { all, checked, layers, corners, proj }
+let BOARD_RECT = null;                         // workpiece edge in work coords
+let CMD_TARGET = null;                         // commanded target while moving
+let TRACE_SRC = 'auto';                        // 'auto' = largest loaded bounding box
+let HM_BOARD = null;                           // heightmap for the board overlay
+let HM_ON = false;                             // draw the matrix on the board canvas
+let BUSY = false;                              // a sequence step is running
+let shown = null, target = null;               // smoothed vs reported head pos
+let vel = 0, trail = [], lastFrame = 0;
+let readyResolve;
+window.NUI_READY = new Promise(r => readyResolve = r);
+
+function log (msg, cls) {
+  const el = $('#log'), d = document.createElement('div');
+  if (cls) d.className = cls;
+  d.textContent = new Date().toTimeString().slice(0, 8) + '  ' + msg;
+  el.prepend(d);
+  while (el.childNodes.length > 80) el.removeChild(el.lastChild);
+}
+
+/* =========================================================================
+   BOARD RENDERING: verbatim port of the stock page (main/index.html).
+   parseToolpath / LAYER_COLORS / paintLayers / bindCanvasZoom / zoomBy /
+   zoomReset / travelLoad / bedRect / boardRectFor are copied as-is so the
+   new page draws exactly what the old wizard draws.
+   ========================================================================= */
+// ---- toolpath preview ------------------------------------------------------
+// parseToolpath() reads a phase file once (modal G0/G1, G90/G91); paintLayers()
+// draws any number of parsed layers in their own colour and adds the markers.
+const LAYER_COLORS = [
+  { re: /^top/i,              c: '#4f9cf9' },   // copper traces
+  { re: /^bottom/i,           c: '#8bb4f7' },
+  { re: /^drill/i,            c: '#ff5c5c' },   // holes
+  { re: /^profile|^outline/i, c: '#ffd166' }    // cut-out
+];
+function layerColor (name) {
+  const base = String(name).split('/').pop();     // "folder/top.nc" -> "top.nc"
+  for (const l of LAYER_COLORS) if (l.re.test(base)) return l.c;
+  return '#9aa7b4';
+}
+
+function parseToolpath (text) {
+  let x = 0, y = 0, absolute = true, motion = 1;
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  const cuts = [], rapids = [], holes = [];
+
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || line[0] === '(' || line[0] === ';' || line[0] === '%') continue;
+    if (line.indexOf('G90') >= 0) absolute = true;
+    if (line.indexOf('G91') >= 0) absolute = false;
+    const g = line.match(/G0*([0-3])\b/);
+    if (g) motion = +g[1];
+    const mz = line.match(/Z(-?\d*\.?\d+)/);
+    if (!/[XY]/.test(line)) {
+      // A plunge: Z down at the current position - that is a hole/drill point.
+      if (mz && parseFloat(mz[1]) < 0) holes.push([x, y]);
+      continue;
+    }
+    const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/);
+    if (!mx && !my) continue;
+    const nx = absolute ? (mx ? parseFloat(mx[1]) : x) : x + (mx ? parseFloat(mx[1]) : 0);
+    const ny = absolute ? (my ? parseFloat(my[1]) : y) : y + (my ? parseFloat(my[1]) : 0);
+    if (!isFinite(nx) || !isFinite(ny)) continue;
+    (motion === 0 ? rapids : cuts).push([x, y, nx, ny]);
+    minx = Math.min(minx, nx); maxx = Math.max(maxx, nx);
+    miny = Math.min(miny, ny); maxy = Math.max(maxy, ny);
+    x = nx; y = ny;
+  }
+
+  if (!isFinite(minx) || maxx === minx || maxy === miny) return null;
+  const dia = parseFloat((text.match(/\(TOOL DIAMETER:\s*([\d.]+)/i) || [])[1]);
+  return { cuts, rapids, holes, minx, maxx, miny, maxy,
+           tool: isFinite(dia) ? dia : 0 };
+}
+
+function paintLayers (canvas, layers, marks) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117';
+  ctx.fillRect(0, 0, W, H);
+
+  layers = (layers || []).filter(l => l && l.cuts);
+  canvas.__layers = layers;
+  canvas.__tp = layers[0] || null;
+  if (!layers.length) return;
+
+  const offX = (marks && marks.pos) ? (marks.pos.mx - marks.pos.x) : 0;
+  const offY = (marks && marks.pos) ? (marks.pos.my - marks.pos.y) : 0;
+
+  let minx = Math.min(...layers.map(l => l.minx)) + offX, maxx = Math.max(...layers.map(l => l.maxx)) + offX;
+  let miny = Math.min(...layers.map(l => l.miny)) + offY, maxy = Math.max(...layers.map(l => l.maxy)) + offY;
+
+  // The origin may extend the view (it sits just outside the copper); the head
+  // must not, or a head parked far away would shrink the whole board.
+  if (marks && marks.wcs) {         // the work origin, in machine coordinates
+    minx = Math.min(minx, marks.wcs.x + offX); maxx = Math.max(maxx, marks.wcs.x + offX);
+    miny = Math.min(miny, marks.wcs.y + offY); maxy = Math.max(maxy, marks.wcs.y + offY);
+  }
+  if (marks && marks.bed) {          // the machine is the frame of reference
+    minx = Math.min(minx, marks.bed.minx); maxx = Math.max(maxx, marks.bed.maxx);
+    miny = Math.min(miny, marks.bed.miny); maxy = Math.max(maxy, marks.bed.maxy);
+  }
+  const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
+  minx -= mx; maxx += mx; miny -= my; maxy += my;
+  canvas.__view = { minx, maxx, miny, maxy };
+
+  canvas.__marks = marks;
+  if (marks && marks.board) canvas.__board = marks.board;   // the poll repaints without it
+  bindCanvasZoom(canvas);
+
+  const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
+  const pad = 14;
+  const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
+  // ONE mapping for every view (see the toolpath canvas): work Y grows down the screen, so
+  // the origin corner is at the top-left and the bed extends toward the operator - the same
+  // convention as the origin diagram on the Set WCS page.
+  const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
+  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  // Rectangles arrive as min/max pairs, so the device corner is derived from both
+  // ends instead of assuming which one lands top-left.
+  const rectXY = (x0, x1, y0, y1) => {
+    const ax = px(x0), bx = px(x1), ay = py(y0), by = py(y1);
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+  };
+
+  const bed = marks && marks.bed;
+  if (bed) {
+    ctx.fillStyle = 'rgba(79,156,249,0.05)';
+    ctx.strokeStyle = 'rgba(139,152,165,0.35)';
+    ctx.lineWidth = 1;
+    const br = rectXY(bed.minx, bed.maxx, bed.miny, bed.maxy);
+    ctx.fillRect(br.x, br.y, br.w, br.h);
+    ctx.strokeRect(br.x, br.y, br.w, br.h);
+    ctx.fillStyle = 'rgba(139,152,165,0.8)';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('machine bed ' + (bed.maxx - bed.minx).toFixed(0) + ' × ' + (bed.maxy - bed.miny).toFixed(0) + ' mm',
+                 br.x + 6, br.y + 12);
+
+    // Fixed references: the home corner, and where the board is expected to sit
+    // (centred on the bed). They do not move when the offset changes.
+    ctx.fillStyle = '#ff5c5c';
+    ctx.beginPath(); ctx.arc(px(0), py(0), 4, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '10px sans-serif';
+    ctx.fillStyle = 'rgba(255,140,140,0.9)';
+    ctx.fillText('home', px(0) - 36, py(0) + 4);
+
+    if (marks && marks.board) {
+      const bwd = marks.board.maxx - marks.board.minx, bhd = marks.board.maxy - marks.board.miny;
+      const sx = (bed.maxx + bed.minx) / 2 - bwd / 2, sy = (bed.maxy + bed.miny) / 2 + bhd / 2;
+      ctx.strokeStyle = 'rgba(233,238,244,0.3)';
+      ctx.setLineDash([4, 5]);
+      const er = rectXY(sx, sx + bwd, sy - bhd, sy);
+      ctx.strokeRect(er.x, er.y, er.w, er.h);
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(233,238,244,0.5)';
+      ctx.fillText('expected position', er.x + 4, er.y + er.h - 4);
+    }
+  }
+
+  let board = marks && marks.board;
+  if (!board && !(marks && marks.noBoardRect)) {
+    const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
+    if (prof) {
+      const r = (prof.tool || 0) / 2;
+      board = { minx: prof.minx + r, maxx: prof.maxx - r,
+                miny: prof.miny + r, maxy: prof.maxy - r };
+    }
+  }
+  if (board) {
+    ctx.strokeStyle = 'rgba(233,238,244,0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    // `board` is work coordinates like the traces, so it takes the same offset;
+    // drawn raw it used to land outside the bed (work 0..60 in a machine frame).
+    const wr = rectXY(board.minx + offX, board.maxx + offX,
+                      board.miny + offY, board.maxy + offY);
+    ctx.strokeRect(wr.x, wr.y, wr.w, wr.h);
+    ctx.setLineDash([]);
+  }
+
+  // Before X0 Y0 is established the job is only a shadow of where it will be cut;
+  // once zeroed it is drawn solid.
+  const ghost = !!(marks && marks.ghost);
+
+  for (const l of layers) {
+    const col = ghost ? 'rgba(150,163,178,0.55)' : l.color;
+    if (l.holes && l.holes.length) {          // drills: show the holes themselves
+      ctx.fillStyle = col;
+      for (const [hx, hy] of l.holes) {
+        ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Travel moves are not part of the pattern: neutral grey, faint, so they do
+    // not read as a coloured phase (they used to look like stray segments).
+    ctx.strokeStyle = 'rgba(139,152,165,0.22)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
+    ctx.stroke();
+
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.2;          // stock page uses 0.9 - hairline at board scale,
+    ctx.lineCap = 'round';        // the routing stops reading as traces. Bold it.
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
+    ctx.stroke();
+  }
+
+  if (!marks) return;
+
+  // The overlay (target AND head) is drawn with the origin at the board corner
+  // shown in the diagram (the far-left corner), not at the numeric (0,0): the same
+  // shift is applied to both, so their relative positions are unchanged.
+  const dxs = (marks.board && marks.wcs ? marks.board.minx - marks.wcs.x : 0);
+  const dys = (marks.board && marks.wcs ? marks.board.maxy - marks.wcs.y : 0);
+
+  if (marks.wcs) {
+    const cx = px(marks.wcs.x + offX + dxs), cy = py(marks.wcs.y + offY + dys);
+    ctx.strokeStyle = '#3ddc84';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+    // A legend instead of text on top of the traces.
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#3ddc84';
+    ctx.fillText('WCS (corner 1)', 10, 16);
+  }
+
+  if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hx0 = px(marks.head.x + dxs), hy0 = py(marks.head.y + dys);   // same shift as the target
+    const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
+    const outside = hx !== hx0 || hy !== hy0;
+    ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
+    ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,92,92,0.55)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
+    ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+    if (outside) {
+      // Parked off the board: say so in the corner instead of leaving a lone dot
+      // whose meaning is anyone's guess.
+      const m = marks.machine;
+      const txt = 'head off board: work X' + marks.head.x.toFixed(0) + ' Y' + marks.head.y.toFixed(0)
+        + (m ? ' · machine X' + m.x.toFixed(0) + ' Y' + m.y.toFixed(0) : '');
+      ctx.font = '10px sans-serif';
+      ctx.fillStyle = 'rgba(255,92,92,0.85)';
+      const w = ctx.measureText(txt).width;
+      ctx.fillText(txt, W - w - 10, H - 10);
+    }
+  }
+}
+
+function bindCanvasZoom (canvas) {
+  if (!canvas || canvas.dataset.zoom) return;
+  canvas.dataset.zoom = '1';
+  canvas.__zoom = { k: 1, x: 0, y: 0 };
+  canvas.style.touchAction = 'none';
+  canvas.style.cursor = 'grab';
+
+  let drag = null;
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const z = canvas.__zoom;
+    z.k = Math.min(8, Math.max(0.5, z.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    repaint();
+  }, { passive: false });
+
+  canvas.addEventListener('pointerdown', e => {
+    drag = { x: e.clientX, y: e.clientY, zx: canvas.__zoom.x, zy: canvas.__zoom.y };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    canvas.__zoom.x = drag.zx + (e.clientX - drag.x);
+    canvas.__zoom.y = drag.zy + (e.clientY - drag.y);
+    repaint();
+  });
+  canvas.addEventListener('pointerup', e => {
+    drag = null; canvas.style.cursor = 'grab';
+    try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+  });
+  canvas.addEventListener('dblclick', () => {
+    canvas.__zoom = { k: 1, x: 0, y: 0 };
+    repaint();
+  });
+
+  function repaint () {
+    if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+  }
+}
+
+function zoomBy (canvas, f) {
+  if (!canvas) return;
+  canvas.__zoom = canvas.__zoom || { k: 1, x: 0, y: 0 };
+  canvas.__zoom.k = Math.min(8, Math.max(0.5, canvas.__zoom.k * f));
+  if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+}
+
+function zoomReset (canvas) {
+  if (!canvas) return;
+  canvas.__zoom = { k: 1, x: 0, y: 0 };
+  if (canvas.__marks) paintLayers(canvas, canvas.__layers || [], canvas.__marks);
+}
+
+async function travelLoad (tries) {
+  for (let i = 0; i < (tries || 4); i++) {
+    try {
+      const st = await api('/api/settings');
+      if (st && Array.isArray(st.axes)) {
+        const t = {};
+        st.axes.forEach(a => { t[a.letter] = a.travel; });
+        if (Object.keys(t).length) { TRAVEL = t; return; }
+      }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 600));
+  }
+}
+
+// The machine envelope in MACHINE coordinates - the frame everything is drawn in.
+function bedRect () {
+  if (!TRAVEL) return null;
+  return { minx: Math.min(TRAVEL.X || 0, 0), maxx: Math.max(TRAVEL.X || 0, 0),
+           miny: Math.min(TRAVEL.Y || 0, 0), maxy: Math.max(TRAVEL.Y || 0, 0) };
+}
+
+// The workpiece edge, taken from the profile file whether or not it is ticked:
+// the operator needs the board boundary, not only the traces.
+async function boardRectFor (folder, cacheKey) {
+  let files = FILES_CACHE[cacheKey || folder] || [];
+  if (!files.length) {
+    try { const r = await api('/api/files?path=' + encodeURIComponent('/' + (folder || '')));
+          files = r.files || []; FILES_CACHE[cacheKey || folder] = files;
+        } catch (e) { return null; }
+  }
+  const f = files.find(x => !x.d && /^(profile|outline)\b/i.test(x.n));
+  if (!f) return null;
+  try {
+    const r = await fetch(BASE + '/api/file?path=/' + [folder, f.n].filter(Boolean).map(encodeURIComponent).join('/'), {cache:'no-store'});
+    if (!r.ok) return null;
+    const tp = parseToolpath(await r.text());
+    if (!tp) return null;
+    const r2 = (tp.tool || 0) / 2;
+    return { minx: tp.minx + r2, maxx: tp.maxx - r2, miny: tp.miny + r2, maxy: tp.maxy - r2 };
+  } catch (e) { return null; }
+}
+/* ====================== end of verbatim stock-page code ================== */
+
+/* ------------------------------------------------- this page's own glue -- */
+async function fetchText (path, fallback) {
+  // The controller answers missing files with HTTP 200 + {"ok":false,...};
+  // that must not be mistaken for file content.
+  const grab = async url => {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const t = await r.text();
+      return t.startsWith('{"ok":false') ? null : t;
+    } catch (e) { return null; }
+  };
+  const t = await grab(BASE + path);
+  if (t !== null) return t;
+  if (fallback) return await grab(fallback);
+  return null;
+}
+
+function marksNow () {
+  // head is deliberately NOT passed: paintLayers' own head dot would fight the
+  // interpolated head + trail this page draws on the overlay canvas.
+  // bed/board passed as null on purpose: that switches OFF the stock page's
+  // bed frame, home dot and "expected position" rect, and lands the WCS cross
+  // on the true origin (dxs/dys fall to 0). The dashed board rect still comes
+  // from the profile layer inside paintLayers itself.
+  return { wcs: { x: 0, y: 0 },
+           pos: S ? { mx: S.mx, my: S.my, x: S.x, y: S.y } : null,
+           machine: S ? { x: S.mx, y: S.my } : null,
+           board: null, bed: null, ghost: false, noBoardRect: true };
+}
+
+function repaint () {
+  paintLayers($('#board'), BOARD ? BOARD.layers : [], marksNow());
+  sizeCanvases();
+}
+
+function sizeCanvases () {
+  const wrap = $('.canwrap');
+  const w = wrap.clientWidth, h = Math.max(420, window.innerHeight - 170);
+  for (const id of ['board', 'ovl']) {
+    const c = document.getElementById(id);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  }
+}
+
+async function loadProjectList () {
+  const sel = $('#selProject'); sel.innerHTML = '';
+  let dirs = [];
+  try {
+    const r = await api('/api/files?path=/');
+    dirs = (r.files || []).filter(f => f.d).map(f => f.n);
+  } catch (e) { log('file list failed: ' + e, 'err'); }
+  for (const d of dirs) { const o = document.createElement('option'); o.value = o.textContent = d; sel.append(o); }
+  // The card holds several relay4 variants with DIFFERENT top.nc files; the
+  // copper-routing one is the one the saved WCS names. Pick it, else relay4_1l.
+  if (DEFAULT_PROJECT && dirs.includes(DEFAULT_PROJECT)) sel.value = DEFAULT_PROJECT;
+  else if (dirs.includes('relay4_1l')) sel.value = 'relay4_1l';
+}
+
+async function loadFileList () {
+  const sel = $('#selFile'), proj = $('#selProject').value;
+  sel.innerHTML = '';
+  let files = [];
+  try {
+    const r = await api('/api/files?path=/' + encodeURIComponent(proj));
+    files = (r.files || []).filter(f => !f.d).map(f => f.n);
+    FILES_CACHE[proj] = files;
+  } catch (e) {}
+  for (const f of files) { const o = document.createElement('option'); o.value = o.textContent = f; sel.append(o); }
+  if (files.includes('top.nc')) sel.value = 'top.nc';
+  else if (files.length) sel.value = files[0];
+}
+
+async function loadBoard () {
+  const proj = $('#selProject').value;
+  $('#stats').textContent = 'loading ' + proj + ' …';
+  let names = [];
+  try {
+    const r = await api('/api/files?path=/' + encodeURIComponent(proj));
+    names = (r.files || []).filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n)).map(f => f.n);
+    FILES_CACHE[proj] = (r.files || []).filter(f => !f.d).map(f => f.n);
+  } catch (e) {}
+  const want = $('#selFile').value;
+  if (want && names.includes(want)) names = [want, ...names.filter(n => n !== want)];
+  const all = [];
+  for (const n of names) {
+    const text = await fetchText('/api/file?path=' + encodeURIComponent('/' + proj + '/' + n), '/data/' + n);
+    if (!text) continue;
+    const tp = parseToolpath(text);
+    if (tp) all.push({ name: n, color: layerColor(n), ...tp });
+  }
+  if (!all.length) { $('#stats').textContent = 'no readable G-code in ' + proj; return; }
+
+  const profL = all.find(l => /^(profile|outline)/i.test(l.name));
+  BOARD_RECT = profL ? traceBox(profL) : null;   // drawn outline == traced box
+  BOARD = { all, checked: new Set(all.map(l => l.name)), layers: all, corners: [], proj };
+  buildTraceSelect();
+  refreshCorners();
+  $('#hdrBoard').textContent = proj;
+  renderChecks();
+  applyChecks();
+  log('loaded ' + proj + ': ' + all.map(l => l.name).join(', '), 'okk');
+}
+
+// The trace parameter: which loaded file's bounding box the round trip walks.
+// 'auto' picks the LARGEST bounding area computed in the UI (for relay4_1l_cu
+// that is profile.nc - the board outline - not the copper); the selector lets
+// the operator pick any single file instead.
+// For profile/outline files the raw box is the CUTOUT path envelope, which by
+// CAM design sits outside the board edge (tool radius + cutout margin), so
+// tracing it walks off the board / out of the WCS. Shrink it to the workpiece
+// outline and clamp to the WCS origin instead.
+function traceBox (l) {
+  if (/^(profile|outline)/i.test(l.name)) {
+    const m = (l.tool || 0) / 2 + 1;      // tool radius + 1 mm cutout margin
+    return { minx: Math.max(0, l.minx + m), maxx: l.maxx - m,
+             miny: Math.max(0, l.miny + m), maxy: l.maxy - m };
+  }
+  return { minx: l.minx, maxx: l.maxx, miny: l.miny, maxy: l.maxy };
+}
+
+function traceLayer () {
+  if (!BOARD || !BOARD.all.length) return null;
+  if (TRACE_SRC !== 'auto') {
+    const l = BOARD.all.find(x => x.name === TRACE_SRC);
+    if (l) return l;
+  }
+  const area = l => { const b = traceBox(l); return (b.maxx - b.minx) * (b.maxy - b.miny); };
+  return BOARD.all.reduce((a, b) => (area(b) > area(a) ? b : a));
+}
+
+function refreshCorners () {
+  const l = traceLayer();
+  if (!l || !BOARD) return;
+  const b = traceBox(l);
+  BOARD.corners = [
+    { x: b.minx, y: b.miny, label: 'C1' }, { x: b.maxx, y: b.miny, label: 'C2' },
+    { x: b.maxx, y: b.maxy, label: 'C3' }, { x: b.minx, y: b.maxy, label: 'C4' },
+  ];
+  const el = $('#traceInfo');
+  if (el) el.textContent = 'tracing ' + l.name + ': ' +
+    (b.maxx - b.minx).toFixed(1) + ' × ' + (b.maxy - b.miny).toFixed(1) + ' mm' +
+    (TRACE_SRC === 'auto' ? ' (largest, auto)' : ' (selected)') +
+    (/^(profile|outline)/i.test(l.name) ? ' (workpiece outline, inside WCS)' : '');
+}
+
+function buildTraceSelect () {
+  const sel = $('#selTrace'); sel.innerHTML = '';
+  const oAuto = document.createElement('option');
+  oAuto.value = 'auto'; oAuto.textContent = 'Largest parameter (auto)';
+  sel.append(oAuto);
+  for (const l of BOARD.all) {
+    const o = document.createElement('option');
+    o.value = o.textContent = l.name;
+    sel.append(o);
+  }
+  sel.value = TRACE_SRC;
+}
+
+function renderChecks () {
+  const row = $('#checks'); row.innerHTML = '';
+  for (const l of BOARD.all) {
+    const lab = document.createElement('label');
+    lab.style.cssText = 'font-size:12px;color:var(--dim);margin-right:10px;white-space:nowrap';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = BOARD.checked.has(l.name);
+    cb.onchange = () => { if (cb.checked) BOARD.checked.add(l.name); else BOARD.checked.delete(l.name); applyChecks(); };
+    const sw = document.createElement('span');
+    sw.style.cssText = 'display:inline-block;width:8px;height:8px;border-radius:2px;background:' + l.color + ';margin:0 4px';
+    lab.append(cb, sw, document.createTextNode(l.name));
+    row.append(lab);
+  }
+}
+
+function applyChecks () {
+  if (!BOARD) return;
+  BOARD.layers = BOARD.all.filter(l => BOARD.checked.has(l.name));
+  $('#stats').textContent =
+    BOARD.layers.map(l => l.name + ' ' + l.cuts.length + 'c' + (l.holes.length ? '/' + l.holes.length + 'h' : '')).join(' · ') +
+    (BOARD_RECT ? ' · board ' + (BOARD_RECT.maxx - BOARD_RECT.minx).toFixed(1) + ' × ' + (BOARD_RECT.maxy - BOARD_RECT.miny).toFixed(1) + ' mm' : '');
+  repaint();
+}
+
+/* --------------------------------------------- motion overlay (new logic) */
+// The stock page's mapping, recomputed here so the overlay lands exactly on
+// the painted board (same __view / __zoom the painter stored on the canvas).
+function overlayMap () {
+  const c = $('#board'); const v = c.__view; const z = c.__zoom || { k: 1, x: 0, y: 0 };
+  if (!v) return null;
+  const W = c.width, H = c.height, pad = 14;
+  const k0 = Math.min((W - 2 * pad) / (v.maxx - v.minx), (H - 2 * pad) / (v.maxy - v.miny));
+  return {
+    px: val => (pad + (val - v.minx) * k0 - W / 2) * z.k + W / 2 + z.x,
+    py: val => (pad + (val - v.miny) * k0 - H / 2) * z.k + H / 2 + z.y,
+  };
+}
+
+function drawOverlay () {
+  const c = $('#ovl'), ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - lastFrame) / 1000 || 0.016);
+  lastFrame = now;
+
+  const m = overlayMap();
+  if (m && target && !shown) shown = { x: target.x, y: target.y };
+  if (m && target && shown) {
+    const a = 1 - Math.exp(-dt * 9);
+    const px0 = shown.x, py0 = shown.y;
+    shown.x += (target.x - shown.x) * a;
+    shown.y += (target.y - shown.y) * a;
+    if (Math.hypot(target.x - shown.x, target.y - shown.y) < 0.004) { shown.x = target.x; shown.y = target.y; }
+    vel = Math.hypot(shown.x - px0, shown.y - py0) / dt;
+    if (!trail.length || Math.hypot(shown.x - trail[trail.length - 1].x, shown.y - trail[trail.length - 1].y) > 0.05)
+      trail.push({ x: shown.x, y: shown.y, t: now });
+  }
+  while (trail.length && (now - trail[0].t > 8000 || trail.length > 500)) trail.shift();
+
+  if (m) {
+    // work coords -> the painter's machine-frame screen coords
+    const offX = (S ? S.mx - S.x : 0), offY = (S ? S.my - S.y : 0);
+    // Heightmap on the board: one coloured cell per probed grid point at its
+    // physical position (work coords, Y down like the board view), sign-coloured
+    // and translucent so the copper stays visible underneath.
+    if (HM_ON && HM_BOARD && HM_BOARD.n && HM_BOARD.z) {
+      const n = HM_BOARD.n;
+      // Visual-only framing: the grid block (probe points +/- half a cell) is
+      // remapped linearly onto the board rectangle so the coloured block covers
+      // and centres on the picture. Data, probe positions and compensation are
+      // untouched - this transform exists in the drawing code alone.
+      const gx0 = HM_BOARD.x0 - HM_BOARD.dx / 2;
+      const gx1 = HM_BOARD.x0 + (n - 1) * HM_BOARD.dx + HM_BOARD.dx / 2;
+      const gy0 = HM_BOARD.y0 - HM_BOARD.dy / 2;
+      const gy1 = HM_BOARD.y0 + (n - 1) * HM_BOARD.dy + HM_BOARD.dy / 2;
+      let vx = 1, vy = 1, bx0 = gx0, by0 = gy0;
+      if (BOARD_RECT && gx1 > gx0 && gy1 > gy0) {
+        vx = (BOARD_RECT.maxx - BOARD_RECT.minx) / (gx1 - gx0);
+        vy = (BOARD_RECT.maxy - BOARD_RECT.miny) / (gy1 - gy0);
+        bx0 = BOARD_RECT.minx; by0 = BOARD_RECT.miny;
+      }
+      const visX = v => (v - gx0) * vx + bx0;
+      const visY = v => (v - gy0) * vy + by0;
+      for (let ix = 0; ix < n; ix++) {
+        for (let iy = 0; iy < n; iy++) {
+          const v = HM_BOARD.z[ix * n + iy];
+          if (v == null) continue;
+          const a = Math.min(1, Math.abs(v) / 0.2);
+          const h = Math.abs(v) < 0.001 ? 120 : (v < 0 ? 0 : 48);
+          const l = h === 0 ? 45 - 15 * a : h === 48 ? 48 - 12 * a : 36;
+          const s = h === 0 ? 70 : h === 48 ? 75 : 65;
+          const cx = visX(HM_BOARD.x0 + ix * HM_BOARD.dx);
+          const cy = visY(HM_BOARD.y0 + iy * HM_BOARD.dy);
+          const hw = HM_BOARD.dx / 2 * vx, hh = HM_BOARD.dy / 2 * vy;
+          const x0 = m.px(cx - hw + offX), x1 = m.px(cx + hw + offX);
+          const y0 = m.py(cy - hh + offY), y1 = m.py(cy + hh + offY);
+          ctx.fillStyle = 'hsla(' + h + ',' + s + '%,' + l + '%,0.45)';
+          ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+          ctx.strokeStyle = 'rgba(233,238,244,0.25)';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+          // the value itself, when the cell is big enough to hold it legibly
+          const wpx = Math.abs(x1 - x0), hpx = Math.abs(y1 - y0);
+          if (wpx >= 30 && hpx >= 14) {
+            const fs = Math.max(8, Math.min(12, hpx * 0.4));
+            ctx.font = fs + 'px sans-serif';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 3;
+            ctx.fillStyle = 'rgba(255,255,255,0.92)';
+            ctx.fillText(v.toFixed(3), (x0 + x1) / 2, (y0 + y1) / 2);
+            ctx.shadowBlur = 0; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+          }
+        }
+      }
+    }
+    // board outline: same box the trace parameter walks, drawn dashed so the
+    // operator sees the head stay on the workpiece.
+    if (BOARD_RECT) {
+      const x0 = m.px(BOARD_RECT.minx + offX), y0 = m.py(BOARD_RECT.miny + offY);
+      const x1 = m.px(BOARD_RECT.maxx + offX), y1 = m.py(BOARD_RECT.maxy + offY);
+      ctx.strokeStyle = 'rgba(233,238,244,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+      ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.setLineDash([]);
+    }
+    for (let i = 1; i < trail.length; i++) {
+      const alpha = Math.max(0, 1 - (now - trail[i].t) / 8000) * 0.55;
+      if (alpha <= 0.01) continue;
+      ctx.strokeStyle = 'rgba(255,176,32,' + alpha.toFixed(3) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(m.px(trail[i - 1].x + offX), m.py(trail[i - 1].y + offY));
+      ctx.lineTo(m.px(trail[i].x + offX), m.py(trail[i].y + offY));
+      ctx.stroke();
+    }
+    if (CMD_TARGET) {
+      const x = m.px(CMD_TARGET.x + offX), y = m.py(CMD_TARGET.y + offY);
+      ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x + 14, y);
+      ctx.moveTo(x, y - 14); ctx.lineTo(x, y + 14); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#3ddc84'; ctx.font = '11px sans-serif';
+      ctx.fillText('→ ' + (CMD_TARGET.label || 'target'), x + 12, y + 16);
+    }
+    if (shown) {
+      const hx = m.px(shown.x + offX), hy = m.py(shown.y + offY);
+      ctx.fillStyle = '#ff5c5c';
+      ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,92,92,0.75)'; ctx.lineWidth = 0.9;
+      ctx.beginPath(); ctx.moveTo(hx - 10, hy); ctx.lineTo(hx + 10, hy);
+      ctx.moveTo(hx, hy - 10); ctx.lineTo(hx, hy + 10); ctx.stroke();
+      if (vel > 0.05) {
+        ctx.fillStyle = 'rgba(233,238,244,0.75)'; ctx.font = '10px sans-serif';
+        ctx.fillText(vel.toFixed(1) + ' mm/s', hx + 12, hy - 8);
+      }
+    }
+  }
+  requestAnimationFrame(drawOverlay);
+}
+
+/* ------------------------------------------------------------ poll ------ */
+function canMove () {
+  if (!S || BUSY) return false;
+  if (S.alarm || S.limits) return false;
+  if (((S.homed || 0) & 7) !== 7) return false;
+  return !['Alarm', 'Door', 'E-Stop', 'Homing', 'Tool change'].includes(S.state);
+}
+
+// Homing does not require being homed first - only a quiet, idle controller.
+function canHome () {
+  if (!S || BUSY) return false;
+  if (S.alarm || S.limits) return false;
+  return !['Alarm', 'Door', 'E-Stop', 'Homing', 'Tool change'].includes(S.state);
+}
+
+function updatePill () {
+  const p = $('#pill');
+  if (!S) { p.textContent = 'no controller'; p.className = 'bad'; return; }
+  p.textContent = S.state + (S.alarm ? ' · alarm ' + S.alarm : '');
+  p.className = (S.alarm || S.state === 'Alarm' || S.state === 'Door' || S.state === 'E-Stop') ? 'bad'
+    : (S.state === 'Idle' && !BUSY ? 'ok' : 'busy');
+  $('#mstat').textContent = 'homed ' + (S.homed & 7) + '/7 · limits ' + S.limits +
+    ' · feed ' + (S.fr != null ? S.fr : '?') + '% · up ' + Math.round((S.uptime || 0) / 60000) + ' min';
+}
+
+function updateDro () {
+  if (!S) return;
+  $('#dx').textContent = S.x.toFixed(3);
+  $('#dy').textContent = S.y.toFixed(3);
+  $('#dz').textContent = S.z.toFixed(3);
+  $('#dmx').textContent = S.mx.toFixed(2);
+  $('#dmy').textContent = S.my.toFixed(2);
+  $('#dmz').textContent = S.mz.toFixed(2);
+}
+
+function updateButtons () {
+  const ok = canMove();
+  $('#btnWcs').disabled = !ok;
+  $('#btnLift').disabled = !ok;
+  $('#btnTour').disabled = !ok;
+  document.querySelectorAll('#corners button').forEach(b => { b.disabled = !ok; });
+  $('#btnHold').disabled = !S;
+  $('#btnResume').disabled = !S;
+  $('#btnHome').disabled = !canHome();
+  $('#btnLoad').disabled = BUSY;
+}
+
+let polling = false;
+async function pollNow () {
+  if (polling) return;                 // never stack polls on a slow controller
+  polling = true;
+  try {
+    const r = await api('/api/poll');
+    S = r;
+    WCO = { x: r.mx - r.x, y: r.my - r.y };
+    target = { x: r.x, y: r.y };
+    updatePill(); updateDro(); updateButtons(); renderWcs();
+    repaint();
+  } catch (e) {
+    const p = $('#pill'); p.textContent = 'controller offline'; p.className = 'bad';
+  } finally { polling = false; }
+}
+async function pollFresh () {
+  const r = await api('/api/poll');
+  S = r; WCO = { x: r.mx - r.x, y: r.my - r.y }; target = { x: r.x, y: r.y };
+  return r;
+}
+
+/* ---------------------------------------------------------- motion ------ */
+// Wait for a quiet controller before sending: enqueue_gcode() refuses with
+// "busy" while the machine is Jogging/Holding or the buffer is still draining.
+async function hmWaitIdle (timeoutMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < (timeoutMs || 30000)) {
+    const s = await pollFresh();
+    if (s.alarm) throw new Error('controller fault: alarm ' + s.alarm);
+    if (s.state === 'Idle') return s;
+    await sleep(250);
+  }
+  const s = await pollFresh();
+  if (s.state !== 'Idle') throw new Error('controller not idle (state ' + s.state + ')');
+  return s;
+}
+
+async function send (line) {
+  let last = null, ok = false;
+  for (let i = 0; i < 24 && !ok; i++) {
+    try {
+      const r = await api('/api/command', { method: 'POST', body: line });
+      ok = !!(r && r.ok); last = r;
+    } catch (e) { last = { msg: String(e) }; }
+    if (!ok) await hmWaitIdle(3000).catch(() => {});
+  }
+  if (!ok) throw new Error('command refused: ' + JSON.stringify(last) +
+                           ' state ' + ((S && S.state) || '?'));
+  log('→ ' + line);
+}
+
+async function settle (pred, what, timeoutMs) {
+  const t0 = Date.now(); let hits = 0;
+  while (Date.now() - t0 < (timeoutMs || 60000)) {
+    const s = await pollFresh();
+    if (s.alarm || s.limits)
+      throw new Error('controller fault: ' + JSON.stringify({ state: s.state, alarm: s.alarm, limits: s.limits }));
+    if (pred(s)) { if (++hits >= 3) return s; } else hits = 0;
+    await sleep(180);
+  }
+  throw new Error('timeout waiting for ' + what);
+}
+
+function prog (t) { $('#prog').textContent = t || ''; }
+
+async function goXY (x, y, label) {
+  CMD_TARGET = { x, y, label };
+  await send('G21 G90 G54 G0 X' + x.toFixed(3) + ' Y' + y.toFixed(3));
+  const s = await settle(s2 => Math.abs(s2.x - x) < 0.25 && Math.abs(s2.y - y) < 0.25, 'XY ' + label);
+  log('reached ' + label + ' @ X' + s.x.toFixed(3) + ' Y' + s.y.toFixed(3), 'okk');
+  CMD_TARGET = null;
+  return s;
+}
+
+async function gotoWcs () {
+  BUSY = true; updateButtons(); prog('going to WCS …');
+  try { await goXY(0, 0, 'WCS'); prog('at WCS'); }
+  catch (e) { log(e.message, 'err'); prog(''); }
+  finally { BUSY = false; updateButtons(); }
+}
+
+async function lift10 () {
+  BUSY = true; updateButtons(); prog('lifting Z …');
+  try {
+    if (S && S.z >= 9.85) { log('already at Z height (' + S.z.toFixed(2) + ')', 'okk'); prog('Z already clear'); return; }
+    await send('G21 G90 G54 G0 Z10');
+    const s = await settle(s2 => s2.z > 9.7, 'Z 10 mm', 45000);
+    log('Z at ' + s.z.toFixed(3) + ' — 10 mm above the work plane', 'okk');
+    prog('Z10 reached');
+  } catch (e) { log(e.message, 'err'); prog(''); }
+  finally { BUSY = false; updateButtons(); }
+}
+
+async function goCorner (i) {
+  const k = BOARD.corners[i];
+  prog(k.label + ' …');
+  try { await goXY(k.x, k.y, k.label); prog(k.label + ' reached'); }
+  catch (e) { log(e.message, 'err'); prog(''); throw e; }
+}
+
+async function tour () {
+  BUSY = true; updateButtons();
+  // Full round trip: closed loop around the loaded trace's copper bounds,
+  // ending back at C1. The loop geometry is a parameter of the trace file's
+  // bounding rectangle (the trace's parameters), not hardcoded stops.
+  const loop = [0, 1, 2, 3, 0];
+  try {
+    for (const i of loop) { await goCorner(i); await sleep(600); }
+    prog('tour done — full round trip, back at C1');
+    log('corner tour complete (round trip)', 'okk');
+  } catch (e) { /* goCorner already logged */ }
+  finally { BUSY = false; updateButtons(); }
+}
+
+async function rt (hex, what) {
+  try { await api('/api/realtime?c=' + hex); log(what + ' sent', 'okk'); }
+  catch (e) { log(what + ' failed: ' + e, 'err'); }
+}
+
+/* ============================================ heightmap dialog (reusable) */
+// Self-contained popup: window.HMDB.open({onDone,onClose}) can be called from
+// anywhere on this page (or from the console). Drives the agreed flow:
+//   1. prompt the operator to jog Z to >= 5 mm above the board (jog buttons here);
+//   2. Continue: XY to the copper centre (top.nc), probe.z (probe -> zero Z -> retract);
+//   3. lift to work Z1 (~1 mm above the new Z0);
+//   4. move to the PCB corner (copper min corner), M102 sweep over the copper area;
+//   5. show the resulting matrix in this dialog.
+let HMDB = null;
+
+function hmCopperBounds () {
+  if (!BOARD) return null;
+  const l = BOARD.all.find(x => /^top/i.test(x.name)) || BOARD.all.find(x => x.cuts.length);
+  if (l) return { minx: l.minx, maxx: l.maxx, miny: l.miny, maxy: l.maxy,
+                  cx: (l.minx + l.maxx) / 2, cy: (l.miny + l.maxy) / 2 };
+  if (BOARD_RECT) return { minx: BOARD_RECT.minx, maxx: BOARD_RECT.maxx,
+                            miny: BOARD_RECT.miny, maxy: BOARD_RECT.maxy,
+                            cx: (BOARD_RECT.minx + BOARD_RECT.maxx) / 2,
+                            cy: (BOARD_RECT.miny + BOARD_RECT.maxy) / 2 };
+  return null;
+}
+
+function hmEnsure () {
+  if (HMDB) return HMDB;
+  const el = document.createElement('div');
+  el.id = 'hmdb';
+  el.innerHTML =
+    '<div class="panel">' +
+    '<h3>Heightmap</h3>' +
+    '<div class="sub">probe sweep over the loaded copper area — reusable dialog</div>' +
+    '<div id="hmJog">' +
+      '<button data-hmjog="-1">Z −1</button><button data-hmjog="-0.1">Z −0.1</button>' +
+      '<button data-hmjog="0.1">Z +0.1</button><button data-hmjog="1">Z +1</button>' +
+      '<span class="z" id="hmZ">Z –</span>' +
+    '</div>' +
+    '<div id="hmStep"></div><div id="hmMsg"></div><div id="hmProg"></div>' +
+    '<div id="hmOut"></div>' +
+    '<div class="row" style="margin-top:10px">' +
+      '<button id="hmGo" class="primary">Continue</button>' +
+      '<button id="hmClose">Close</button>' +
+    '</div></div>';
+  document.body.append(el);
+  const msgEl = el.querySelector('#hmMsg');
+  HMDB = {
+    el, go: el.querySelector('#hmGo'), step: el.querySelector('#hmStep'),
+    msg: el.querySelector('#hmMsg'), prog: el.querySelector('#hmProg'),
+    out: el.querySelector('#hmOut'), z: el.querySelector('#hmZ'),
+    running: false, timer: null, opts: {},
+    isOpen () { return el.style.display === 'flex'; },
+    setMsg (t, err) { msgEl.textContent = t || ''; msgEl.className = err ? 'err' : ''; },
+  };
+  el.querySelectorAll('[data-hmjog]').forEach(b => {
+    b.onclick = async () => {
+      if (!S || BUSY || !['Idle', 'Jog'].includes(S.state)) return;
+      try { await api('/api/jog?axis=z&d=' + b.dataset.hmjog + '&feed=300'); }
+      catch (e) { HMDB.setMsg('jog refused: ' + e, true); }
+    };
+  });
+  HMDB.go.onclick = () => hmRun().catch(e => HMDB.setMsg(e.message, true));
+  el.querySelector('#hmClose').onclick = () => {
+    const cb = HMDB.opts.onClose;
+    HMDB.el.style.display = 'none';
+    HMDB.running = false;
+    if (cb) cb();
+  };
+  HMDB.timer = setInterval(() => {
+    if (!HMDB.isOpen()) return;
+    HMDB.z.textContent = S ? 'Z ' + S.z.toFixed(3) : 'Z –';
+    const ok = S && ['Idle', 'Jog'].includes(S.state) && !BUSY;
+    el.querySelectorAll('[data-hmjog]').forEach(b => { b.disabled = !ok; });
+    if (!HMDB.running) HMDB.go.disabled = !ok;
+  }, 200);
+  // Live matrix: repaint whatever the sweep has probed so far, every second,
+  // while the dialog is open (own sweep or one started elsewhere).
+  HMDB.live = setInterval(async () => {
+    if (!HMDB.isOpen()) return;
+    try {
+      const m = await api('/api/heightmap');
+      if (!m || !m.n) return;
+      if (m.count === HMDB._lc && m.state === HMDB._ls) return;
+      HMDB._lc = m.count; HMDB._ls = m.state;
+      if (!HM_ON) hmShowMatrix(m);          // board mode: the board is the display
+      if (m.count > 0 && m.count < m.n * m.n)
+        HMDB.prog.textContent = 'probed ' + m.count + '/' + (m.n * m.n) + ' … (live)';
+    } catch (e) {}
+  }, 1000);
+  return HMDB;
+}
+
+window.HMDB = {
+  open (opts) {
+    const d = hmEnsure();
+    d.opts = opts || {};
+    d.running = false;
+    d.step.textContent = 'Step 1 — jog Z to at least 5 mm above the PCB surface, then press Continue.';
+    d.msg.textContent = ''; d.msg.className = '';
+    d.prog.textContent = '';
+    d.out.innerHTML = '';
+    d.el.style.display = 'flex';
+    // A map already on the controller is shown at once: the dialog exists to
+    // show the matrix, not only to produce one. Continue re-probes from scratch.
+    api('/api/heightmap').then(async m => {
+      if (!HM_ON && m && m.n > 0 && (m.count || 0) >= m.n * m.n) {
+        hmShowMatrix(m);
+        d.step.textContent = 'Map ready — matrix below. Continue re-probes from scratch.';
+        return;
+      }
+      // RAM map gone (a reboot clears it): offer the saved one, but only when it
+      // was measured at the work zero that is in force now.
+      if (!BOARD) return;
+      const t = await fetchText('/api/file?path=' + encodeURIComponent('/' + BOARD.proj + '/heightmap.map'));
+      if (!t || !t.startsWith('HM1')) return;
+      const wz = parseFloat((t.match(/wco_z=(-?[\d.]+)/) || [])[1]);
+      if (!isFinite(wz) || !S || Math.abs(wz - S.wco_z) > 0.01) return;
+      const r = await api('/api/heightmap?action=load', { method: 'POST', body: t });
+      if (r && r.ok) {
+        const m2 = await api('/api/heightmap');
+        if (m2 && m2.n > 0 && (m2.count || 0) >= m2.n * m2.n) {
+          hmShowMatrix(m2);
+          d.step.textContent = 'Saved map loaded from card — matrix below. Continue re-probes.';
+        }
+      }
+    }).catch(() => {});
+    return d;
+  },
+  close () {
+    if (!HMDB) return;
+    const cb = HMDB.opts.onClose;
+    HMDB.el.style.display = 'none';
+    HMDB.running = false;
+    if (cb) cb();
+  },
+  isOpen () { return !!(HMDB && HMDB.el.style.display === 'flex'); },
+  run () { return hmRun(); },
+};
+
+async function hmRun () {
+  const d = HMDB;
+  if (d.running) return;                       // never stack two runs
+  if (!canMove()) { d.setMsg('machine not idle / not homed / alarm — fix that first', true); return; }
+  const b = hmCopperBounds();
+  if (!b) { d.setMsg('load a board first (copper area unknown)', true); return; }
+  d.running = true; d.go.disabled = true; d.out.innerHTML = '';
+  // Board-mode run: the board canvas is the display for this run — the dialog
+  // only drives it. (Toggle stays visible so the operator can flip back.)
+  HM_ON = true;
+  $('#btnHmBoard').textContent = 'Heightmap on board: on';
+  try {
+    await hmWaitIdle();
+    d.step.textContent = 'Moving to the copper centre (' + b.cx.toFixed(2) + ', ' + b.cy.toFixed(2) + ') …';
+    await send('G21 G90 G54 G0 X' + b.cx.toFixed(3) + ' Y' + b.cy.toFixed(3));
+    await settle(s => Math.abs(s.x - b.cx) < 0.25 && Math.abs(s.y - b.cy) < 0.25, 'copper centre');
+    d.step.textContent = 'Probing Z at the centre (probe.z: probe → zero Z → retract) …';
+    await api('/api/seq?name=probe.z&feed=50', { method: 'POST' });
+    // probe.z descends to contact, zeroes Z, then retracts. z > 0.5 alone is
+    // true MID-DESCENT too, so wait for a z above 0.5 that has stopped moving.
+    {
+      const t0 = Date.now(); let last = -9, stable = 0, zNow = -9;
+      while (Date.now() - t0 < 60000) {
+        const s = await pollFresh();
+        if (s.alarm) throw new Error('probe failed: alarm ' + s.alarm);
+        zNow = s.z;
+        if (s.z > 0.5 && Math.abs(s.z - last) < 0.05) { if (++stable >= 2) break; } else stable = 0;
+        last = s.z;
+        await sleep(200);
+      }
+      if (!(zNow > 0.5)) throw new Error('probe retract timeout');
+    }
+    await hmWaitIdle();                         // the probe sequence is fully done
+    d.step.textContent = 'Z0 saved at the centre. Lifting 1 mm above it …';
+    await send('G90 G0 Z1');
+    await settle(s => s.z > 0.9, 'lift');
+    await hmWaitIdle();
+    d.step.textContent = 'Moving to the PCB corner (' + b.minx.toFixed(2) + ', ' + b.miny.toFixed(2) + ') …';
+    await send('G0 X' + b.minx.toFixed(3) + ' Y' + b.miny.toFixed(3));
+    await settle(s => Math.abs(s.x - b.minx) < 0.25 && Math.abs(s.y - b.miny) < 0.25, 'PCB corner');
+    await hmWaitIdle();
+    d.step.textContent = 'Running the heightmap sweep (M102) over the copper area …';
+    const q = '/api/heightmap?action=probe&x=' + b.cx.toFixed(3) + '&y=' + b.cy.toFixed(3) +
+              '&sx=' + (b.maxx - b.minx).toFixed(3) + '&sy=' + (b.maxy - b.miny).toFixed(3);
+    let r = null;
+    for (let i = 0; i < 24; i++) {
+      r = await api(q, { method: 'POST' });
+      if (r && r.ok) break;
+      await hmWaitIdle(3000).catch(() => {});
+    }
+    if (!r || r.ok !== true) throw new Error('sweep refused: ' + JSON.stringify(r));
+    const t0 = Date.now(); let m = null;
+    while (Date.now() - t0 < 300000) {
+      m = await api('/api/heightmap');
+      const n = m.n || 0, c = m.count || 0;
+      if (n > 0 && c >= n * n) break;
+      d.prog.textContent = 'probed ' + c + '/' + (n * n) + ' points …';
+      const p = await pollFresh();
+      if (p.alarm) throw new Error('alarm during sweep: ' + p.alarm);
+      await sleep(1000);
+    }
+    if (!m || !m.n || (m.count || 0) < m.n * m.n)
+      throw new Error('sweep did not complete (count ' + (m && m.count) + ')');
+    hmSaveCard(m);
+    d.step.textContent = 'Done — matrix on the board.';
+    d.out.innerHTML = '';
+    d.prog.textContent = '';
+    if (d.opts.onDone) d.opts.onDone(m);
+  } catch (e) {
+    d.setMsg(e.message, true);
+    d.step.textContent = 'Stopped.';
+  } finally {
+    d.running = false; d.go.disabled = false;
+  }
+}
+
+async function hmSaveCard (m) {
+  if (!BOARD || !m || m.state !== 'ready') return;
+  const head = `HM1 n=${m.n} x0=${(+m.x0).toFixed(3)} y0=${(+m.y0).toFixed(3)} ` +
+               `dx=${(+m.dx).toFixed(3)} dy=${(+m.dy).toFixed(3)} wco_z=${(+(m.wco_z || 0)).toFixed(3)} ` +
+               `saved=${new Date().toISOString()}`;
+  const body = head + '\n' + m.z.map(v => (+v).toFixed(4)).join(' ') + '\n';
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent('/' + BOARD.proj + '/heightmap.map'),
+                        { method: 'POST', body });
+    HMDB.prog.textContent = r && r.ok ? 'map saved to card: /' + BOARD.proj + '/heightmap.map'
+                                       : 'could not save map to card';
+  } catch (e) { HMDB.prog.textContent = 'could not save map to card'; }
+}
+
+function hmShowMatrix (m) {
+  const d = HMDB;
+  const n = m.n || 0;
+  const zs = m.z || [];
+  let lo = Infinity, hi = -Infinity;
+  for (const v of zs) if (typeof v === 'number') { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  let html = '<table id="hmTable">';
+  // Orientation follows the board view on this page: work Y grows DOWN the
+  // screen, so row 0 (top) = Y min, left column = X min. The controller
+  // stores the grid ix-slow / iy-fast, so zs[j*n + i] is row i, column j.
+  for (let i = 0; i < n; i++) {
+    html += '<tr>';
+    for (let j = 0; j < n; j++) {
+      const v = zs[j * n + i];
+      // Sign-based: zero = nominal (green), negative deviation = shallower-cut
+      // risk (red), positive = deeper-cut risk (yellow); intensity by |v|.
+      let col = 'transparent';
+      if (typeof v === 'number') {
+        const a = Math.min(1, Math.abs(v) / 0.2);
+        if (Math.abs(v) < 0.001) col = 'hsl(120,65%,36%)';
+        else if (v < 0) col = 'hsl(0,70%,' + Math.round(45 - 15 * a) + '%)';
+        else col = 'hsl(48,75%,' + Math.round(48 - 12 * a) + '%)';
+      }
+      html += '<td style="background:' + col + '">' +
+              (typeof v === 'number' ? v.toFixed(3) : '·') + '</td>';
+    }
+    html += '</tr>';
+  }
+  html += '</table>';
+  d.out.innerHTML = html +
+    '<div id="hmMeta">n=' + n + ' · origin (' + (m.x0 != null ? m.x0.toFixed(2) : '?') + ', ' +
+    (m.y0 != null ? m.y0.toFixed(2) : '?') + ') · step ' + (m.dx != null ? m.dx.toFixed(2) : '?') + ' × ' +
+    (m.dy != null ? m.dy.toFixed(2) : '?') + ' · wco_z ' + (m.wco_z != null ? m.wco_z.toFixed(3) : '?') +
+    ' · ref_z ' + (m.ref_z != null ? m.ref_z.toFixed(3) : '?') +
+    ' · probed ' + (m.count != null && m.n ? m.count : 0) + '/' + (m.n * m.n || 0) +
+    ' · rows=Y (top=min, as the board view) cols=X (left=min)' +
+    ' · range ' + (isFinite(lo) ? lo.toFixed(3) : '?') + ' … ' + (isFinite(hi) ? hi.toFixed(3) : '?') + '</div>';
+}
+
+/* ------------------------------------------------------------ WCS ------- */
+async function loadWcs () {
+  try { WCS_SAVED = await api('/api/file?path=' + encodeURIComponent('/wcs.json')); }
+  catch (e) { WCS_SAVED = null; }
+  renderWcs();
+}
+
+function renderWcs () {
+  const el = $('#wcsKv');
+  if (!WCS_SAVED || WCS_SAVED.ok === false) { el.innerHTML = '<span>no saved WCS on the card</span>'; return; }
+  const w = WCS_SAVED;
+  const live = S ? { x: WCO.x, y: WCO.y, z: S.wco_z } : null;
+  let match = '';
+  if (live) {
+    const dx = Math.abs(live.x - w.x), dy = Math.abs(live.y - w.y), dz = Math.abs(live.z - w.z);
+    match = (dx < 0.05 && dy < 0.05 && dz < 0.05)
+      ? '<span style="color:var(--green)">matches live offset</span>'
+      : `<span style="color:var(--amber)">live differs (Δx ${dx.toFixed(2)} Δy ${dy.toFixed(2)} Δz ${dz.toFixed(2)}) — live is in force</span>`;
+  }
+  el.innerHTML =
+    `<span>machine X</span><b>${w.x.toFixed(3)}</b>` +
+    `<span>machine Y</span><b>${w.y.toFixed(3)}</b>` +
+    `<span>machine Z</span><b>${w.z.toFixed(3)}</b>` +
+    `<span>project</span><b>${w.project || '?'}</b>` +
+    `<span>saved</span><b>${(w.saved || '?').replace('T', ' ').slice(0, 19)}</b>` +
+    (w.note ? `<span>note</span><b style="font-weight:400">${w.note}</b>` : '') +
+    (live ? `<span>live WCO</span><b>${live.x.toFixed(2)} / ${live.y.toFixed(2)} / ${live.z.toFixed(2)}</b>` : '') +
+    (match ? `<span></span><b>${match}</b>` : '');
+}
+
+/* ------------------------------------------------------------ wiring ---- */
+$('#btnLoad').onclick = () => loadBoard().catch(e => log(e.message, 'err'));
+$('#selProject').onchange = () => loadFileList();
+$('#btnWcs').onclick = gotoWcs;
+$('#btnLift').onclick = lift10;
+$('#btnTour').onclick = () => tour();
+$('#selTrace').onchange = () => { TRACE_SRC = $('#selTrace').value; refreshCorners(); prog('trace parameter: ' + TRACE_SRC); };
+document.querySelectorAll('#corners button').forEach(b => {
+  b.onclick = () => { const i = +b.dataset.corner;
+    BUSY = true; updateButtons();
+    goCorner(i).catch(() => {}).finally(() => { BUSY = false; updateButtons(); }); };
+});
+$('#btnHold').onclick = () => rt('82', 'feed hold (0x82)');
+$('#btnResume').onclick = () => rt('81', 'cycle resume (0x81)');
+$('#btnHome').onclick = async () => {
+  BUSY = true; updateButtons(); prog('homing …');
+  try {
+    await send('$H');
+    await settle(s2 => ((s2.homed || 0) & 7) === 7, 'homed', 180000);
+    log('homing complete', 'okk'); prog('homed');
+  } catch (e) { log(e.message, 'err'); prog(''); }
+  finally { BUSY = false; updateButtons(); }
+};
+$('#btnHm').onclick = () => window.HMDB.open();
+$('#btnHmBoard').onclick = () => {
+  HM_ON = !HM_ON;
+  $('#btnHmBoard').textContent = 'Heightmap on board: ' + (HM_ON ? 'on' : 'off');
+};
+window.addEventListener('resize', () => { sizeCanvases(); repaint(); });
+
+// exposed for the test driver (and for the console-curious)
+window.NUI = {
+  corners: () => BOARD ? BOARD.corners.map(k => ({ x: k.x, y: k.y, label: k.label })) : [],
+  state: () => S,
+  wcs: () => WCS_SAVED,
+  gotoWcs, lift10, goCorner, tour,
+};
+
+/* ------------------------------------------------------------- init ----- */
+(async function init () {
+  sizeCanvases();
+  travelLoad();
+  await loadWcs();
+  DEFAULT_PROJECT = WCS_SAVED && WCS_SAVED.project;
+  try { await loadProjectList(); } catch (e) { log('projects: ' + e.message, 'err'); }
+  try { await loadFileList(); } catch (e) { log('files: ' + e.message, 'err'); }
+  try { await loadBoard(); } catch (e) { log('board: ' + e.message, 'err'); }
+  await pollNow();
+  setInterval(pollNow, 200);
+  // board-overlay source: the controller's heightmap, refreshed every second;
+  // after a reboot the RAM map is gone, so fall back to the saved card map once
+  // (same rule as the dialog: only when its wco_z matches the live zero).
+  let HM_CARD_TRIED = false;
+  setInterval(async () => {
+    try {
+      let m = await api('/api/heightmap');
+      if (!m || !m.n || m.count === 0) {
+        if (!HM_CARD_TRIED && BOARD) {
+          HM_CARD_TRIED = true;
+          const t = await fetchText('/api/file?path=' + encodeURIComponent('/' + BOARD.proj + '/heightmap.map'));
+          if (t && t.startsWith('HM1')) {
+            const wz = parseFloat((t.match(/wco_z=(-?[\d.]+)/) || [])[1]);
+            if (isFinite(wz) && S && Math.abs(wz - S.wco_z) <= 0.01) {
+              const r = await api('/api/heightmap?action=load', { method: 'POST', body: t });
+              if (r && r.ok) m = await api('/api/heightmap');
+            }
+          }
+        }
+      }
+      HM_BOARD = (m && m.n > 0) ? m : null;
+    } catch (e) {}
+  }, 1000);
+  requestAnimationFrame(drawOverlay);
+  readyResolve();
+  log('UI up — stock paintLayers + own motion overlay', 'okk');
+})();
+</script>
+</body>
+</html>
