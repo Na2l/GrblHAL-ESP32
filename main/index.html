@@ -2888,6 +2888,7 @@ async function wizPreviewLayers () {
   const canvas = document.getElementById('boardcanvas');
   const info = document.getElementById('boardviewinfo');
   if (!canvas) return;
+  canvas.__paintNew = true;               // this mount always shows the new board view
   if (!WIZ.project || !(WIZ.checked || []).length) {
     repaintCanvas(canvas, [], null);
     if (info) info.textContent = 'tick a file to draw it';
@@ -2896,6 +2897,7 @@ async function wizPreviewLayers () {
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
   const board = await boardRectFor(WIZ.project);
+  canvas.__paintNew = true;              // this mount shows the new board view
   repaintCanvas(canvas, layers, { board, bed: bedRect(), ghost: !WIZ.done.xy,
                                 pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
@@ -5229,6 +5231,7 @@ async function filesPreview () {
   if (!slot) return;
   mountCard('boardview', 'files-slot-board');
   const canvas = document.getElementById('boardcanvas');
+  if (canvas) canvas.__paintNew = true;   // this mount always shows the new board view
   const info = document.getElementById('boardviewinfo');
   if (!canvas) return;
 
@@ -5270,6 +5273,7 @@ async function filesPreview () {
   if (token !== PREVIEW_TOKEN) return;
   const board = await boardRectFor(FILES_CURRENT || '');
   const zeroed = Math.abs(S.mx - S.x) > 0.05 || Math.abs(S.my - S.y) > 0.05;
+  canvas.__paintNew = true;              // this mount shows the new board view
   repaintCanvas(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(), ghost: !zeroed,
                                 head:{x:S.mx,y:S.my}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
   if (info) info.textContent = layers.length
