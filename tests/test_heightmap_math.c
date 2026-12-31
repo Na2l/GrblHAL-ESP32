@@ -25,6 +25,15 @@ static int failures = 0;
 
 int main (void)
 {
+    /* machine-level mirror (heightmap.c hm_mirror_x, default OFF): an involution about
+       the grid centre, so a mirrored lookup and a mirrored map agree. */
+    {
+        float m0 = hm_mirror_x(12.5f, 0.0f, 5.0f, 6);
+        CHECK(NEAR(m0, 25.0f - 12.5f), "mirror: x -> centre - x");
+        CHECK(NEAR(hm_mirror_x(m0, 0.0f, 5.0f, 6), 12.5f), "mirror: involution");
+        CHECK(NEAR(hm_mirror_x(0.0f, 0.0f, 5.0f, 6), 25.0f), "mirror: origin -> far edge");
+        CHECK(NEAR(hm_mirror_x(7.0f, 0.0f, 0.0f, 6), 7.0f), "mirror: degenerate dx leaves x");
+    }
     /* 3x3 grid, 10 mm spacing, all at machine Z = 10 (flat board). */
     float flat[9];
     for(int i = 0; i < 9; i++) flat[i] = 10.0f;
@@ -41,9 +50,8 @@ int main (void)
         for(int iy = 0; iy < 3; iy++)
             tilt[ix * 3 + iy] = 10.0f + (float)ix * 5.0f;
     CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 0, 0, &z) && NEAR(z, 10.0f), "tilt: x=0 -> 10");
-    /* x=30 is one cell past the last probed point (20 mm): the edge cell's slope is
-       continued, so it is 25 and not the edge value 20 it used to be clamped to. */
-    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 30, 0, &z) && NEAR(z, 25.0f), "tilt: x=30 -> 25 (extrapolated)");
+    /* x=30 is one cell past the last probed point (20 mm): the edge value is HELD. */
+    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 30, 0, &z) && NEAR(z, 20.0f), "tilt: x=30 -> 20 (edge held)");
     CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 15, 0, &z) && NEAR(z, 17.5f), "tilt: x=15 -> 17.5 (halfway 15..20)");
 
     /* Bilinear at the centre of a cell: average of the four corners. */
@@ -53,20 +61,17 @@ int main (void)
     mix[0] = 0; mix[3] = 10; mix[1] = 20; mix[4] = 30;   /* cell [0..1][0..1] */
     CHECK(hm_interp(3, 3, 0, 0, 10, 10, mix, 5, 5, &z) && NEAR(z, 15.0f), "bilinear: cell centre -> 15");
 
-    /* Outside the probed square the edge cell's slope is continued (extrapolation), not
-       the edge value held. A clamped edge left the whole unprobed margin uncorrected on a
-       board that keeps tilting, so a trace running out of the grid was cut too deep at one
-       end and floated above the board at the other. */
-    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 25, 0, &z) && NEAR(z, 22.5f),
-          "extrap: 5 mm past the last point -> 22.5 (edge hold would give 20)");
-    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, -5, 0, &z) && NEAR(z, 7.5f),
-          "extrap: 5 mm before the first point -> 7.5 (edge hold would give 10)");
-    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 30, 0, &z) && NEAR(z, 25.0f),
-          "extrap: one whole cell past the outer point is still linear -> 25");
-    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 999, -999, &z) && NEAR(z, 25.0f),
-          "extrap: far outside is CAPPED at one cell past the outer point -> 25, never unbounded");
+    /* Outside the probed square the edge value is HELD (Klipper: constrain(t, 0, 1)),
+       never an extrapolated slope: a dome map drops steeply at its edges, and continuing
+       that slope commands depths nobody measured. */
+    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 25, 0, &z) && NEAR(z, 20.0f),
+          "edge: 5 mm past the last point -> 20 (held, not 22.5)");
+    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, -5, 0, &z) && NEAR(z, 10.0f),
+          "edge: 5 mm before the first point -> 10 (held, not 7.5)");
+    CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 999, -999, &z) && NEAR(z, 20.0f),
+          "edge: far outside -> 20, never unbounded");
     CHECK(hm_interp(3, 3, 0, 0, 10, 10, flat, 999, -999, &z) && NEAR(z, 10.0f),
-          "extrap: a flat board stays flat far outside -> 10");
+          "edge: a flat board stays flat far outside -> 10");
     CHECK(hm_interp(3, 3, 0, 0, 10, 10, tilt, 20, 0, &z) && NEAR(z, 20.0f),
           "extrap: the last probed point is exact -> 20");
 

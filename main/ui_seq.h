@@ -37,4 +37,8 @@ unsigned ui_seq_steps (void);
    -1 = the sequence is finished. Read-only: call ui_seq_commit() after the line was
    accepted by grbl.enqueue_gcode(). */
 int ui_seq_peek (char *line, size_t len);
+/* machine Z of the last successful probe contact (the surface as the machine saw it) */
+float ui_seq_probe_contact_mz (void);
+bool  ui_seq_probe_contact_ok (void);
+
 void ui_seq_commit (void);

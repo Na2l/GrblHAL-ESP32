@@ -206,6 +206,19 @@ export function createMock (pageHtml) {
             return done({ ok: true });
           }
           return done({ ok: true, state: state.hm || 'empty' });
+        case '/api/hmcomp': {
+          // Like the firmware: /<dir>/<name> -> /<dir>/comp/<name>, stale until a POST builds it.
+          const p = q.get('path') || '';
+          const comp = p.replace(/\/([^/]+)$/, '/comp/$1');
+          state.compBuilt = state.compBuilt || {};
+          if (req.method === 'POST') {
+            gc('HMCOMP build ' + p);
+            if (state.compFail) return done({ ok: false, msg: state.compFail });
+            state.compBuilt[p] = true;
+            return done({ ok: true, rebuilt: true, path: comp });
+          }
+          return done({ ok: true, exists: !!state.compBuilt[p], fresh: !!state.compBuilt[p], path: comp });
+        }
         case '/api/files':
           if (req.method === 'POST') return done({ ok: true });
           if (req.method === 'DELETE') return done({ ok: true });

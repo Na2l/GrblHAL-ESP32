@@ -1,0 +1,21 @@
+diff --git a/tool_change.c b/tool_change.c
+index f5ca18d..d958271 100644
+--- a/tool_change.c
++++ b/tool_change.c
+@@ -517,12 +517,10 @@ FLASHMEM static status_code_t tool_change (parser_state_t *parser_state)
+                 return Status_Reset;
+         }
+ 
+-        if(target.values[plane.axis_linear] != change_position.values[plane.axis_linear]) {
+-
+-            target.values[plane.axis_linear] = change_position.values[plane.axis_linear];
+-            if(!mc_line(target.values, &plan_data))
+-                return Status_Reset;
+-        }
++        /* X/Y park only: go_linear_home above already lifted Z to the home position and
++           it STAYS there, exactly like the job-start lift (phasePrepare / bit.lift). The
++           stored G30 Z is usually near the surface; dragging the head down to it leaves
++           no room to change the bit (operator report, 2026-12-23). */
+     }
+ 
+ #if COMPATIBILITY_LEVEL <= 1

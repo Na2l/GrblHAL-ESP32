@@ -59,6 +59,40 @@
 
 #define N_AXIS                  4 // MKS DLC32 MAX: X, Y, Z + A
 
+// --- R9 machine coordinate frame (tests/plan/RC_plan.md §2-§3) ---------------
+// Machine zero is the corner of the bed where the bed is placed (front-left,
+// the same corner Phase A puts WCS 0,0 on): +X right, +Y away, +Z up with
+// machine coordinates equal to the physical convention - DEFAULT_DIR_SIGNALS_INVERT_MASK
+// ($3) stays 0 and is NOT overridden here. Homing drives each axis toward its
+// switch at that corner (the min end, HANDOFF.md:39) and sets the origin
+// there, so with the bed in place the DRO reads 0,0,0 after homing and the
+// work envelope runs [0, +travel] from the corner into the bed: soft limits,
+// homing and the heightmap envelope check agree. These defines win over
+// config.h because driver.h includes my_machine.h before grbl/hal.h ->
+// grbl.h -> config.h, whose own defaults sit behind #if !defined guards.
+// DEFAULT_PARKING_ENABLE stays Off: parking + force_set_origin is a compile
+// error (config.h:2566-2568).
+#ifndef DEFAULT_HOMING_DIR_MASK
+#define DEFAULT_HOMING_DIR_MASK           0 // $23: all bits unset - X/Y/Z home toward the back-right (max) end where the home switches live; machine coords run negative toward the front-left
+#endif
+#ifndef DEFAULT_HOMING_FORCE_SET_ORIGIN
+#define DEFAULT_HOMING_FORCE_SET_ORIGIN   1 // homing sets 0,0,0 at the switch (bed corner); envelope [0, +travel]
+#endif
+// Travel defaults are POSITIVE on purpose: the only consumer negates them
+// (settings.c:254/264/278 "(-DEFAULT_x_MAX_TRAVEL)"; config.h:2403 "Must be
+// a positive values"; the $130 write path negates too, settings.c:1555), so
+// macro +300 stores as internal -300 and the set-bit envelope builder
+// (machine_limits.c:129-132) yields the ordered [0, +298]. A negative macro
+// would store +300 internally -> envelope [0, -302] -> every position
+// rejected. Z keeps the config.h default until the operator measures it
+// (RC_device.md).
+#ifndef DEFAULT_X_MAX_TRAVEL
+#define DEFAULT_X_MAX_TRAVEL              300.0f // mm - bed X travel, positive (negated internally by settings.c)
+#endif
+#ifndef DEFAULT_Y_MAX_TRAVEL
+#define DEFAULT_Y_MAX_TRAVEL              180.0f // mm - bed Y travel, positive (negated internally by settings.c)
+#endif
+
 // Spindle selection:
 // Up to four specific spindle drivers can be instantiated at a time
 // depending on N_SPINDLE and N_SYS_SPINDLE definitions in grbl/config.h.
@@ -89,9 +123,12 @@
 #define AUTO_HOME_ON_BOOT       1
 
 // Bench hook: lets /api/heightmap?action=inject build a synthetic map (a known ramp) so
-// the Z compensation path can be measured without a working probe. Set to 0 for anything
-// that cuts - it is a test harness, not a feature.
-#define HM_TEST_INJECT          1
+// the Z compensation path can be measured without a working probe. It is a test harness,
+// not a feature: the shipping default is 0 (the branch is compiled out) and a bench build
+// enables it with -DHM_TEST_INJECT=1.
+#ifndef HM_TEST_INJECT
+#define HM_TEST_INJECT          0
+#endif
 
 // CUTTER_COMP_ENABLE (heightmap Z compensation) is not switched here: it is read
 // by grbl/gcode.c, which never includes this file. It sits in the "defined for

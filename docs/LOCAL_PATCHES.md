@@ -1,6 +1,6 @@
 # Local patches (not upstream)
 
-The DLC32 MAX build needs two small patches inside the submodules. They are not
+The DLC32 MAX build needs small patches inside the submodules. They are not
 committed to the submodule repos; re-apply them after a submodule update with:
 
 ```sh
@@ -66,6 +66,19 @@ file is streaming, the tool change suspension installs `await_toolchange_ack` on
 `protocol_enqueue_realtime_command()` directly, as the UI did, dropped the `0xA3` and
 a tool change could never be released from the browser.
 
+## 6. `main/grbl/motion_control.c` — arc segments through the mc_line hook
+
+`mc_arc()` called `mc_line()` directly, so heightmap Z compensation never saw
+arc segments; it now goes through the `grbl.mc_line` hook (R8), including the
+final segment to the target.
+
+## 7. `main/grbl/tool_change.c` — X/Y-only park
+
+The automatic tool change no longer drags the head down to the stored G30 Z:
+`go_linear_home` already lifted Z and it stays there, like the job-start lift.
+The stored G30 Z is usually near the surface and left no room to change the
+bit (operator report, 2026-12-23).
+
 ## Patch files
 
 Ready-to-apply diffs are kept in `patches/`:
@@ -73,6 +86,9 @@ Ready-to-apply diffs are kept in `patches/`:
 ```sh
 git -C main/sdcard apply ../../patches/sdcard-stream-inject-rt.patch
 git -C main/grbl apply ../../patches/grbl-naxis4.patch
+git -C main/grbl apply ../../patches/grbl-report-injected-errors.patch
+git -C main/grbl apply ../../patches/grbl-mc-arc-hook.patch
+git -C main/grbl apply ../../patches/grbl-toolchange-park-xy.patch
 git -C main/networking apply ../../patches/networking-ftpd-sd-mount.patch
 ```
 

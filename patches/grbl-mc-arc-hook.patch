@@ -1,0 +1,22 @@
+diff --git a/motion_control.c b/motion_control.c
+index c06ab47..bce8d02 100644
+--- a/motion_control.c
++++ b/motion_control.c
+@@ -371,13 +371,14 @@ status_code_t mc_arc (float *target, plan_line_data_t *pl_data, float *position,
+ #endif
+ 
+             // Bail mid-circle on system abort. Runtime command check already performed by mc_line.
+-            if((status = mc_line(position, pl_data)) != Status_Handled)
++            // Through the grbl.mc_line hook so the Z compensation sees every arc segment (R8).
++            if((status = grbl.mc_line(position, pl_data)) != Status_Handled)
+                 return status;
+         }
+     }
+ 
+-    // Ensure last segment arrives at target location.
+-    return mc_line(target, pl_data);
++    // Ensure last segment arrives at target location. Through the hook, as above (R8).
++    return grbl.mc_line(target, pl_data);
+ }
+ 
+ // Bezier splines, from a pull request for Marlin

@@ -18,3 +18,12 @@
    It is NOT the Return-to-WCS end point (5 mm): that is a repositioning height, not a
    processing one, and it is not measured from a probed surface. */
 #define PCB_CLEARANCE_MM 2.0f
+
+/* ONE touch recipe for every surface measurement - the wizard's Z0 (ui_seq_plan.c) and every
+   heightmap grid point (heightmap_plugin.c): a fast find, then two slow touches from
+   PROBE_BACKOFF_MM above it, averaged, which must agree within PROBE_TOL_MM. Z0 and the map
+   are measured the same way, so neither carries a bias the other does not. */
+#define PROBE_SLOW_MMPM   20.0f    // the measuring touches (mm/min)
+#define PROBE_BACKOFF_MM   0.3f    // lift before each slow touch
+#define PROBE_SLOW_REACH   0.8f    // how far a slow touch searches below its start (backoff + 0.5)
+#define PROBE_TOL_MM       0.01f   // the two slow touches must agree within this

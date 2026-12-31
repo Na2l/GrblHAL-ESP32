@@ -44,29 +44,67 @@
 #include "esp_timer.h"
 
 #ifndef HEIGHTMAP_GRID_N
-#define HEIGHTMAP_GRID_N 5                 // points per axis
+#define HEIGHTMAP_GRID_N 9                 // points per axis: the operator allocates the
+                                            // full 9x9 (HEIGHTMAP_MAX_GRID) for every
+                                            // probe, 2026-12-29. 81 points, ~3.5 min.
 #endif
 #ifndef HEIGHTMAP_PROBE_SIZE_MM
 #define HEIGHTMAP_PROBE_SIZE_MM 60.0f      // probed square size (mm)
 #endif
 #ifndef HEIGHTMAP_PROBE_FEED_MMPM
-#define HEIGHTMAP_PROBE_FEED_MMPM 50.0f    // probe feed (mm/min)
+#define HEIGHTMAP_PROBE_FEED_MMPM 100.0f   // fast find (mm/min): 100 for a 10-15 deg 0.1 mm V-bit (stop ~7 um at 200 mm/s^2)
+#endif
+#ifndef HEIGHTMAP_PROBE_SLOW_MMPM
+#define HEIGHTMAP_PROBE_SLOW_MMPM PROBE_SLOW_MMPM   // motion_defaults.h: the same recipe as the Z0 probe
+#endif
+#ifndef HEIGHTMAP_PROBE_BACKOFF_MM
+#define HEIGHTMAP_PROBE_BACKOFF_MM PROBE_BACKOFF_MM
+#endif
+#ifndef HEIGHTMAP_PROBE_SAMPLES
+#define HEIGHTMAP_PROBE_SAMPLES 2          // slow touches per point, averaged
+#endif
+#ifndef HEIGHTMAP_PROBE_TOL_MM
+#define HEIGHTMAP_PROBE_TOL_MM PROBE_TOL_MM
+#endif
+#ifndef HEIGHTMAP_PROBE_RETRIES
+#define HEIGHTMAP_PROBE_RETRIES 2          // re-measure a point whose touches disagree
+#endif
+#ifndef HEIGHTMAP_PROBE_FAST_SLOW_MM
+#define HEIGHTMAP_PROBE_FAST_SLOW_MM 0.05f // fast vs slow further apart than this: warn (swarf, tape, flex)
+#endif
+#ifndef HEIGHTMAP_GRID_CLEARANCE_MM
+// Safe Z between grid points, above the touch just made. The board spans ~0.2 mm, so 1 mm clears
+// it; the page/sequence clearance (PCB_CLEARANCE_MM, 2 mm) is NOT changed by this.
+#define HEIGHTMAP_GRID_CLEARANCE_MM 1.0f
+#endif
+#ifndef HEIGHTMAP_GRID_TRAVEL_MM
+// Reach of a grid point's search below its start: the clearance + 1 mm past the surface (the
+// operator's cap: a miss never digs more than ~1 mm in).
+#define HEIGHTMAP_GRID_TRAVEL_MM (HEIGHTMAP_GRID_CLEARANCE_MM + 1.0f)
+#endif
+#ifndef HEIGHTMAP_PROBE_CUT_RETRIES
+#define HEIGHTMAP_PROBE_CUT_RETRIES 2      // re-run a touch whose motion was cut short (no contact, target not reached)
+#endif
+#ifndef HEIGHTMAP_MOVE_TOL_MM
+#define HEIGHTMAP_MOVE_TOL_MM 0.005f       // a plugin move must end this close to its target
+#endif
+#ifndef HEIGHTMAP_PROBE_XY_TOL_MM
+#define HEIGHTMAP_PROBE_XY_TOL_MM 0.5f     // a touch further than this from the planned X/Y is a fault
 #endif
 #ifndef HEIGHTMAP_PROBE_TRAVEL_MM
-// The grid is probed with Z0 already at the surface, so a couple of mm is all it
-// needs. It used to be 25 mm: any grid point that lands in a gap between traces
-// (most of them, on a real PCB) found no contact and drove the tool 25 mm into
-// the board.
-#define HEIGHTMAP_PROBE_TRAVEL_MM 3.0f     // a REACH: how far below the START a search may run
+// The REFERENCE probe (and a first point after a missed reference) starts where the page left
+// the head: PCB_CLEARANCE_MM (2.0 mm, motion_defaults.h) above the
+// surface, so a travel of 1.0 mm stops a full millimetre SHORT of the board: every
+// probe misses, and the fail-closed sweep aborts at point 1 (seen on the machine
+// 2026-12-21: "pt 1/25 NO CONTACT", ref_mz never latched, failed=6). The travel must
+// exceed the clearance: clearance + 1.0 mm of reach PAST the surface (operator cap:
+// never dig more than ~1 mm into the board on a miss).
+#define HEIGHTMAP_PROBE_TRAVEL_MM (PCB_CLEARANCE_MM + 1.0f)
 #endif
-#ifndef HEIGHTMAP_PROBE_DEPTH_MM
-// The OTHER number, with the other job: how far below the run's MEASURED reference (hm_ref_mz)
-// a target may ever be - a FLOOR, not a second travel. A miss has to be harmless: 0.1 mm into
-// the board scratches, 1 mm buries the bit, so a no-contact probe stops this far below a real
-// touch. Its own #ifndef on purpose: building with -DHEIGHTMAP_PROBE_TRAVEL_MM=... must not take
-// the safety number with it.
-#define HEIGHTMAP_PROBE_DEPTH_MM  0.2f     // a FLOOR: never more than this below the reference
-#endif
+/* HEIGHTMAP_PROBE_DEPTH_MM (the old probe FLOOR) is removed on the operator's order: a floor
+   made deep copper unreachable, so the probe registered no contact on copper that was physically
+   there. The descent is bounded by HEIGHTMAP_PROBE_TRAVEL_MM only, and a no-contact point now
+   ABORTS the sweep instead of being papered over. */
 // The clearance above the surface while processing used to be defined here as well, with a
 // comment telling the next reader to keep it equal to the page's copy. It lives in
 // main/motion_defaults.h now (PCB_CLEARANCE_MM) and the page reads it from the status poll.
@@ -167,6 +205,31 @@ static float hm_floor_mz = -1.0e6f;
 // and the log ONLY - never as a probe target and never as a surface measurement.
 static float hm_zero_mz;
 
+/* Settle after a probe touch or a plugin move (2026-12-29, sweep stopped at point 34 with the slow
+   touch ending 0.58 mm short of its target and no contact, and earlier hung Idle at point 15).
+   A probe touch stops its motion through EXEC_MOTION_CANCEL; queuing the next move before the core
+   has fully consumed that and returned to Idle lets the leftover cancel cut the next move short, or
+   leave it queued and never started. Wait until no cancel/hold is pending and the state is Idle.
+   Bounded: false after ~2 s, and the caller fails the point with that reason. */
+static uint32_t hm_cut_events;          // cut-short touches/moves seen in this run (logged, reported at the end)
+
+static bool hm_settle (void)
+{
+    int64_t t0 = esp_timer_get_time();
+
+    while((sys.rt_exec_state & (EXEC_MOTION_CANCEL | EXEC_MOTION_CANCEL_FAST | EXEC_FEED_HOLD | EXEC_CYCLE_COMPLETE)) ||
+          plan_get_current_block() != NULL || state_get() != STATE_IDLE) {
+        if(!protocol_execute_realtime())
+            return false;
+        if(esp_timer_get_time() - t0 > 2000000) {
+            LG_W(LG_MOD_MOTION, "settle timeout: state=%u rt_exec=0x%x block=%u",
+                 (unsigned)state_get(), (unsigned)sys.rt_exec_state, (unsigned)(plan_get_current_block() != NULL));
+            return false;
+        }
+    }
+    return true;
+}
+
 // Absolute move to (x, y[, z]) in WORK coordinates; z == NAN keeps Z.
 // mc_line() takes MACHINE coordinates (gc_execute_line() normally adds the
 // offsets, this bypasses the parser), so the offsets are added here. Without
@@ -191,6 +254,12 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     for(idx = 0; idx < N_AXIS; idx++)
         spm[idx] = settings.axis[idx].steps_per_mm;
 
+    if(!hm_settle()) {
+        hm_move_status = Status_OK;
+        hm_move_sync_failed = true;
+        return false;
+    }
+
     hm_machine_now(target, sys.position, spm, N_AXIS);
     if(!isnan(x))
         target[X_AXIS] = hm_work_to_machine(x, gc_get_offset(X_AXIS, false));
@@ -199,16 +268,9 @@ static bool hm_move_to (float x, float y, float z, bool rapid, float feed)
     if(!isnan(z))
         target[Z_AXIS] = hm_work_to_machine(z, gc_get_offset(Z_AXIS, false));
 
-    /* The guard for a Z-carrying move: the machine Z it asks for may not go below the run's
-       floor (hm_ref_mz - HEIGHTMAP_PROBE_DEPTH_MM). Both callers pass NAN today, so this is a
-       rule for the next one rather than a branch on a path that cannot happen - which is what
-       the `rapid && !isnan(z)` block it replaces had become: it compared a WORK argument with a
-       MACHINE floor through a third gc_get_offset(), and both traverse calls defeat it with NAN.
-       The clamp is the guard now, and it is reachable by any caller that supplies a Z. */
-    if(!isnan(z) && target[Z_AXIS] < hm_floor_mz) {
-        LG_W(LG_MOD_MOTION, "move z=%.3f clamped to floor mz=%.3f", (double)target[Z_AXIS], (double)hm_floor_mz);
-        target[Z_AXIS] = hm_floor_mz;
-    }
+    /* No floor guard: the operator's rule is that a no-contact probe is a FAULT (the sweep
+       aborts), so a descent is bounded only by HEIGHTMAP_PROBE_TRAVEL_MM, not by a
+       reference-derived floor. */
 
     LG_D(LG_MOD_MOTION, "move %s x=%.3f y=%.3f z=%s mz=%.3f", rapid ? "rapid" : "feed", (double)x, (double)y,
          isnan(z) ? "keep" : "set", (double)target[Z_AXIS]);
@@ -265,16 +327,18 @@ static bool hm_move_up (float mm, float feed)
     for(idx = 0; idx < N_AXIS; idx++)
         spm[idx] = settings.axis[idx].steps_per_mm;
 
+    if(!hm_settle()) {
+        hm_move_status = Status_OK;
+        hm_move_sync_failed = true;
+        return false;
+    }
+
     hm_machine_now(target, sys.position, spm, N_AXIS);
 
     if(mm < 0.0f) {
         /* A negative argument is a DESCENT: run it through the same clamp the probe targets
            use (hm_probe_target_clamped(target, -mm, floor) == max(target + mm, floor)). */
-        float mz_clamped = hm_probe_target_clamped(target[Z_AXIS], -mm, hm_floor_mz);
-
-        if(mz_clamped != target[Z_AXIS] + mm)
-            LG_W(LG_MOD_MOTION, "lift %.3f clamped to the floor mz=%.3f", (double)mm, (double)mz_clamped);
-        target[Z_AXIS] = mz_clamped;
+        target[Z_AXIS] += mm;
     } else
         target[Z_AXIS] += mm;
 
@@ -293,6 +357,22 @@ static bool hm_move_up (float mm, float feed)
 
     // The parser cache is a MACHINE position and the machine has moved: take it from sys.position.
     gc_sync_position();
+
+    /* The lift must have ARRIVED: a move cut short by a leftover cancel leaves the head lower than
+       planned, and every later search then starts from the wrong height. Logged, not hidden. */
+    {
+        float mz = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+        if(fabsf(mz - target[Z_AXIS]) > HEIGHTMAP_MOVE_TOL_MM) {
+            hm_cut_events++;
+            LG_W(LG_MOD_MOTION, "lift CUT SHORT: z=%.4f target=%.4f (%.3f mm short)",
+                 (double)mz, (double)target[Z_AXIS], (double)(target[Z_AXIS] - mz));
+            snprintf(hm_msg_buf, sizeof(hm_msg_buf), "HM: lift cut short at Z%.3f (target Z%.3f)",
+                     (double)mz, (double)target[Z_AXIS]);
+            report_message(hm_msg_buf, Message_Warning);
+            hm_move_status = Status_OK;
+            return false;
+        }
+    }
 
     hm_move_status = Status_OK;
 
@@ -317,7 +397,9 @@ static bool hm_move_up (float mm, float feed)
    On success stores the machine Z of the touch in *machine_z. */
 static gc_probe_t hm_last_probe = GCProbe_Found;
 
-static bool hm_probe_z (float floor_mz, float *machine_z)
+static bool hm_probe_cut;               // the last hm_probe_once() miss was a CUT-SHORT motion, not a real miss
+
+static bool hm_probe_once_raw (float floor_mz, float travel, float feed, float *machine_z, float *target_z)
 {
     float target[N_AXIS];
     float spm[N_AXIS];
@@ -330,12 +412,13 @@ static bool hm_probe_z (float floor_mz, float *machine_z)
     for(uint_fast8_t i = 0; i < N_AXIS; i++)
         spm[i] = settings.axis[i].steps_per_mm;
 
-    hm_probe_target(target, sys.position, spm, N_AXIS, HEIGHTMAP_PROBE_TRAVEL_MM, floor_mz);
+    hm_probe_target(target, sys.position, spm, N_AXIS, travel, floor_mz);
     before = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+    *target_z = target[Z_AXIS];
 
     flags.probe_is_no_error = On;      // G38.3 semantics: a miss is information, not ALARM:5
 
-    hm_plan_data(&plan, HEIGHTMAP_PROBE_FEED_MMPM, false);
+    hm_plan_data(&plan, feed, false);
 
     t0 = esp_timer_get_time();
     result = mc_probe_cycle(target, &plan, flags);
@@ -347,15 +430,138 @@ static bool hm_probe_z (float floor_mz, float *machine_z)
          (double)target[Z_AXIS], (double)before, (double)floor_mz, (int)result,
          (unsigned)(esp_timer_get_time() - t0));
 
-    if(result != GCProbe_Found)
-        return false;
-
     // The machine moved and gc_state.position is a MACHINE position: take it from sys.position
     // instead of handing it back the value it had before the probe.
     gc_sync_position();
     *machine_z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
 
-    return true;
+    return result == GCProbe_Found;
+}
+
+/* One touch, with the cut-short case told apart from a real miss and retried:
+     contact                      -> true
+     no contact, target reached   -> false, a REAL miss (hm_probe_cut = false)
+     no contact, target NOT reached (the search stopped part-way) -> the motion was cut short.
+       Logged as a warning (log + console) EVERY time, counted per run, and re-run up to
+       HEIGHTMAP_PROBE_CUT_RETRIES times from where the head is. Still cut short after that ->
+       false with hm_probe_cut = true, and the point fails with that reason. */
+static bool hm_probe_once (float floor_mz, float travel, float feed, float *machine_z)
+{
+    float goal_z = NAN;                         // the depth the FIRST attempt aimed at
+
+    hm_probe_cut = false;
+
+    for(unsigned attempt = 0; ; attempt++) {
+        float end_z = NAN, target_z = NAN, start_z, reach = travel;
+
+        if(!hm_settle()) {
+            hm_probe_cut = true;
+            LG_W(LG_MOD_PROBE, "probe not started: the machine did not settle (state %u)", (unsigned)state_get());
+            return false;
+        }
+
+        start_z = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+        if(!isnan(goal_z))
+            reach = start_z - goal_z;               // a retry aims at the SAME depth, never deeper
+
+        if(hm_probe_once_raw(floor_mz, reach, feed, machine_z, &target_z))
+            return true;
+        if(isnan(goal_z))
+            goal_z = target_z;
+
+        if(hm_last_probe != GCProbe_FailEnd)
+            return false;                       // aborted / init failure: not ours to retry
+
+        end_z = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+        if(fabsf(end_z - target_z) <= HEIGHTMAP_MOVE_TOL_MM)
+            return false;                       // the whole travel ran and touched nothing: a real miss
+
+        hm_cut_events++;
+        LG_W(LG_MOD_PROBE, "probe CUT SHORT: no contact, stopped at z=%.4f, target z=%.4f, started z=%.4f, feed %.0f (try %u of %u)",
+             (double)end_z, (double)target_z, (double)start_z, (double)feed,
+             attempt + 1u, HEIGHTMAP_PROBE_CUT_RETRIES + 1u);
+        snprintf(hm_msg_buf, sizeof(hm_msg_buf),
+                 "HM: probe cut short at Z%.3f (target Z%.3f, from Z%.3f) - %s",
+                 (double)end_z, (double)target_z, (double)start_z,
+                 attempt < HEIGHTMAP_PROBE_CUT_RETRIES ? "retrying" : "giving up");
+        report_message(hm_msg_buf, Message_Warning);
+
+        if(attempt >= HEIGHTMAP_PROBE_CUT_RETRIES) {
+            hm_probe_cut = true;
+            return false;
+        }
+        /* Retry from where the head stopped (still above the surface: no contact), aiming at the
+           first attempt's depth - the remaining part of the search, nothing deeper. */
+    }
+}
+
+static const char *hm_probe_why;        // why the last hm_probe_z() failed (NULL = no contact)
+
+/* One MEASURED point (Klipper samples/samples_tolerance/retries, 2026-12-29): a fast touch finds
+   the surface, then HEIGHTMAP_PROBE_SAMPLES slow touches from HEIGHTMAP_PROBE_BACKOFF_MM above it
+   are averaged. Touches that disagree by more than HEIGHTMAP_PROBE_TOL_MM are re-measured up to
+   HEIGHTMAP_PROBE_RETRIES times, then the point fails. The touch X/Y must sit on the planned
+   machine X/Y (HEIGHTMAP_PROBE_XY_TOL_MM): a probe that lands elsewhere is a frame fault. */
+static bool hm_probe_z (float floor_mz, float travel, float *machine_z)
+{
+    const float px = (float)sys.position[X_AXIS] / settings.axis[X_AXIS].steps_per_mm;
+    const float py = (float)sys.position[Y_AXIS] / settings.axis[Y_AXIS].steps_per_mm;
+    float first, z[HEIGHTMAP_PROBE_SAMPLES];
+
+    hm_probe_why = NULL;
+
+    if(!hm_probe_once(floor_mz, travel, HEIGHTMAP_PROBE_FEED_MMPM, &first)) {
+        if(hm_probe_cut)
+            hm_probe_why = "fast touch cut short (motion stopped early, retries used up)";
+        return false;
+    }
+
+    for(unsigned attempt = 0; attempt <= HEIGHTMAP_PROBE_RETRIES; attempt++) {
+        float lo = 1e9f, hi = -1e9f, sum = 0.0f;
+        unsigned i;
+
+        for(i = 0; i < HEIGHTMAP_PROBE_SAMPLES; i++) {
+            if(!hm_move_up(HEIGHTMAP_PROBE_BACKOFF_MM, 300.0f)) {
+                hm_probe_why = "back-off lift rejected or cut short";
+                return false;
+            }
+            if(!hm_probe_once(floor_mz, PROBE_SLOW_REACH, HEIGHTMAP_PROBE_SLOW_MMPM, &z[i])) {
+                hm_probe_why = hm_probe_cut ? "slow touch cut short (motion stopped early, retries used up)"
+                                            : "slow touch found no contact";
+                return false;
+            }
+            sum += z[i];
+            if(z[i] < lo) lo = z[i];
+            if(z[i] > hi) hi = z[i];
+        }
+
+        {
+            float tx = (float)sys.probe_position[X_AXIS] / settings.axis[X_AXIS].steps_per_mm;
+            float ty = (float)sys.probe_position[Y_AXIS] / settings.axis[Y_AXIS].steps_per_mm;
+            if(fabsf(tx - px) > HEIGHTMAP_PROBE_XY_TOL_MM || fabsf(ty - py) > HEIGHTMAP_PROBE_XY_TOL_MM) {
+                LG_W(LG_MOD_PROBE, "touch at mx=%.3f my=%.3f, planned mx=%.3f my=%.3f - off by more than %.2f mm",
+                     (double)tx, (double)ty, (double)px, (double)py, (double)HEIGHTMAP_PROBE_XY_TOL_MM);
+                hm_probe_why = "touch landed away from the planned X/Y";
+                return false;
+            }
+        }
+
+        if(hi - lo <= HEIGHTMAP_PROBE_TOL_MM) {
+            *machine_z = sum / (float)HEIGHTMAP_PROBE_SAMPLES;
+            if(fabsf(first - *machine_z) > HEIGHTMAP_PROBE_FAST_SLOW_MM)
+                LG_W(LG_MOD_PROBE, "fast touch %.4f vs slow %.4f: %.3f mm apart (swarf, tape or flex under the tip?)",
+                     (double)first, (double)*machine_z, (double)fabsf(first - *machine_z));
+            LG_D(LG_MOD_PROBE, "point fast=%.4f slow=%.4f spread=%.4f tries=%u",
+                 (double)first, (double)*machine_z, (double)(hi - lo), attempt + 1u);
+            return true;
+        }
+
+        LG_W(LG_MOD_PROBE, "touches disagree: spread %.4f mm > %.3f (try %u of %u)",
+             (double)(hi - lo), (double)HEIGHTMAP_PROBE_TOL_MM, attempt + 1u, HEIGHTMAP_PROBE_RETRIES + 1u);
+    }
+
+    hm_probe_why = "touches disagree (spread above tolerance after retries)";
+    return false;
 }
 
 /* Set the run's reference from a MEASURED machine Z and derive the floor from it. This is the
@@ -370,14 +576,11 @@ static void hm_set_reference (float mz)
     lg_record_t *r = lg_record_run();
 
     hm_ref_mz = mz;
-    hm_floor_mz = hm_probe_floor(hm_ref_mz, HEIGHTMAP_PROBE_DEPTH_MM);   // hm_ref_mz - HEIGHTMAP_PROBE_DEPTH_MM
 
-    LG_I(LG_MOD_PROBE, "ref mz=%.3f travel=%.2f floor=%.3f depth=%.2f",
-         (double)hm_ref_mz, (double)HEIGHTMAP_PROBE_TRAVEL_MM, (double)hm_floor_mz,
-         (double)HEIGHTMAP_PROBE_DEPTH_MM);
+    LG_I(LG_MOD_PROBE, "ref mz=%.3f travel=%.2f",
+         (double)hm_ref_mz, (double)HEIGHTMAP_PROBE_TRAVEL_MM);
 
     r->ref_mz = hm_ref_mz;
-    r->floor_mz = hm_floor_mz;
 }
 
 /* The reference probe's own touch - the same quantity every grid point returns. */
@@ -440,6 +643,42 @@ static bool hm_preconditions_ok (void)
 // chaining it here adds the probed surface offset to the Z of every move. The
 // hook is installed from a startup task: gc_init() (which assigns the default)
 // runs after driver init.
+/* ---- which file is streaming ------------------------------------------------------------
+   A compensated copy (hm_gcode.c) starts with HMG_HEADER_TAG. When the SD stream opens a file,
+   its first line is read here (then the position is put back) and the HANDLE is remembered.
+   The mark is valid only while that same handle is the stream's file - a job that ends, stops,
+   resets or opens another file can never leave it set. */
+#include "grbl/stream.h"
+#include "grbl/vfs.h"
+#include "hm_gcode.h"
+
+static on_file_open_ptr hm_on_file_open_prev;
+static vfs_file_t *hm_precomp_handle;
+
+static status_code_t hm_file_open (const char *fname, vfs_file_t *handle, bool stream)
+{
+    char head[sizeof(HMG_HEADER_TAG)];
+    size_t n = 0, pos;
+
+    if(stream && handle) {
+        pos = vfs_tell(handle);
+        while(n < sizeof(head) - 1 && vfs_read(&head[n], 1, 1, handle) == 1)
+            n++;
+        head[n] = '\0';
+        vfs_seek(handle, pos);
+        hm_precomp_handle = strcmp(head, HMG_HEADER_TAG) == 0 ? handle : NULL;
+        LG_W(LG_MOD_COMP, "stream %s: %s", fname,
+             hm_precomp_handle ? "compensated copy - live compensation OFF" : "live compensation ON if a map is ready");
+    }
+
+    return hm_on_file_open_prev ? hm_on_file_open_prev(fname, handle, stream) : Status_Unhandled;
+}
+
+bool hm_precomp_stream (void)
+{
+    return hm_precomp_handle != NULL && hal.stream.file == hm_precomp_handle;
+}
+
 #if CUTTER_COMP_ENABLE
 static mc_line_ptr hm_core_mc_line;
 
@@ -478,6 +717,7 @@ void heightmap_comp_reset (void)
     }
     hm_comp_said = false;
     hm_min_offset = 1e9f; hm_max_offset = -1e9f; hm_applied = 0; hm_last_offset = 0;
+    heightmap_skip_reset();                     // skips are counted per job (R7)
 }
 
 /* Called from the UI's job-finished path: reports the just-ended job if nothing else has. */
@@ -493,8 +733,6 @@ void heightmap_comp_summary (void)
 
 static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
 {
-    float offset;
-
     /* Row 8: the per-job summary of the PREVIOUS job, printed on this job's first move
        through here (its counters were parked by heightmap_comp_reset at job end). One
        line per job - this function runs per G1 and must not log per move (§10). */
@@ -510,18 +748,65 @@ static status_code_t hm_mc_line (float *target, plan_line_data_t *pl_data)
     float wx = target[X_AXIS] - gc_get_offset(X_AXIS, false);
     float wy = target[Y_AXIS] - gc_get_offset(Y_AXIS, false);
 
-    if(heightmap_get_state() == Heightmap_Ready && hm_core_mc_line &&
-       heightmap_offset(wx, wy, gc_get_offset(Z_AXIS, false), &offset) &&
-       fabsf(offset) < 5.0f) {                 // never apply an implausible correction
-        memcpy(hm_adjusted, target, sizeof(hm_adjusted));
-        hm_adjusted[Z_AXIS] += offset;
-        hm_last_offset = offset;
-        hm_applied++;
-        if(offset < hm_min_offset) hm_min_offset = offset;
-        if(offset > hm_max_offset) hm_max_offset = offset;
-        return hm_core_mc_line(hm_adjusted, pl_data);
+    /* Machine-level mirror (OFF at every boot, a test switch set via /api/hmflip): when on, the map is read mirrored
+       about the grid centre, so a move's correction is the surface at the mirrored position.
+       Not confirmed - one good cut (relay4, flipx=1); kept as an operator switch for tests. */
+    if(heightmap_get_mirror_x()) {
+        const heightmap_t *hml = heightmap_get_live();
+        if(hml && hml->n > 1 && hml->dx > 0.0f)
+            wx = hm_mirror_x(wx, hml->x0, hml->dx, hml->n);
     }
 
+    /* Per-Z-move audit (2026-12-21): the engraving came out zone-wise too deep / too shallow
+       with the job verdict claiming compensation applied over the full map range, and no
+       existing log ties an offset to the place it was applied. One line per Z-carrying move
+       (a plunge or a retract - ~2 per trace, a few hundred per job) records WHERE each
+       correction went, so the next cut is self-explaining: wrong offset at the right place =
+       hook bug; right offset at the wrong place = frame bug; right offset, right place, still
+       wrong depth = the surface the map measured is not the surface being cut. */
+    float audit_off = 0.0f;
+    const bool audit_z = fabsf(target[Z_AXIS] -
+                               (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm) > 0.005f;
+
+    /* Compensation applies only with a Ready map: with no map in effect the move is
+       neither compensated nor a counted "skip" - the verdict's no-compensation line
+       covers it. With a map, the pure decision seam decides apply vs fail-open skip,
+       and every skip is counted for this job (R7, tests/plan/RB_plan.md section 5). */
+    /* A compensated copy is streaming: its Z values already carry the map (hm_gcode.c).
+       Adding it here as well cuts every offset TWICE - that destroyed garage-door3 on
+       2026-12-30, when a flag meant to switch this off was cleared mid-job. No flag now: the
+       FILE decides. hm_file_open() marks a stream whose first line is the HMCOMP header, and
+       that mark lives exactly as long as that file handle streams. */
+    if(hm_precomp_stream())
+        return hm_core_mc_line ? hm_core_mc_line(target, pl_data) : Status_Unhandled;
+
+    if(heightmap_get_state() == Heightmap_Ready && hm_core_mc_line) {
+        float offset = 0.0f;
+        bool offset_ok = heightmap_offset(wx, wy, gc_get_offset(Z_AXIS, false), &offset);
+        hm_comp_decision_t decision = hm_comp_decide(offset_ok, offset);
+
+        if(decision == Hm_Comp_Apply) {         // never apply an implausible correction
+            memcpy(hm_adjusted, target, sizeof(hm_adjusted));
+            hm_adjusted[Z_AXIS] += offset;
+            hm_last_offset = offset;
+            hm_applied++;
+            if(offset < hm_min_offset) hm_min_offset = offset;
+            if(offset > hm_max_offset) hm_max_offset = offset;
+            if(audit_z)
+                // adjz= not mz=: this is the ADJUSTED COMMANDED Z, not a machine
+                // position - labelling it mz= made the invariant guard read it as a
+                // fabricated machine field (it was right to object).
+                LG_I(LG_MOD_COMP, "comp z: wx=%.2f wy=%.2f off=%.4f adjz=%.3f",
+                     (double)wx, (double)wy, (double)offset, (double)hm_adjusted[Z_AXIS]);
+            return hm_core_mc_line(hm_adjusted, pl_data);
+        }
+
+        heightmap_skip_note(decision);          // fail-open, but VISIBLE: counted per job
+    }
+
+    if(audit_z)
+        LG_I(LG_MOD_COMP, "comp z: wx=%.2f wy=%.2f off=%.4f adjz=%.3f",
+             (double)wx, (double)wy, (double)audit_off, (double)target[Z_AXIS]);
     return hm_core_mc_line ? hm_core_mc_line(target, pl_data) : Status_Unhandled;
 }
 
@@ -553,22 +838,21 @@ static on_tool_changed_ptr hm_tool_changed;
 
 static void hm_on_tool_changed (tool_data_t *tool)
 {
-    hm_map_keep_next = true;                // the next Z zero is this tool's, on the same board
+    (void)hm_map_keep_next;                 // no exception any more: every WCS change invalidates
     if(hm_tool_changed)
         hm_tool_changed(tool);
 }
 
 static void hm_on_wco_changed (void)
 {
-    if(heightmap_get_state() == Heightmap_Ready) {
-        if(hm_map_keep_next) {
-            hm_map_keep_next = false;
-            LG_I(LG_MOD_HMRUN, "map kept: Z zero re-probed after a tool change (same board)");
-            hm_report_msg("HM: map kept (new tool, same board)", Message_Info);
-        } else {
-            heightmap_reset();
-            hm_report_msg("HM: map invalidated (work zero changed)", Message_Warning);
-        }
+    /* EVERY work-zero change invalidates the map (operator, 2026-12-30): setting the WCS -
+       XY or Z, probe or G10/G92/G54.. - means the map no longer describes the setup. There is
+       no tool-change exception any more: a new Z0 needs a new map. */
+    hm_map_keep_next = false;
+    if(heightmap_get_state() != Heightmap_Empty) {
+        heightmap_reset();
+        hm_report_msg("HM: map invalidated (work zero changed) - probe the heightmap again", Message_Warning);
+        LG_W(LG_MOD_HMRUN, "map invalidated: work zero changed");
     }
     if(hm_wco_changed)
         hm_wco_changed();
@@ -581,6 +865,7 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
 {
     uint8_t n = 0;
     float x0 = 0.0f, y0 = 0.0f, dx = 0.0f, dy = 0.0f;
+    int flipx = 0, flipy = 0;
     const char *p = txt;
 
     if(strncmp(p, "HM1", 3) != 0) {
@@ -589,6 +874,10 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
     }
     p += 3;
 
+    // flipx=/flipy= (2026-12-21): axis-reversal correction for a map whose grid was read in a
+    // mirrored frame. The values stay where they were written; only the (ix,iy) they are stored
+    // under is reversed, so the surface follows the board instead of its mirror. Operator's
+    // call per map; the per-Z-move comp audit (hm_mc_line) shows the effect on the next cut.
     while(*p && *p != '\n') {
         while(*p == ' ') p++;
         if(!strncmp(p, "n=", 2))        n  = (uint8_t)atoi(p + 2);
@@ -596,6 +885,13 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
         else if(!strncmp(p, "y0=", 3))  y0 = strtof(p + 3, NULL);
         else if(!strncmp(p, "dx=", 3))  dx = strtof(p + 3, NULL);
         else if(!strncmp(p, "dy=", 3))  dy = strtof(p + 3, NULL);
+        else if(!strncmp(p, "flipx=", 6)) flipx = atoi(p + 6);
+        else if(!strncmp(p, "flipy=", 6)) flipy = atoi(p + 6);
+    }
+    // The global mirror wins when it is on: a per-file flip on top of it would mirror
+    // twice. The header flags only apply while the machine-level flag is off.
+    if(heightmap_get_mirror_x()) { flipx = 0; flipy = 0; }
+    {
         while(*p && *p != ' ' && *p != '\n') p++;
     }
     if(*p == '\n') p++;
@@ -623,7 +919,9 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
             // The file holds deviations from the centre probe; the module wants machine Z, and
             // the current work plane is what that deviation is measured against.
             float v = strtof(p, (char **)&p) + gc_get_offset(Z_AXIS, false);
-            if(!heightmap_add_point(ix, iy, v)) {
+            uint8_t sx = flipx ? (uint8_t)(n - 1 - ix) : ix;
+            uint8_t sy = flipy ? (uint8_t)(n - 1 - iy) : iy;
+            if(!heightmap_add_point(sx, sy, v)) {
                 snprintf(err, errlen, "point rejected");
                 heightmap_reset();
                 return false;
@@ -634,6 +932,10 @@ bool heightmap_plugin_load_text (const char *txt, char *err, size_t errlen)
         snprintf(err, errlen, "map incomplete");
         return false;
     }
+
+    /* The file holds deviations from the Z0 the map was probed under (older files: from the
+       centre cell, whose value is then 0 - the same thing). The current Z0 is that zero now. */
+    heightmap_set_reference(gc_get_offset(Z_AXIS, false));
 
     return true;
 }
@@ -661,6 +963,10 @@ static void hm_start_probe (void)
         sizey = hm_area.sy;
         x0 = hm_area.x - sizex / 2.0f;
         y0 = hm_area.y - sizey / 2.0f;
+        /* The grid is the operator's 9x9 everywhere: HEIGHTMAP_GRID_N, not a size-
+           derived count. An earlier adaptive rule aimed at ~15 mm steps and landed
+           on 5x5/6x6 for these boards; the operator allocates the full grid and
+           wants it probed as such (2026-12-29). */
     }
     float stepx = sizex / (float)(n - 1);
     float stepy = sizey / (float)(n - 1);
@@ -716,20 +1022,30 @@ static void hm_start_probe (void)
     unsigned start = 0;
 
     if(hm_resume) {
-        // continue where the last attempt stopped; the stored points are measurements
+        // continue where the last attempt stopped; the stored points are measurements.
+        // The resume is geometry-checked (R6): the stored map describes ITS area, so a
+        // run that traverses a DIFFERENT area would mix two geometries in one map -
+        // refuse instead of mixing (tests/plan/RB_plan.md section 4).
+        hm_resume = false;
         const heightmap_t *live = heightmap_get_live();
         if(live && live->n == n && live->count > 0 && live->count < n * n) {
-            start = live->count;
-            if(!heightmap_resume_begin()) {
-                hm_report_msg("HM: cannot resume this map", Message_Error);
-                return;
+            switch(heightmap_resume_begin_ex(x0, y0, stepx, stepy)) {
+                case Heightmap_Resume_Ok:
+                    start = live->count;
+                    break;
+                case Heightmap_Resume_Geometry:
+                    hm_report_msg("HM: resume refused - the probe area changed since the stopped run; the stored map describes the old area, re-probe from scratch", Message_Error);
+                    return;
+                default:
+                    hm_report_msg("HM: nothing to resume - starting a new map", Message_Info);
+                    start = 0;
+                    break;
             }
         } else {
             hm_report_msg("HM: nothing to resume - starting a new map", Message_Info);
             start = 0;
         }
     }
-    hm_resume = false;
 
     hm_map_keep_next = false;                // a new map is this setup's, not the last tool's
 
@@ -738,16 +1054,15 @@ static void hm_start_probe (void)
         return;
     }
 
-    /* The operator's Z0 in machine coordinates. Its ONLY job is the bootstrap floor below: a
-       floor has to exist before the first touch, and Z0 is where the operator probed. It is
-       never a probe target and never a surface measurement any more (D1, D4). */
+    /* The operator's Z0 in machine coordinates. With the floor gone it feeds only the log and
+       the resume path - never a probe target and never a surface measurement (D1, D4). */
     hm_zero_mz = gc_get_offset(Z_AXIS, false);
-    hm_floor_mz = hm_probe_floor(hm_zero_mz, HEIGHTMAP_PROBE_DEPTH_MM);   // bootstrap, until a touch
 
     /* Row 1 + the flight record's entry (design §5/§4, guard L9): a new logging run begins
        exactly here - after the preconditions, so the lines before it belong to the attempt
        that checked them - and the record starts on this run's own numbers. */
     lg_run_begin();
+    hm_cut_events = 0;
     rec = lg_record_run();
     lg_record_reset(rec);
     t_run = esp_timer_get_time();
@@ -757,14 +1072,14 @@ static void hm_start_probe (void)
     rec->step = stepx;                      // the record carries one step; x is the reference
     rec->z0_mz = hm_zero_mz;
     rec->travel = HEIGHTMAP_PROBE_TRAVEL_MM;
-    rec->depth = HEIGHTMAP_PROBE_DEPTH_MM;
     rec->ref_mz = hm_ref_mz;                // until a touch: whatever an earlier point left
     rec->floor_mz = hm_floor_mz;
 
-    LG_I(LG_MOD_HMRUN, "start n=%u area x0=%.3f y0=%.3f step=%.3fx%.3f size=%.2fx%.2f z0=%.3f travel=%.2f depth=%.2f %s",
+    LG_I(LG_MOD_HMRUN, "start n=%u area x0=%.3f y0=%.3f step=%.3fx%.3f size=%.2fx%.2f z0=%.3f travel=%.2f grid clr=%.2f reach=%.2f fast=%.0f slow=%.0f %s",
          (unsigned)n, (double)x0, (double)y0, (double)stepx, (double)stepy,
          (double)sizex, (double)sizey, (double)hm_zero_mz,
-         (double)HEIGHTMAP_PROBE_TRAVEL_MM, (double)HEIGHTMAP_PROBE_DEPTH_MM,
+         (double)HEIGHTMAP_PROBE_TRAVEL_MM, (double)HEIGHTMAP_GRID_CLEARANCE_MM, (double)HEIGHTMAP_GRID_TRAVEL_MM,
+         (double)HEIGHTMAP_PROBE_FEED_MMPM, (double)HEIGHTMAP_PROBE_SLOW_MMPM,
          start > 0 ? "resume" : "start");
     LG_I(LG_MOD_HMRUN, "parse: mz=%.3f offset=%.3f (=Z0) start=%u",
          (double)((float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm),
@@ -795,7 +1110,7 @@ static void hm_start_probe (void)
 
     if(!ref_ok) {
         int64_t t_ref = esp_timer_get_time();
-        bool touched = hm_probe_z(hm_floor_mz, &machine_z);
+        bool touched = hm_probe_z(hm_floor_mz, HEIGHTMAP_PROBE_TRAVEL_MM, &machine_z);
 
         /* Row 2: the reference attempt itself, where it ran and how long it took. */
         LG_I(LG_MOD_PROBE, "ref probe at head x=%.3f y=%.3f: %s in %u ms",
@@ -825,9 +1140,11 @@ static void hm_start_probe (void)
                     patch D1 says must never fail one.
 
            Moving UP here is not the "pre-lift" row 2 removed: that lifted BEFORE a search. The
-           probe has already run, so this is a retract, and it leaves the first grid point
-           PCB_CLEARANCE_MM of clearance to search through. */
-        if(!hm_move_up(PCB_CLEARANCE_MM, 300.0f)) {
+           probe has already run, so this is a retract. A touch leaves the first grid point
+           HEIGHTMAP_GRID_CLEARANCE_MM above the surface (its search reaches 1 mm past it); a miss
+           goes back up the whole reference travel, i.e. to where the run started (0..6 mm above
+           Z0), and the first point then searches with the reference travel. */
+        if(!hm_move_up(touched ? HEIGHTMAP_GRID_CLEARANCE_MM : HEIGHTMAP_PROBE_TRAVEL_MM, 300.0f)) {
             why = touched ? "retract after the reference probe rejected"
                           : "retract after the missed reference probe rejected";
             fail = touched ? LG_FAIL_REF_RETRACT : LG_FAIL_REF_RETRACT_MISS;
@@ -835,7 +1152,7 @@ static void hm_start_probe (void)
         }
         if(!touched)
             LG_I(LG_MOD_PROBE, "ref: retracted %.2f mm after the miss - the first point starts clear",
-                 (double)PCB_CLEARANCE_MM);
+                 (double)HEIGHTMAP_PROBE_TRAVEL_MM);
     }
 
     // Traverse to the first point at the height the head ALREADY has: the probe step left it
@@ -848,13 +1165,13 @@ static void hm_start_probe (void)
         goto failed;
     }
 
-    for(ix = 0; ix < n; ix++) {
+    /* Serpentine walk (hm_step_cell): k is the PROBE step, (ix, iy) the grid cell it lands on.
+       Resume, the logs and the record count in k; only the map is addressed by (ix, iy). */
+    for(unsigned k = start; k < (unsigned)n * n; k++) {
 
-        for(iy = 0; iy < n; iy++) {
+        hm_step_cell(k, n, &ix, &iy);
 
-            if((unsigned)(ix * n + iy) < start)
-                continue;                              // already measured
-
+        {
             if(!hm_move_to(x0 + stepx * (float)ix, y0 + stepy * (float)iy, NAN, true, 0.0f)) {
                 why = "traverse move rejected";
                 fail = LG_FAIL_TRAVERSE;
@@ -868,39 +1185,17 @@ static void hm_start_probe (void)
                 /* The first point of a run whose reference probe met a gap still descends to the
                    BOOTSTRAP floor (hm_floor_mz is still the Z0-derived one), so its miss is
                    bounded by the same rule as every other. */
-                if(!hm_probe_z(hm_floor_mz, &machine_z)) {
-                    misses++;
-                    if(!ref_ok) {
-                        /* The head sat over a gap for the reference AND the first point. The
-                           operator's Z0 - measured at the board centre moments ago - is the
-                           only measured reference left: latch it and hold over gaps. A
-                           disconnected clip still fails closed through the miss count. */
-                        hm_set_reference(hm_zero_mz);
-                        ref_ok = true;
-                        last_z = hm_zero_mz;
-                        machine_z = hm_zero_mz;
-                        LG_W(LG_MOD_PROBE, "ref: no contact at ref or first point (%.3f, %.3f) - latching operator Z0 %.3f as reference",
-                             (double)(x0 + stepx * (float)ix), (double)(y0 + stepy * (float)iy), (double)hm_zero_mz);
-                    } else if(misses * 2 >= (unsigned)(n * n)) {
-                        /* Most of the grid missed: a disconnected clip or a board that is not
-                           where it should be. Fail closed, as always. */
-                        LG_W(LG_MOD_HMRUN, "pt %u/%u ABORT start_mz=%.3f touched=%.3f probe=%d in %u ms",
-                              (unsigned)(ix * n + iy + 1), (unsigned)(n * n), (double)before,
-                              (double)((float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm), (int)hm_last_probe,
-                              (unsigned)((esp_timer_get_time() - t_pt) / 1000));
-                        why = hm_last_probe == GCProbe_FailEnd ? "no contact within probe travel"
-                                                                : "probe cycle aborted";
-                        fail = hm_last_probe == GCProbe_FailEnd ? LG_FAIL_NO_CONTACT_TRAVEL
-                                                                : LG_FAIL_PROBE_ABORT;
-                        goto failed;
-                    } else {
-                        /* A gap is information, not a fault: on a flat board the substrate top
-                           is coplanar with the copper top (35 um of copper), so hold the last
-                           measured surface over a gap. */
-                        LG_W(LG_MOD_HMRUN, "pt %u/%u no contact - holding %.3f (gap)",
-                             (unsigned)(ix * n + iy + 1), (unsigned)(n * n), (double)last_z);
-                        machine_z = last_z;
-                    }
+                /* The first point of a run starts from wherever the run began (a resume reuses its
+                   reference without probing, so the head may be up to 6 mm above Z0): it gets the
+                   reference reach. Every later point starts HEIGHTMAP_GRID_CLEARANCE_MM above the
+                   touch before it and gets the short grid reach. */
+                const float reach = (k == start || !ref_ok) ? HEIGHTMAP_PROBE_TRAVEL_MM : HEIGHTMAP_GRID_TRAVEL_MM;
+                if(!hm_probe_z(hm_floor_mz, reach, &machine_z)) {
+                    /* No contact (or touches that disagree) is a FAULT: the sweep ABORTS. */
+                    why = hm_probe_why ? hm_probe_why : "no contact at a grid point";
+                    LG_W(LG_MOD_HMRUN, "pt %u/%u NO CONTACT - sweep aborted: %s", k + 1u, (unsigned)(n * n), why);
+                    fail = LG_FAIL_NO_CONTACT_TRAVEL;
+                    goto failed;
                 } else {
                     last_z = machine_z;
                     misses = 0;
@@ -916,7 +1211,7 @@ static void hm_start_probe (void)
                     uint32_t pt_ms = (uint32_t)((esp_timer_get_time() - t_pt) / 1000);
 
                     LG_I(LG_MOD_HMRUN, "pt %u/%u start_mz=%.3f touch_mz=%.3f dev=%.3f ms=%u",
-                         (unsigned)(ix * n + iy + 1), (unsigned)(n * n), (double)before, (double)machine_z,
+                         k + 1u, (unsigned)(n * n), (double)before, (double)machine_z,
                          (double)(machine_z - hm_ref_mz), (unsigned)pt_ms);
 
                     if(pi < LG_REC_POINTS) {              /* the record stores this attempt's points */
@@ -926,7 +1221,7 @@ static void hm_start_probe (void)
                         rec->pt[pi].result = (uint8_t)hm_last_probe;
                         pi++;
                     }
-                    rec->count = (uint16_t)(ix * n + iy + 1);   /* map total, resume included */
+                    rec->count = (uint16_t)(k + 1u);   /* map total, resume included */
                 }
             }
 
@@ -937,14 +1232,14 @@ static void hm_start_probe (void)
             }
 
             snprintf(hm_msg_buf, sizeof(hm_msg_buf), "HM: point %u/%u (%.2f,%.2f) z=%.3f",
-                      (unsigned)(ix * n + iy + 1), (unsigned)(n * n),
+                      k + 1u, (unsigned)(n * n),
                       (double)(x0 + stepx * (float)ix), (double)(y0 + stepy * (float)iy),
                       (double)machine_z);
             report_message(hm_msg_buf, Message_Info);
 
             // Retract after each point so the next traverse is above the surface. Relative:
-            // 2 mm up from where the probe stopped, no offset in the arithmetic.
-            if(!hm_move_up(PCB_CLEARANCE_MM, 300.0f)) {
+            // HEIGHTMAP_GRID_CLEARANCE_MM up from where the probe stopped, no offset in the arithmetic.
+            if(!hm_move_up(HEIGHTMAP_GRID_CLEARANCE_MM, 300.0f)) {
                 why = "retract after point rejected";
                 fail = LG_FAIL_POINT_RETRACT;
                 goto failed;
@@ -958,8 +1253,22 @@ static void hm_start_probe (void)
         goto failed;
     }
 
+    /* The map's zero is the Z0 this run was probed under (the wizard's centre probe, same spot
+       as the centre cell), not the centre cell's own later touch: the cut's depth is then
+       "Z0 + offset" with both from ONE measurement, and the scatter between two touches of the
+       same spot (0.01..0.03 mm seen) no longer shifts every cut. The centre cell now shows its
+       real difference from Z0 instead of 0.000. */
+    {
+        float centre = heightmap_get()->ref_z;
+        if(heightmap_set_reference(hm_zero_mz))
+            LG_I(LG_MOD_HMRUN, "map zero = run Z0 %.4f (centre cell %.4f, %+.4f)",
+                 (double)hm_zero_mz, (double)centre, (double)(centre - hm_zero_mz));
+    }
+
     hm = heightmap_get();
 
+    if(hm_cut_events)
+        LG_W(LG_MOD_HMRUN, "run had %lu cut-short moves (each logged above, each retried)", (unsigned long)hm_cut_events);
     LG_I(LG_MOD_HMRUN, "ready n=%u cks=0x%08x in %u ms after %u points",
          (unsigned)hm->n, (unsigned)heightmap_checksum(),
          (unsigned)((esp_timer_get_time() - t_run) / 1000), (unsigned)hm->count);
@@ -994,6 +1303,8 @@ failed:
         const heightmap_t *live = heightmap_get_live();
         unsigned got = live ? live->count : 0;
 
+        if(hm_cut_events)
+            LG_W(LG_MOD_HMRUN, "run had %lu cut-short moves before it failed", (unsigned long)hm_cut_events);
         LG_I(LG_MOD_HMRUN, "failed: %s after %u/%u in %u ms", why, got, (unsigned)(n * n),
              (unsigned)((esp_timer_get_time() - t_run) / 1000));
         snprintf(hm_msg_buf, sizeof(hm_msg_buf),
@@ -1094,7 +1405,7 @@ static void hm_mcode_execute (sys_state_t state, parser_block_t *gc_block)
 
 void heightmap_plugin_init (void)
 {
-    heightmap_init();
+    heightmap_init();          // mirror X starts OFF on every boot: a per-boot test switch, not stored
 
     lg_init();                 // the logger boots with the plugin that uses it most (design §11)
 
@@ -1108,6 +1419,9 @@ void heightmap_plugin_init (void)
 
     hm_tool_changed = grbl.on_tool_changed;
     grbl.on_tool_changed = hm_on_tool_changed;
+
+    hm_on_file_open_prev = grbl.on_file_open;
+    grbl.on_file_open = hm_file_open;
 
     grbl.user_mcode.check = hm_mcode_check;
     grbl.user_mcode.validate = hm_mcode_validate;

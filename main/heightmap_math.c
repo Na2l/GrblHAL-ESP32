@@ -27,17 +27,8 @@ bool hm_interp (uint8_t n, uint8_t stride, float x0, float y0, float dx, float d
     fx = (x - x0) / dx;
     fy = (y - y0) / dy;
 
-    /* Outside the probed square the surface is EXTRAPOLATED with the outermost cell's
-       own slope, not held at the edge value. Holding the edge is only right for a board
-       that stops tilting where the grid stops; a real board keeps tilting, so every move
-       outside the grid is off by (distance x slope). A clamped edge made a trace that
-       runs past the last probed row dig in at one end and float above the board at the
-       other - the compensation looked applied and the depth still walked away.
-
-       The cell is the nearest one and its fraction is allowed to run outside 0..1, which
-       is a straight-line continuation of that cell. The reach is capped at ONE cell past
-       the outermost probed point: further out the edge slope is no longer evidence, and an
-       unbounded extrapolation would command a Z nobody measured. */
+    /* The nearest cell is chosen here; its fraction is clamped to 0..1 below, so outside
+       the probed square the edge value is held (no extrapolation). */
     if(fx < 0.0f) {
         ix = 0;
         dzx = fx;
@@ -60,15 +51,18 @@ bool hm_interp (uint8_t n, uint8_t stride, float x0, float y0, float dx, float d
         dzy = fy - (float)iy;
     }
 
-    if(dzx < -1.0f)
-        dzx = -1.0f;
-    else if(dzx > 2.0f)
-        dzx = 2.0f;
+    /* HOLD the edge (2026-12-29, Klipper bed_mesh constrain(t, 0, 1)): outside the probed
+       square the value of the nearest edge is used, never an extrapolated slope. A dome map
+       drops steeply at its edges, and continuing that slope commanded depths nobody measured. */
+    if(dzx < 0.0f)
+        dzx = 0.0f;
+    else if(dzx > 1.0f)
+        dzx = 1.0f;
 
-    if(dzy < -1.0f)
-        dzy = -1.0f;
-    else if(dzy > 2.0f)
-        dzy = 2.0f;
+    if(dzy < 0.0f)
+        dzy = 0.0f;
+    else if(dzy > 1.0f)
+        dzy = 1.0f;
 
     // stride, not n: the map lives in a fixed [HEIGHTMAP_MAX_GRID][...] array, so an n of 3
     // or 5 with a packed n*n index reads the wrong rows - zeros for everything past the first.
@@ -98,4 +92,23 @@ bool hm_offset (float surface_machine_z, float wco_z, float *offset_mm)
     *offset_mm = surface_machine_z - wco_z;
 
     return isfinite(*offset_mm);
+}
+
+hm_comp_decision_t hm_comp_decide (bool offset_ok, float offset_mm)
+{
+    if(!offset_ok || !isfinite(offset_mm))
+        return Hm_Comp_Skip_NaN;
+
+    if(fabsf(offset_mm) >= HM_COMP_LIMIT_MM)
+        return Hm_Comp_Skip_Large;
+
+    return Hm_Comp_Apply;
+}
+
+// Mirror a work X about the grid centre: the cell the machine must read for a move at x
+// when the machine-level mirror flag is on. x0/dx/n describe the map's own geometry.
+float hm_mirror_x (float x, float x0, float dx, uint8_t n)
+{
+    if(n < 2 || dx <= 0.0f) return x;
+    return x0 + (float)(n - 1) * dx - x;
 }

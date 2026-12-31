@@ -51,3 +51,10 @@ main/app_assets.h
 # python bytecode
 __pycache__/
 *.pyc
+
+# KiCad local state / backups (pcb-test-gen)
+pcb-test-gen/fp-info-cache
+pcb-test-gen/*.kicad_prl
+pcb-test-gen/pcb-test-backups/
+.venv/
+.tools/

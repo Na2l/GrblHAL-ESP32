@@ -23,6 +23,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
+
+#include "heightmap_math.h"
 
 #ifndef HEIGHTMAP_ENABLE
 #define HEIGHTMAP_ENABLE 0
@@ -30,6 +33,24 @@
 
 /// Maximum grid size (N x N probed points).
 #define HEIGHTMAP_MAX_GRID 9
+
+/// Probe step k (0..n*n-1) -> grid cell. Serpentine: even columns run +Y, odd columns -Y,
+/// so the head steps to the next X instead of travelling back diagonally. Storage stays
+/// machine_z[ix][iy]: only the visiting ORDER changes, never where a value lives.
+static inline void hm_step_cell (unsigned k, uint8_t n, uint8_t *ix, uint8_t *iy)
+{
+    unsigned j = k % n;
+
+    *ix = (uint8_t)(k / n);
+    *iy = (uint8_t)((*ix & 1u) ? n - 1u - j : j);
+}
+
+/// Machine-level X mirror of the surface map (operator flag, default ON): the lookup
+/// mirrors the work X about the grid centre, and every display mirrors with it.
+void heightmap_set_mirror_x (bool on);
+bool heightmap_get_mirror_x (void);
+
+float hm_mirror_x (float x, float x0, float dx, uint8_t n);
 
 typedef enum {
     Heightmap_Empty = 0,   //!< No map (never probed or cleared).
@@ -45,7 +66,7 @@ typedef struct {
     float x0, y0;                                                    //!< Work XY of grid origin (point [0][0]).
     float dx, dy;                                                    //!< Work XY spacing between points.
     float machine_z[HEIGHTMAP_MAX_GRID][HEIGHTMAP_MAX_GRID];         //!< Probed surface Z, machine coords (mm).
-    float ref_z;                                                     //!< Machine Z of the CENTRE probe: the map's zero.
+    float ref_z;                                                     //!< Machine Z the map is relative to: the probed run's Z0 (or the centre cell).
 } heightmap_t;
 
 /// Initialize the heightmap data module (called from the plugin init).
@@ -82,6 +103,27 @@ void heightmap_comp_range (float *lo, float *hi);
 void heightmap_comp_reset (void);
 void heightmap_comp_summary (void);   // per-job COMP line (design §5 row 8), safe to call twice
 
+/// The running job is a compensated COPY (hm_gcode.c built its Z from the map): the live
+/// hook must not add the map a second time. Set by the job start, cleared at job end.
+void heightmap_comp_set_precompensated (bool on);
+bool heightmap_comp_precompensated (void);
+
+/// True while the SD stream's open file is a compensated copy (its first line is the HMCOMP
+/// header). Decided per move from the file itself - the live hook adds nothing then.
+bool hm_precomp_stream (void);
+
+/// Record one compensation decision for the running job: a Skip decision counts a
+/// fail-open move (the move ran uncorrected); Apply records nothing here (R7).
+void heightmap_skip_note (hm_comp_decision_t decision);
+
+/// How many moves this job ran without compensation because the offset was unusable
+/// (fail-open). What the job verdict reports next to the applied count.
+uint32_t heightmap_skip_count (void);
+
+/// Zero the skip counter. heightmap_comp_reset() calls it at job end, so the count
+/// is per job.
+void heightmap_skip_reset (void);
+
 heightmap_state_t heightmap_get_state (void);
 const char *heightmap_state_name (heightmap_state_t state);
 
@@ -93,6 +135,33 @@ bool heightmap_begin (uint8_t n, float x0, float y0, float dx, float dy);
 /// that stopped can continue at `count`. False when there is nothing to resume.
 bool heightmap_resume_begin (void);
 
+/// The outcome of a geometry-checked resume (heightmap_resume_begin_ex).
+typedef enum {
+    Heightmap_Resume_Ok = 0,        //!< Requested geometry == stored map's: resumed.
+    Heightmap_Resume_NoMap,         //!< Nothing stored to resume.
+    Heightmap_Resume_Geometry       //!< Requested geometry differs from the stored map's: refused.
+} heightmap_resume_result_t;
+
+/// Geometry-match tolerance for resume, in mm (the stored values survive a
+/// save/load round trip at this precision).
+#define HEIGHTMAP_RESUME_TOL_MM 1e-3f
+
+/// True when the requested probe geometry matches the stored map's within
+/// HEIGHTMAP_RESUME_TOL_MM (all four values). NULL map, or n < 2: false.
+bool heightmap_geometry_matches (const heightmap_t *hm, float x0, float y0, float dx, float dy);
+
+/// Re-open the stored grid for a resumed run, but only when the geometry the run will
+/// traverse (x0/y0 + dx/dy steps) is the stored map's. Returns:
+///   Heightmap_Resume_Ok        - resumed: state -> Probing, every point kept, the
+///                                stored geometry untouched (a resumed run probes the
+///                                ORIGINAL area, never the caller's new one).
+///   Heightmap_Resume_NoMap     - nothing stored: state Empty, n < 2, or count == 0.
+///   Heightmap_Resume_Geometry  - the requested geometry differs: refused; the state
+///                                and every stored point are untouched. Traversing the
+///                                stored points at different coordinates would mix two
+///                                geometries in one map, so it never happens silently.
+heightmap_resume_result_t heightmap_resume_begin_ex (float x0, float y0, float dx, float dy);
+
 /// Store one probed point. ix/iy are grid indices, machine_z is the machine
 /// Z coordinate of the surface at that point (mm). Rejects duplicates/out of
 /// range values.
@@ -100,6 +169,10 @@ bool heightmap_add_point (uint8_t ix, uint8_t iy, float machine_z);
 
 /// Finish probing. Returns true only if all N*N points are present and finite.
 bool heightmap_complete (void);
+
+/// Make `machine_z` (the Z0 the run was probed under) the map's zero instead of the centre cell.
+/// Ready maps only; false (and nothing changed) for a non-finite value or no ready map.
+bool heightmap_set_reference (float machine_z);
 
 /// Invalidate/clear the map.
 void heightmap_reset (void);

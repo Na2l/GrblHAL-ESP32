@@ -258,7 +258,7 @@ mockc = open('scripts/lib/mock-controller.mjs').read()
 mockw = open('scripts/test_wizard_flow.mjs').read()
 cmds = open('docs/UI_COMMANDS.md').read() if os.path.exists('docs/UI_COMMANDS.md') else ''
 
-probe = body(hmc, 'static bool hm_probe_z (')
+probe = body(hmc, 'static bool hm_probe_once_raw (')   # the single touch; hm_probe_z averages several
 move_to = body(hmc, 'static bool hm_move_to (')
 move_up = body(hmc, 'static bool hm_move_up (')
 start = body(hmc, 'static void hm_start_probe (')
@@ -281,12 +281,15 @@ zero_bad = []
 for st in [x.strip() for x in hmc.split(';') if 'hm_zero_mz' in x]:
     if (st.startswith('static float hm_zero_mz') or
         re.search(r'hm_zero_mz\s*=\s*gc_get_offset\(Z_AXIS', st) or
-        'hm_probe_floor(hm_zero_mz' in st or 'hm_log(' in st or st.startswith('LG_') or st.startswith('rec->z0_mz')):
+        'hm_probe_floor(hm_zero_mz' in st or 'hm_log(' in st or st.startswith('LG_') or st.startswith('rec->z0_mz') or
+        # 2026-12-29: the run's Z0 is the map's zero (heightmap_set_reference) - still never a probe
+        # target or a surface measurement
+        'heightmap_set_reference(hm_zero_mz)' in st):
         continue
     zero_bad.append(st[:80])
 gone = hmc.count('hm_surface_machine') == 0
-g(len(floor_stmts) == 1 and 'HEIGHTMAP_PROBE_DEPTH_MM' in floor_stmts[0] and 'gc_get_offset' not in floor_stmts[0] and zero_ok and not zero_bad and gone,
-  'probe floor is hm_ref_mz - HEIGHTMAP_PROBE_DEPTH_MM (0 gc_get_offset in it); hm_surface_machine gone, hm_zero_mz feeds only the bootstrap floor and the log',
+g('< hm_floor_mz' not in hmc and 'HEIGHTMAP_PROBE_DEPTH_MM' not in hmc and zero_ok and not zero_bad and gone,
+  'no probe floor at all: HEIGHTMAP_PROBE_DEPTH_MM and the hm_floor_mz clamp are gone; hm_zero_mz feeds only the log, the resume and the map zero; hm_surface_machine gone',
   'floor_statements=%s zero_mz_misused=%s hm_surface_machine=%d'
   % ([s[:70] for s in floor_stmts], zero_bad, hmc.count('hm_surface_machine')))
 
@@ -307,12 +310,12 @@ g(ok3, 'hm_ref_mz is a measurement (one assignment from a measured Z: the refere
 try:
     i_ref = start.index('hm_latch_reference()')
     i_trav = start.index('hm_move_to(')
-    i_ret = start.index('hm_move_up(PCB_CLEARANCE_MM')
+    i_ret = start.index('hm_move_up(')
     rs = re.search(r'if\s*\(\s*hm_resume\s*\)', start)
     rspan = span(start, rs.start()) if rs else (-1, -1)
     # unconditional: the retract may not be gated on the outcome ("if(touched && !hm_move_up...)")
-    ret_lines = [l.strip() for l in start.splitlines() if 'hm_move_up(PCB_CLEARANCE_MM' in l]
-    unguarded = bool(ret_lines) and all(l.startswith('if(!hm_move_up(PCB_CLEARANCE_MM') for l in ret_lines)
+    ret_lines = [l.strip() for l in start.splitlines() if 'hm_move_up(' in l]
+    unguarded = bool(ret_lines) and all(l.startswith('if(!hm_move_up(') for l in ret_lines)
     miss_said = re.search(r'if\s*\(\s*!\s*touched\s*\)', start[i_ret:]) is not None
     ok4 = i_ref < i_trav and not (rspan[0] <= i_ref <= rspan[1]) and unguarded and miss_said and i_ret < i_trav
     d4 = 'ref%+d retract%+d trav%+d resume%s retracts_unconditional=%s miss_log=%s' \
@@ -322,34 +325,34 @@ except ValueError as e:
 g(ok4, 'the reference probe precedes the first traverse, sits outside the resume block, and its clearance retract follows every attempt - touch AND miss', d4)
 
 # ---- NG5  D1: a failed reference aborts before any traverse -------------
-msg = 'no contact at the reference point - check the clip, jog lower and retry'
+msg = 'NO CONTACT - sweep aborted'
 n_msg = start.count(msg)
-guarded = re.search(r'if\s*\(\s*!\s*ref_ok\s*\)\s*\{[^{}]*' + re.escape(msg), start) is not None
+guarded = re.search(r'if\s*\(\s*!\s*hm_probe_z\([\s\S]{0,400}?goto\s+failed;', start) is not None
 g(n_msg == 1 and guarded,
-  'a failed reference aborts before any traverse ("no contact at the reference point ..." + goto failed)',
+  'a no-contact point aborts the sweep before anything is saved ("NO CONTACT - sweep aborted" + goto failed)',
   'message_count=%d guarded_by_ref_ok=%s' % (n_msg, guarded))
 
 # ---- NG6  D1: the run logs its reference before anything moves ----------
-fmt = 'ref mz=%.3f travel=%.2f floor=%.3f depth=%.2f'
+fmt = 'ref mz=%.3f travel=%.2f'
 n_fmt = hmc.count(fmt)
 before = n_fmt == 1 and hmc.index(fmt) < hmc.index('hm_move_to(')
-g(before, 'the run logs ref mz= travel= floor= depth= before anything moves (%d line, before the first move)' % n_fmt,
+g(before, 'the run logs ref mz= travel= before anything moves (%d line, before the first move)' % n_fmt,
   'format_count=%d' % n_fmt)
 
 # ---- NG7  D4/row 10: hm_move_to's clamp replaced the dead branch -------
 clamps = len(re.findall(r'<\s*hm_floor_mz', move_to))
 logged = move_to.count('clamped to floor')
 dead = hmc.count('rapid && !isnan')
-g(clamps == 1 and logged == 1 and dead == 0,
-  'hm_move_to clamps a supplied Z to the floor and logs it (%d clamp, %d "clamped to floor"); no unreachable rapid-descent branch (%d hits of "rapid && !isnan")'
+g(clamps == 0 and logged == 0 and dead == 0,
+  'hm_move_to carries no floor clamp (%d clamp, %d "clamped to floor"); no unreachable rapid-descent branch (%d hits of "rapid && !isnan")'
   % (clamps, logged, dead),
   'clamps=%d log=%d dead_branch=%d' % (clamps, logged, dead))
 
 # ---- NG8  D4/R3: the retract reads the machine position ----------------
 mach = 'hm_machine_now(target, sys.position' in move_up and 'gc_state.position' not in move_up
 clamped = 'hm_probe_target_clamped(' in move_up and 'hm_floor_mz' in move_up
-g(mach and clamped,
-  'hm_move_up seeds the kept axes from the machine position (0 gc_state.position) and clamps its argument (hm_probe_target_clamped + floor)',
+g(mach and not clamped,
+  'hm_move_up seeds the kept axes from the machine position (0 gc_state.position) and does not clamp its argument',
   'machine_now=%s gc_state=%d clamp=%s' % (mach, move_up.count('gc_state.position'), clamped))
 
 # ---- NG9  D2: the helpers exist, the depth is used and has its own guard -
@@ -358,8 +361,8 @@ own = '#ifndef HEIGHTMAP_PROBE_DEPTH_MM' in hmc
 tb = re.search(r'#ifndef HEIGHTMAP_PROBE_TRAVEL_MM(.*?)#endif', hmc, re.S)
 nested = bool(tb and 'HEIGHTMAP_PROBE_DEPTH_MM' in tb.group(1))
 helpers = 'hm_probe_floor' in hdr and 'hm_probe_target_clamped' in hdr
-g(helpers and depth_uses >= 1 and own and not nested,
-  'probe floor/reach helpers defined in main/heightmap_probe.h (hm_probe_floor, hm_probe_target_clamped); HEIGHTMAP_PROBE_DEPTH_MM is used, not just defined (%d uses), and has its own #ifndef'
+g(helpers and depth_uses == 0 and not own and not nested,
+  'reach helper kept in main/heightmap_probe.h; HEIGHTMAP_PROBE_DEPTH_MM is fully gone (%d uses)'
   % depth_uses,
   'helpers=%s depth_uses=%d own_ifndef=%s nested_in_travel=%s' % (helpers, depth_uses, own, nested))
 
@@ -513,7 +516,7 @@ g(stepper_hits == 0 and not tok.findall(prep) and not tok.findall(planbl) and gr
   'stepper=%d grbl_files=%d isr_funcs=%d' % (stepper_hits, grbl_files, len(isrs)))
 
 # ---- LG2: the 14 content rows of §5 exist, inside their functions ----
-probe = body(hmc, 'static bool hm_probe_z (')
+probe = body(hmc, 'static bool hm_probe_once_raw (')   # the single touch; hm_probe_z averages several
 move_to = body(hmc, 'static bool hm_move_to (')
 move_up = body(hmc, 'static bool hm_move_up (')
 setref = body(hmc, 'static void hm_set_reference (')
@@ -529,8 +532,8 @@ rows = [
     (3, 'hm_set_reference',          'LG_I(LG_MOD_PROBE, "ref mz=' in setref),
     (4, 'hm_probe_z attempts',       'LG_D(LG_MOD_PROBE, "attempt target_mz=' in probe),
     (5, 'per point',                 'LG_I(LG_MOD_HMRUN, "pt %u/%u start_mz=' in start),
-    (6, 'hm_move_to clamp',          'LG_W(LG_MOD_MOTION, "move z=%.3f clamped to floor' in move_to),
-    (7, 'hm_move_up clamp',          'LG_W(LG_MOD_MOTION, "lift %.3f clamped to the floor' in move_up),
+    (6, 'hm_move_to has no floor clamp', 'clamped to floor' not in move_to),
+    (7, 'hm_move_up has no floor clamp', 'clamped to the floor' not in move_up),
     (8, 'hm_mc_line job summary',    'LG_I(LG_MOD_COMP, "comp job:' in mcline),
     (9, 'hm_start_probe ends',       'LG_I(LG_MOD_HMRUN, "ready n=' in start and 'LG_I(LG_MOD_HMRUN, "failed: %s' in start),
     (10, 'ui_seq_commit',            'LG_I(LG_MOD_SEQ, "%s step %u/%u' in commit),

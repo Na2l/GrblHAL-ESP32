@@ -34,7 +34,7 @@
 typedef enum {
     UI_SEQ_NONE = 0,
     UI_SEQ_CLEARANCE,      // Z at the clearance above work Z0 (no-op when already there)
-    UI_SEQ_PROBE_Z,        // probe, zero Z, retract
+    UI_SEQ_PROBE_Z,        // fast find + 2 slow touches, zero Z on their average, retract
     UI_SEQ_TRACE,          // rectangle in X/Y ONLY
     UI_SEQ_BIT_LIFT,       // raise Z by mm, clamped to home
     UI_SEQ_WCS_RETURN,     // home if needed, go to the stored origin, restore the offsets
@@ -50,7 +50,15 @@ typedef struct {
     bool  z_homed;
     bool  fully_homed;     // X, Y and Z
     bool  probe_found;     // sys.probe_succeeded: did the last probe make contact?
+    float touch_a, touch_b; // probe.z: the two slow touches (machine Z), NAN until latched
 } ui_seq_state_t;
+
+/* Which slow touch the executor must latch (sys.probe_position Z, or NAN on a miss) BEFORE it
+   plans `step`: 1 = touch_a, 2 = touch_b, 0 = none. One rule for the firmware and the host test. */
+int ui_seq_plan_latch (ui_seq_id_t id, unsigned step);
+
+/* probe.z zeroes Z only when both slow touches exist and agree within PROBE_TOL_MM. */
+bool ui_seq_plan_zero_ok (const ui_seq_state_t *s);
 
 unsigned ui_seq_plan_steps (ui_seq_id_t id);
 const char *ui_seq_plan_name (ui_seq_id_t id);

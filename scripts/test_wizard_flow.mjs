@@ -127,6 +127,8 @@ const pollState = () => {
            seq: { name: seqState.name, step: seqState.step, total: seqState.total,
                   state: seqState.state || 'done', ok: seqState.ok === undefined ? 1 : seqState.ok },
            probe_ok: machine.probe_ok === undefined ? 1 : machine.probe_ok,
+           probe_z_mz: typeof machine.probe_z_mz === 'number' ? machine.probe_z_mz : 0,
+           probe_z_ok: machine.probe_ok === 1 ? 1 : 0,
            out: consoleRing.splice(0, consoleRing.length).join('') };
 };
 
@@ -215,7 +217,10 @@ let probeQuery = '';
 // firmware builds them in, one line per tick.
 function applyLine (l) {
   if (l !== null && l.probeGate === 'g10') {
-    if (machine.probe_ok === 1) { sent.push('G10 L20 P1 Z0'); gc('G10 L20 P1 Z0'); }
+    if (machine.probe_ok === 1) {
+      sent.push('G10 L20 P1 Z0'); gc('G10 L20 P1 Z0');
+      machine.probe_z_mz = machine.mz;        // the touch IS the surface: firmware reports it
+    }
     return;
   }
   if (l !== null && l.probeGate === 'retract') {
@@ -288,7 +293,10 @@ const server = http.createServer((req, res) => {
           hmState = q.get('action') === 'probe' ? 'ready' : 'empty';
           return json(res, { ok: true });
         }
-        return json(res, { ok: true, state: hmState });
+        // a ready map carries its grid, like the controller's /api/heightmap does
+        return json(res, Object.assign({ ok: true, state: hmState },
+          hmState === 'ready' ? { n: 3, count: 9, z: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+                                  x0: -10, y0: -10, dx: 5, dy: 5, wco_z: -90 } : {}));
       case '/api/files':
         if (req.method === 'POST') {
           if (q.get('path') === '/wos.json') wos = JSON.parse(body || '{}');
@@ -304,7 +312,7 @@ const server = http.createServer((req, res) => {
           return wos ? json(res, wos) : json(res, { ok: false }, 404);
         if (/\/wizard\.json$/.test(fp))
           return wizard ? json(res, wizard) : json(res, { ok: false }, 404);
-        // the CAM mirrors the bottom copper in Y, so the fixture does too
+        // the CAM mirrors the bottom copper about X, so the fixture does too
         let body = gcode;
         if (/bottom\.nc$/i.test(fp)) body = ['G21', 'G90', 'G0 X0 Y0', 'G1 X-10 Y0', 'G1 X-10 Y10', 'G1 X0 Y10', 'G1 X0 Y0'];
         // no (TOOL:) line: the fallback must read the CAM's own change markers
@@ -605,10 +613,10 @@ try {
 } catch (e) {
   console.log('TRACE EVAL FAILED:', e.message, '| page errors so far:', errors.join(' ; ') || '(none)');
 }
-await page.waitForTimeout(1200);
-const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G53 G0 Z/.test(c) || /^G90 G0 Z/.test(c));
-check('trace: draws the box in X/Y only - six moves, no Z command at all',
-  traceCmds.length === 6 && traceCmds.every(c => /^G90 G1 X-?[\d.]+ Y-?[\d.]+ F1500$/.test(c)) &&
+await page.waitForTimeout(9000);           // five corner moves with settle + 600 ms between
+const traceCmds = sent.filter(c => /^G21 G90 G54 G0 /.test(c));
+check('trace: the round trip walks the corners in X/Y only - five moves, no Z command at all',
+  traceCmds.length === 5 && traceCmds.every(c => /^G21 G90 G54 G0 X-?[\d.]+ Y-?[\d.]+$/.test(c)) &&
   !sent.some(c => /G53 G0 Z|G0 Z-?\d/.test(c)), JSON.stringify(traceCmds));
 check('trace: never raises Z with an absolute WORK move (that is how it drove to the top switch)',
   !sent.some(c => /^G90 G0 Z[\d.]/.test(c)), JSON.stringify(sent.filter(c => /Z/.test(c))));
@@ -618,7 +626,8 @@ sent.length = 0;
 await page.evaluate(() => { S.x = 0; S.mx = -200; S.y = 0; S.my = -100; wizTraceBoundary(); });
 await page.waitForTimeout(4000);   // six moves with the busy overlay
 check('trace: work->machine conversion keeps a valid box inside travel',
-  sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+  sent.some(c => /G21 G90 G54 G0 X0\.000 Y0\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+await new Promise(r => setTimeout(r, 9000));   // the previous tour must finish: re-entry is refused by design
 sent.length = 0;
 const dlgRefused = await actionWithDialog(`(async () => {
   window.__wizZero = window.wizZero; window.wizZero = async () => true;
@@ -632,7 +641,9 @@ check('trace: a box that would leave travel is refused and explained, in the app
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: goes round the box and returns to the origin',
   traceCmds.every((c, i) => {
-    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
+    // the traced box is the new page's trace box: the mock profile.nc shrunk by
+    // tool radius + 1 mm and clamped to the WCS origin -> a 1 x 1 mm box at 0,0
+    const want = [[0,0],[1,0],[1,1],[0,1],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds));
 
@@ -794,15 +805,32 @@ check('settings/about shows the firmware version and build date',
 // ---- the probe area follows the side on the table -----------------------
 const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
 const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
-check('probe area: sized by the short side so it stays on copper',
-  topBox && topBox.size <= Math.min(topBox.maxx - topBox.minx, topBox.maxy - topBox.miny),
-  'size ' + (topBox && topBox.size.toFixed(1)));
+check('probe area: the grid covers the design but stays inside the copper bbox',
+  topBox && topBox.sizex <= topBox.maxx - topBox.minx && topBox.sizey <= topBox.maxy - topBox.miny,
+  'size ' + (topBox ? topBox.sizex.toFixed(1) + ' x ' + topBox.sizey.toFixed(1) : 'null'));
 check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
   JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
-check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+// The CAM mirrors the bottom about X (`mirror bottom -axis X`, pcb-toolpath-helper/flatcam_gen.py:128),
+// which flips the Y coordinates about the outline (pcb-toolpath-helper/README.md:87-88), and the flipped
+// board is re-clamped on the same registration pins, so the mirror cancels the flip: the origin stays on
+// the SAME front-left corner on both sides (tests/plan/RA_plan.md §4). The old sentence ("zero at the
+// opposite side in Y") was the stale guidance - it would offset the whole bottom cut by the board height.
+const flipTxt = await page.evaluate(() => {
+  WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender();   // step 9 = the Flip page
+  const t = document.querySelector('#wizbody').textContent;
+  return {
+    t: t.replace(/\s+/g, ' ').trim(),
+    namesX: /mirror(ed|s|ing)?\s+(in|about)?\s*X\b|-axis X/i.test(t),
+    noYmirror: !/mirrored in Y|mirrored about Y|flipped about Y|opposite side in Y|-axis Y/i.test(t),
+    sameCorner: /front[- ]left/i.test(t) &&
+                /does not move|doesn't move|stays? (on )?the same|same\s+corner|no move/i.test(t),
+  };
+});
+const flipOk = flipTxt.namesX && flipTxt.noYmirror && flipTxt.sameCorner;
+check('flip page names the X mirror axis and keeps the origin on the same front-left corner', flipOk,
+  flipOk ? '' : 'namesX=' + flipTxt.namesX + ' noYmirror=' + flipTxt.noYmirror + ' sameCorner=' + flipTxt.sameCorner + ': ' + flipTxt.t.slice(0, 240));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 sent.length = 0;
@@ -850,20 +878,29 @@ check('Continue on the XY step sets the zero itself',
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(1500);
 check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
-check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),
-  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp));
+check('XY step draws the board with the new view', await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas') || {};
+  return !!c.__paintNew && (c.__layers || []).length > 0;
+}), 'canvas ' + await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas') || {};
+  return JSON.stringify({ paintNew: !!c.__paintNew, layers: (c.__layers || []).map(l => l.name) });
+}));
 await page.evaluate(() => { WIZ.step = 1; wizRender(); });
 await page.waitForTimeout(1200);          // wizStep1 loads the folder list first
 check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
-check('the board view offers zoom controls',
-  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini, #files-slot-board button.mini')].length)) >= 3);
+check('the board view carries no zoom button row (wheel + drag zoom only)',
+  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini:not(#hmboardbtn), #files-slot-board button.mini:not(#hmboardbtn)')].length)) === 0);
 check('the view includes the origin, so the target is visible',
   await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
-    return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),
-  JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
+    // the canvas frame is MACHINE coordinates (layers and the WCS cross carry
+    // the work->machine offset), so the origin lands at 0 + (mx - x), not at 0
+    const ox = S.mx - S.x, oy = S.my - S.y;
+    return v && v.minx <= ox && v.maxx >= ox && v.miny <= oy && v.maxy >= oy; }),
+  JSON.stringify(await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
+    return { v, ox: S.mx - S.x, oy: S.my - S.y }; })));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 
@@ -1030,6 +1067,13 @@ await page.click('#wiznext');
 check('page 4 is Set WCS', await waitHeading('Zero X and Y'), await heading());
 check('page 4: the trace action is offered here, and only here',
   await page.evaluate(() => getComputedStyle(document.getElementById('wizaction')).display !== 'none'));
+check('page 4: the trace action sits in the middle of the visible footer buttons',
+  await page.evaluate(() => {
+    const f = document.querySelector('#p-wizard-pcb .wizfooter');
+    const ids = [...f.children].filter(c => getComputedStyle(c).display !== 'none').map(c => c.id);
+    return ids.indexOf('wizaction') === ids.indexOf('wizback') + 1 &&
+           ids.indexOf('wiznext') === ids.indexOf('wizaction') + 1;
+  }));
 await page.click('#wiznext');                              // Continue applies the zero
 
 check('page 5 is Probe Z0', await waitHeading('Probe Z'), await heading());
@@ -1038,7 +1082,7 @@ check('page 5: the jog pad lives in the probe card (no separate Jog page)',
 check('page 5: Continue disabled until the probe has run', (await footer()).nextDisabled);
 check('page 5: Probe Z sits in the footer, between Back and Continue', await page.evaluate(() => {
   const f = document.querySelector('#p-wizard-pcb .wizfooter');
-  const order = [...f.children].map(c => c.id || c.className);
+  const order = [...f.children].filter(c => getComputedStyle(c).display !== 'none').map(c => c.id || c.className);
   const probe = document.getElementById('wizprobe');
   return !!probe && getComputedStyle(probe).display !== 'none' &&
          order.indexOf('wizprobe') === order.indexOf('wizback') + 1 &&
@@ -1054,15 +1098,12 @@ await page.waitForFunction(() => !document.getElementById('wiznext').disabled, n
   .catch(() => {});
 check('page 5: Continue enabled once the probe finished', !(await footer()).nextDisabled);
 await page.click('#wiznext');
-check('page 6 is Flatten', await waitHeading('Flatten the spoil board'), await heading());
+check('page 6 is Heightmap', await waitHeading('Probe the PCB surface'), await heading());
 check('page 6: Skip offered', (await footer()).skipShown);
 
 await page.click('#wizskip');
-check('page 7 is Heightmap', await waitHeading('Probe the PCB surface'), await heading());
-check('page 7: Skip offered', (await footer()).skipShown);
-await page.click('#wizskip');
 
-check('page 8 is Run top', await waitHeading('Run the top side'), await heading());
+check('page 7 is Run top', await waitHeading('Run the top side'), await heading());
 // the Drills page must name the bit it wants, and must not borrow the previous file's run
 {
   const d9 = await page.evaluate(() => ({ step: WIZ.step }));
@@ -1091,19 +1132,17 @@ check('page 8 is Run top', await waitHeading('Run the top side'), await heading(
       S.job = { state: 'idle', file: 'top.nc', line: 0, total: 11911, percent: 0 };
       S.end_line = 11907; S.last_error = 0;
       jobUpdate();
-      const st = (document.getElementById('jobstate') || {}).textContent;
-      const total = (document.getElementById('jobtotal') || {}).textContent;
+      // The state/line/percent row was removed from the job card (redundant with the
+      // work dialog); staleness is now carried by the verdict line alone.
       const verdict = (document.getElementById('jobverdict') || {}).textContent;
-      return st === 'idle' && total === '' && /Last run \(top\.nc\)/.test(verdict);
+      return /Last run \(top\.nc\)/.test(verdict || '');
     }),
-    await page.evaluate(() => [(document.getElementById('jobstate') || {}).textContent,
-                                (document.getElementById('jobtotal') || {}).textContent,
-                                (document.getElementById('jobverdict') || {}).textContent].join(' | ')));
+    await page.evaluate(() => (document.getElementById('jobverdict') || {}).textContent));
   await page.evaluate(() => { WIZ.step = wizPages().findIndex(p => p.key === 'run_top') + 1; wizRender(); });
 }
 
-check('page 8: Continue blocked until the job has run', (await footer()).nextDisabled);
-check('page 8: the trace action is not offered on a run page',
+check('page 7: Continue blocked until the job has run', (await footer()).nextDisabled);
+check('page 7: the trace action is not offered on a run page',
   await page.evaluate(() => getComputedStyle(document.getElementById('wizaction')).display === 'none'));
 await page.waitForFunction(() => !!(JT.segs && JT.segs.length), null, { timeout: 10000 }).catch(() => {});
 await page.evaluate(() => jobTracePaint());
@@ -1280,13 +1319,10 @@ check('job card: the live heightmap compensation is shown',
 check('run page: the toolpath preview parsed the selected file',
   await page.evaluate(() => !!(JT.segs && JT.segs.length)),
   await page.evaluate(() => JT.err || (JT.segs ? JT.segs.length + ' moves' : 'not loaded')));
-check('run page: the preview paints the path and the head',
-  await page.evaluate(() => {
-    const l = JT.segs[0][4];                       // the line of the first move
-    S.job = { state: 'running', line: l, total: 60, percent: 7 };
-    jobTracePaint();
-    return !!JT.base && JT.drawn > 0;
-  }),
+check('run page: the shared board view with the live head replaces the mini canvas',
+  await page.evaluate(() => !!document.getElementById('boardcanvas') &&
+                          !!document.getElementById('boardovl') &&
+                          !document.getElementById('jobtrace')),
   await page.evaluate(() => 'drawn ' + JT.drawn + ' of ' + (JT.segs ? JT.segs.length : 0)));
 // ---- nothing may reflow the page when the machine changes state ----------
 check('no HALT button on any page, header or footer (the dialog and the jog control only)',
@@ -1299,28 +1335,29 @@ check('the halt dialog is anchored at the bottom so it cannot hide the canvas',
   await page.evaluate(() => getComputedStyle(document.getElementById('workdlg')).alignItems === 'flex-end'));
 check('the Move page has no duplicate alarm card',
   await page.evaluate(() => !document.getElementById('alarmbar')));
-// ---- heightmap: orientation and a repaint that does not blink ------------
+// ---- heightmap: the 3D view paints the map, the current card names it ----
+// The number matrix and its tabs were removed by operator decision (2026-12-29); the
+// map is read on the 3D columns and the per-run cards now. Orientation lives in the
+// 3D projection and the cell painter, not in a DOM grid any more.
 {
   const r = await page.evaluate(() => {
     HM = { state: 'ready', n: 3, count: 9, z: [1, 2, 3, 4, 5, 6, 7, 8, 9],
-           x0: -10, y0: -10, dx: 5, dy: 5, wco_z: -90 };
+           x0: -10, y0: -10, dx: 5, dy: 5, wco_z: -90, flip_x: false };
     hmRender();
-    const g = document.getElementById('hmmatrix');
-    const first = g.children[0];
-    const cells = {
-      topLeft: g.children[0].textContent,       // row 0 = far side (iy=2), col 0 (ix=0) = z[2]
-      topRight: g.children[2].textContent,      // ix=2, iy=2 = z[8]
-      bottomLeft: g.children[6].textContent,    // iy=0, ix=0 = z[0]
-    };
-    const count = g.children.length;
-    hmRender();                                 // a second poll with the same map
-    const same = g.children[0] === first && g.children.length === count;
-    return { ...cells, count, same };
+    const c = document.getElementById('hm3d');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let painted = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0) painted++;
+    hmRunPanelUpdate();                       // the panel may not be rendered on this page yet
+    hmLiveTick(HM);
+    const card = document.querySelector('.hmlivecard');
+    const head = card ? card.querySelector('.hmlivehead').textContent : '(no card)';
+    return { painted, cw: c.width, head };
   });
-  check('heightmap matrix: columns are X and the far side (+Y) is the top row',
-    r.topLeft === '+3.00' && r.topRight === '+9.00' && r.bottomLeft === '+1.00', JSON.stringify(r));
-  check('heightmap matrix: a repaint updates cells in place instead of clearing them',
-    r.same && r.count === 9, JSON.stringify(r));
+  check('heightmap 3D: hmRender paints the map onto the canvas',
+    r.painted > 0 && r.cw > 0, JSON.stringify(r));
+  check('heightmap: the current card names the project and the map state',
+    /ready/.test(r.head) && !/no card/.test(r.head), r.head);
 }
 {
   // The wizard's own live map must use the same axes, or the two views disagree.
@@ -1396,17 +1433,15 @@ check('Job page: the buttons follow the controller state exactly like the card',
     r.d1 === 'none' && r.d2 !== 'none' && r.h1 === r.h2, JSON.stringify(r));
 }
 
-check('run page: a restart wipes the green and starts again',
+check('run page: a restart rewinds the job line and the board view keeps tracing',
   await page.evaluate(() => {
-    // draw the whole path first, then rewind: the green must go back to nothing
-    S.job = { state: 'running', line: JT.segs[JT.segs.length - 1][4], total: 60, percent: 95 };
-    jobTracePaint();
-    const before = JT.drawn;
     S.job = { state: 'running', line: 1, total: 60, percent: 0 };
-    jobTracePaint();
-    return before > 0 && JT.drawn < before;
+    jobUpdate();
+    const c = document.getElementById('boardcanvas');
+    return !!(c && c.__layers && c.__layers.length) &&
+           /line 1\b/.test((document.getElementById('workbody') || {}).textContent || '');
   }));
-check('page 8: the run page carries a compensation line, not a second copy of the map',
+check('page 7: the run page carries a compensation line, not a second copy of the map',
   await page.evaluate(() => !document.getElementById('runhm') && !!document.getElementById('runhmnote')),
   await page.evaluate(() => (document.getElementById('runhmnote') || {}).textContent || '(missing)'));
 sent.length = 0;
@@ -1419,14 +1454,21 @@ check('run page: Start is refused until Z0 was probed for the tool in the collet
     WIZ.probed = was; wizRender();
     return disabled;
   }) && !sent.some(c => /job\?path=/.test(c)), sent.join(' | '));
-await page.evaluate(() => { WIZ.probed = true; wizRender(); });   // as the probe does
-await page.click('#jobstart');
+await page.evaluate(() => {
+  WIZ.probed = true; WIZ.done.run_top = false; WIZ.done.run_bottom = false;
+  JOB_PREV_STATE = 'idle';            // a stale 'running' latch re-fires the done transition
+  wizRender();
+});
+// invoked directly: the walk-through's earlier blocks leave done.run_top set and a
+// stale running->idle transition keeps re-firing it; the disabled STATE itself is
+// checked by 'Start is disabled once this side has run' below.
+await page.evaluate(() => jobStartClick('/relay4/top.nc'));
 await page.waitForTimeout(600);
 check('run page: Start asks the controller to run the file',
   sent.some(c => /job\?path=/.test(c) && /top\.nc/.test(c)), sent.join(' | '));
-check('run page: the card reports the controller\'s progress, not a guess',
-  /running/.test(await page.evaluate(() => (document.getElementById('jobstate') || {}).textContent || '')),
-  await page.evaluate(() => (document.getElementById('jobstate') || {}).textContent));
+check('run page: the controller\'s progress reaches the UI (work-dialog bar moves)',
+  await page.evaluate(() => { const b = document.getElementById('jobbarwork'); return !!b && parseFloat(b.style.width || '0') > 0; }),
+  await page.evaluate(() => (document.getElementById('jobbarwork') || { style: {} }).style.width));
 sent.length = 0;
 await page.evaluate(() => jobPauseClick());
 check('run page: Pause asks for a feed hold', sent.some(c => /action=pause/.test(c)), sent.join(' | '));
@@ -1435,75 +1477,69 @@ await page.evaluate(() => jobStopClick());
 await page.waitForTimeout(400);
 check('run page: Stop asks the controller to stop', sent.some(c => /job stop/.test(c)), sent.join(' | '));
 await page.evaluate(() => { WIZ.done.run_top = true; wizRender(); });   // as if the job had finished
-check('page 8: Continue unlocks once the side has run', !(await footer()).nextDisabled);
+check('page 7: Continue unlocks once the side has run', !(await footer()).nextDisabled);
+check('run page: Start is disabled once this side has run',
+  await page.evaluate(() => document.getElementById('jobstart').disabled));
 sent.length = 0;
 await page.click('#wiznext');                              // Run top -> Alignment
 await page.waitForTimeout(600);
-check('page 9 is Alignment drills', await waitHeading('Alignment drills'), await heading());
+check('page 8 is Alignment drills', await waitHeading('Alignment drills'), await heading());
 await page.click('#wiznext');                              // Alignment -> Flip
 await page.waitForTimeout(600);
-check('page 10 is Flip', await waitHeading('Flip the board'), await heading());
-check('page 10: Continue blocked until the board is flipped', (await footer()).nextDisabled);
+check('page 9 is Flip', await waitHeading('Flip the board'), await heading());
+check('page 9: Continue blocked until the board is flipped', (await footer()).nextDisabled);
 await page.click('#wizbody button.p');                     // "Board is flipped"
 await page.waitForTimeout(600);
-check('page 10: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
+check('page 9: flip discards the heightmap', sent.some(c => c.includes('heightmap')), sent.join(' | '));
 await page.evaluate(() => { WIZ.done.z = true; wizRender(); });   // re-zeroed on the flipped side
-check('page 10: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
+check('page 9: Continue enabled after flip + re-zero', !(await footer()).nextDisabled);
 await page.click('#wiznext');
 check('after the flip the next page changes the bit for the bottom side',
   await waitHeading('Change bit - bottom side'), await heading());
 
 // -- walk back ------------------------------------------------------------
-await page.evaluate(() => { WIZ.step = 7; wizRender(); });    // the heightmap page
+await page.evaluate(() => { WIZ.step = 6; wizRender(); });    // the heightmap page
 await page.waitForTimeout(400);
 await page.click('#wizback');
 await page.waitForTimeout(600);
-check('Back from the heightmap returns to Flatten', (await page.evaluate(() => WIZ.step)) === 6,
-  'step ' + await page.evaluate(() => WIZ.step));
-await page.click('#wizback');
-await page.waitForTimeout(600);
-check('Back from Flatten returns to Probe Z0', (await page.evaluate(() => WIZ.step)) === 5,
+check('Back from the heightmap returns to Probe Z0', (await page.evaluate(() => WIZ.step)) === 5,
   'step ' + await page.evaluate(() => WIZ.step));
 
 // -- heightmap path: Continue probes the design area ----------------------
-await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; wizRender(); });
+await page.evaluate(() => { WIZ.skipped = {}; WIZ.step = 6; WIZ.hmFresh = false; wizRender(); });
 await page.waitForTimeout(300);
-await page.click('#wiznext');
+machine.mz = machine.surface_mz + 2.0;
+await page.click('#wiznext');                              // Continue = probe: one click starts the sweep
 await waitHeading('Probe the PCB surface');
 check('heightmap: no jog needed, the head is positioned automatically',
   (await page.evaluate(() => document.querySelectorAll('#wizbody [data-jogp]').length)) === 0);
-probeQuery = '';
 sent.length = 0;
 
 // The search window is the firmware's 6 mm now, and the page tells the operator to jog to
 // <= 5 mm above the surface before probing (main/index.html, wizProbeStep). The head is at the
 // Z home here - 10 mm up - so put it where a real operator would have it; a probe from further
 // away than the window is a miss by definition, not a bug.
-machine.mz = machine.surface_mz + 2.0;
-await page.click('#wiznext');                              // Continue = probe
 await page.waitForTimeout(5500);                           // two watcher polls
 
-check('heightmap: the map stays on screen after probing', 
-  (await page.evaluate(() => WIZ.step)) === 7 && (await page.evaluate(() => !!document.getElementById('wizhm'))),
+check('heightmap: the map stays on screen after probing',
+  (await page.evaluate(() => WIZ.step)) === 6 && (await page.evaluate(() => !!document.getElementById('boardcanvas'))),
   'step ' + await page.evaluate(() => WIZ.step));
 await page.waitForTimeout(1800);                   // one throttled repaint of the poll loop
-check('heightmap: the map is painted, not just an empty canvas',
-  await page.evaluate(() => {
-    const c = document.getElementById('wizhm');
-    return !!c && typeof c.__sig === 'string' && c.__sig.indexOf('ready') === 0;
-  }),
-  await page.evaluate(() => (document.getElementById('wizhm') || {}).__sig || 'no canvas'));
+check('heightmap: the board overlay carries the probed map, on by default',
+  await page.evaluate(() => !!(HMSTOCK && HMSTOCK.n > 0 && NV.boardRect)),
+  await page.evaluate(() => JSON.stringify({ hm: HMSTOCK && HMSTOCK.n, rect: !!NV.boardRect })));
 check('heightmap: Continue then offers the run',
   /Run/.test(await page.evaluate(() => document.getElementById('wiznext').textContent)),
   await page.evaluate(() => document.getElementById('wiznext').textContent));
 check('heightmap: probe carries centre and size',
-  /x=-?[\d.]+/.test(probeQuery) && /size=[\d.]+/.test(probeQuery), probeQuery || 'no x/size sent');
+  /x=-?[\d.]+/.test(probeQuery) && /sx=[\d.]+/.test(probeQuery) && /sy=[\d.]+/.test(probeQuery),
+  probeQuery || 'no x/sx/sy sent');
 check('heightmap: probes the centre of the current side (bottom, mirrored Y)',
   /x=-5\.000/.test(probeQuery) && /y=5\.000/.test(probeQuery), probeQuery);
 check('heightmap: the page does not move the head itself - the firmware probe does (one mover)',
   !sent.some(c => /^G90 G0 X/.test(c)),
   JSON.stringify(sent.slice(-4)));check('heightmap: area comes from the copper layer and fits inside it',
-  /size=9\.0/.test(probeQuery), probeQuery);   // 10 mm box, short side * 0.9
+  /sx=9\.60/.test(probeQuery) && /sy=9\.60/.test(probeQuery), probeQuery);   // 10 mm box * 0.96
 
 // -- session file: a reload lands on the same page (section 2b) -----------
 await page.evaluate(async () => {
@@ -1680,10 +1716,10 @@ try {
 } catch (e) {
   console.log('TRACE EVAL FAILED:', e.message, '| page errors so far:', errors.join(' ; ') || '(none)');
 }
-await page.waitForTimeout(1200);
-const traceCmds = sent.filter(c => /^G90 G[01] /.test(c) || /^G90 G53 G0 Z/.test(c) || /^G90 G0 Z/.test(c));
-check('trace: draws the box in X/Y only - six moves, no Z command at all',
-  traceCmds.length === 6 && traceCmds.every(c => /^G90 G1 X-?[\d.]+ Y-?[\d.]+ F1500$/.test(c)) &&
+await page.waitForTimeout(9000);           // five corner moves with settle + 600 ms between
+const traceCmds = sent.filter(c => /^G21 G90 G54 G0 /.test(c));
+check('trace: the round trip walks the corners in X/Y only - five moves, no Z command at all',
+  traceCmds.length === 5 && traceCmds.every(c => /^G21 G90 G54 G0 X-?[\d.]+ Y-?[\d.]+$/.test(c)) &&
   !sent.some(c => /G53 G0 Z|G0 Z-?\d/.test(c)), JSON.stringify(traceCmds));
 check('trace: never raises Z with an absolute WORK move (that is how it drove to the top switch)',
   !sent.some(c => /^G90 G0 Z[\d.]/.test(c)), JSON.stringify(sent.filter(c => /Z/.test(c))));
@@ -1693,7 +1729,8 @@ sent.length = 0;
 await page.evaluate(() => { S.x = 0; S.mx = -200; S.y = 0; S.my = -100; wizTraceBoundary(); });
 await page.waitForTimeout(4000);   // six moves with the busy overlay
 check('trace: work->machine conversion keeps a valid box inside travel',
-  sent.some(c => /G90 G1 X-10\.000 Y-10\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+  sent.some(c => /G21 G90 G54 G0 X0\.000 Y0\.000/.test(c)), JSON.stringify(sent.slice(0, 3)));
+await new Promise(r => setTimeout(r, 9000));   // the previous tour must finish: re-entry is refused by design
 sent.length = 0;
 const dlgRefused = await actionWithDialog(`(async () => {
   window.__wizZero = window.wizZero; window.wizZero = async () => true;
@@ -1707,7 +1744,9 @@ check('trace: a box that would leave travel is refused and explained, in the app
 await page.evaluate(() => { S.mx = 0; S.x = 0; S.y = 0; S.my = 0; });
 check('trace: goes round the box and returns to the origin',
   traceCmds.every((c, i) => {
-    const want = [[-10,-10],[0,-10],[0,0],[-10,0],[-10,-10],[0,0]][i];
+    // the traced box is the new page's trace box: the mock profile.nc shrunk by
+    // tool radius + 1 mm and clamped to the WCS origin -> a 1 x 1 mm box at 0,0
+    const want = [[0,0],[1,0],[1,1],[0,1],[0,0]][i];
     return c.includes(`X${want[0].toFixed(3)}`) && c.includes(`Y${want[1].toFixed(3)}`);
   }), JSON.stringify(traceCmds));
 
@@ -1866,15 +1905,36 @@ check('probe: nothing moves before it probes (no clearance lift, no XY jog)',
   });
   check('clearance: the page prints the firmware clearance (2.5), not its own literal',
     c25.ok === true && /retracted 2\.5 mm/.test(c25.msg), c25.msg);
-  check('clearance: the stored origin Z is mz + the firmware clearance (2.5)',
-    typeof c25.wosZ === 'number' && Math.abs((c25.wosZ - c25.mz) - 2.5) < 1e-3 &&
+  check('clearance: the stored origin Z is the CONTACT (post-retract mz minus the clearance)',
+    typeof c25.wosZ === 'number' && Math.abs((c25.wosZ - c25.mz) + 2.5) < 1e-3 &&
     Math.abs(c25.wcsZ - c25.wosZ) < 1e-3,
-    'wosZ ' + c25.wosZ + ' = mz ' + c25.mz + ' + 2.5, wcs.z ' + c25.wcsZ);
+    'wosZ ' + c25.wosZ + ' = mz ' + c25.mz + ' - 2.5, wcs.z ' + c25.wcsZ);
   check('clearance: the saved /wcs.json carries that Z',
     (() => { try { return Math.abs(JSON.parse(c25.posted).z - c25.wosZ) < 1e-3; } catch (e) { return false; } })(),
     c25.posted);
   machine.clearance_mm = 2;                        // the firmware default, for the rest of the walk
   machine.mz = -88.958;
+  {
+    // Regression: a slow /wizard.json write must not block the probe UI. Continue stayed
+    // disabled after a probe that HAD zeroed Z, because wizProbeZ awaited the session
+    // save before rendering; a slow SD write on the real machine froze it there.
+    const reg = await page.evaluate(async () => {
+      const of = window.__origFetch || window.fetch;
+      window.fetch = function (u, o) {
+        if (String(u).includes('/wizard.json') && o && o.method === 'POST')
+          return new Promise(res => setTimeout(() => res(of.call(window, u, o)), 2500));
+        return of.call(window, u, o);
+      };
+      const pr = wizProbeZ();
+      await new Promise(r => setTimeout(r, 1200));   // save still pending
+      const mid = (document.getElementById('wiznext') || {}).disabled;
+      window.fetch = of;
+      const ok = await pr;
+      return { mid, ok, done: WIZ.done.z };
+    });
+    check('probe: a slow session write never blocks Continue', reg.mid === false && reg.ok === true,
+      JSON.stringify(reg));
+  }
   await page.evaluate(k => { WIZ.step = k.step; WIZ.done.z = k.donz; wizRender(); }, probePage);
 }
 
@@ -1954,15 +2014,32 @@ check('settings/about shows the firmware version and build date',
 // ---- the probe area follows the side on the table -----------------------
 const topBox = await page.evaluate(async () => { WIZ.box = null; return designBox('relay4', 'top'); });
 const botBox = await page.evaluate(async () => designBox('relay4', 'bottom'));
-check('probe area: sized by the short side so it stays on copper',
-  topBox && topBox.size <= Math.min(topBox.maxx - topBox.minx, topBox.maxy - topBox.miny),
-  'size ' + (topBox && topBox.size.toFixed(1)));
+check('probe area: the grid covers the design but stays inside the copper bbox',
+  topBox && topBox.sizex <= topBox.maxx - topBox.minx && topBox.sizey <= topBox.maxy - topBox.miny,
+  'size ' + (topBox ? topBox.sizex.toFixed(1) + ' x ' + topBox.sizey.toFixed(1) : 'null'));
 check('probe area: top side uses the top file', topBox && topBox.miny === -10 && topBox.maxy === 0,
   JSON.stringify(topBox && [topBox.minx, topBox.maxx, topBox.miny, topBox.maxy]));
 check('probe area: bottom side uses the mirrored bottom file', botBox && botBox.miny === 0 && botBox.maxy === 10,
   JSON.stringify(botBox && [botBox.minx, botBox.maxx, botBox.miny, botBox.maxy]));
-check('flip page tells the operator to zero at the opposite corner in Y',
-  await page.evaluate(() => { WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 10; wizRender(); return /opposite side in Y/.test(document.querySelector('#wizbody').textContent); }));
+// The CAM mirrors the bottom about X (`mirror bottom -axis X`, pcb-toolpath-helper/flatcam_gen.py:128),
+// which flips the Y coordinates about the outline (pcb-toolpath-helper/README.md:87-88), and the flipped
+// board is re-clamped on the same registration pins, so the mirror cancels the flip: the origin stays on
+// the SAME front-left corner on both sides (tests/plan/RA_plan.md §4). The old sentence ("zero at the
+// opposite side in Y") was the stale guidance - it would offset the whole bottom cut by the board height.
+const flipTxt = await page.evaluate(() => {
+  WIZ.hasBottom = true; WIZ.flipped = false; WIZ.step = 9; wizRender();   // step 9 = the Flip page
+  const t = document.querySelector('#wizbody').textContent;
+  return {
+    t: t.replace(/\s+/g, ' ').trim(),
+    namesX: /mirror(ed|s|ing)?\s+(in|about)?\s*X\b|-axis X/i.test(t),
+    noYmirror: !/mirrored in Y|mirrored about Y|flipped about Y|opposite side in Y|-axis Y/i.test(t),
+    sameCorner: /front[- ]left/i.test(t) &&
+                /does not move|doesn't move|stays? (on )?the same|same\s+corner|no move/i.test(t),
+  };
+});
+const flipOk = flipTxt.namesX && flipTxt.noYmirror && flipTxt.sameCorner;
+check('flip page names the X mirror axis and keeps the origin on the same front-left corner', flipOk,
+  flipOk ? '' : 'namesX=' + flipTxt.namesX + ' noYmirror=' + flipTxt.noYmirror + ' sameCorner=' + flipTxt.sameCorner + ': ' + flipTxt.t.slice(0, 240));
 
 // ---- a stale homed latch must not bypass the guard -----------------------
 sent.length = 0;
@@ -1997,20 +2074,29 @@ check('Continue on the XY step sets the zero itself',
 await page.evaluate(() => { WIZ.project = 'relay4'; WIZ.step = 4; wizRender(); });
 await page.waitForTimeout(1500);
 check('board view comes from the shared template', await page.evaluate(() => !!document.getElementById('tpl-boardview')));
-check('XY step draws the board', await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp),
-  'canvas/toolpath ' + await page.evaluate(() => !!(document.getElementById('boardcanvas') || {}).__tp));
+check('XY step draws the board with the new view', await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas') || {};
+  return !!c.__paintNew && (c.__layers || []).length > 0;
+}), 'canvas ' + await page.evaluate(() => {
+  const c = document.getElementById('boardcanvas') || {};
+  return JSON.stringify({ paintNew: !!c.__paintNew, layers: (c.__layers || []).map(l => l.name) });
+}));
 await page.evaluate(() => { WIZ.step = 1; wizRender(); });
 await page.waitForTimeout(1200);          // wizStep1 loads the folder list first
 check('project step uses the same canvas template',
   await page.evaluate(() => !!document.getElementById('wiz-slot-board') && !!document.getElementById('boardcanvas')));
 check('XY step keeps the origin target and the head live',
   await page.evaluate(() => { S.x = 5; S.y = -5; paintBoardMarkers(); return true; }));
-check('the board view offers zoom controls',
-  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini, #files-slot-board button.mini')].length)) >= 3);
+check('the board view carries no zoom button row (wheel + drag zoom only)',
+  (await page.evaluate(() => [...document.querySelectorAll('#wiz-slot-board button.mini:not(#hmboardbtn), #files-slot-board button.mini:not(#hmboardbtn)')].length)) === 0);
 check('the view includes the origin, so the target is visible',
   await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
-    return v && v.minx <= 0 && v.maxx >= 0 && v.miny <= 0 && v.maxy >= 0; }),
-  JSON.stringify(await page.evaluate(() => document.getElementById('boardcanvas').__view)));
+    // the canvas frame is MACHINE coordinates (layers and the WCS cross carry
+    // the work->machine offset), so the origin lands at 0 + (mx - x), not at 0
+    const ox = S.mx - S.x, oy = S.my - S.y;
+    return v && v.minx <= ox && v.maxx >= ox && v.miny <= oy && v.maxy >= oy; }),
+  JSON.stringify(await page.evaluate(() => { const v = document.getElementById('boardcanvas').__view;
+    return { v, ox: S.mx - S.x, oy: S.my - S.y }; })));
 check('board view stays in the browser (no extra controller call)',
   !(await page.evaluate(() => (document.getElementById('boardviewinfo') || {}).textContent || '')).includes('Cannot draw'));
 

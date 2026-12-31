@@ -40,8 +40,10 @@ header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px
 @media (max-width:560px){ .jogpad{grid-template-columns:repeat(3,70px);grid-template-rows:repeat(3,70px)}
  .page .zcol{grid-template-rows:repeat(3,70px)} }
 .pill.err{color:var(--err);border-color:rgba(248,81,73,.4);background:rgba(248,81,73,.12)}
-.dro{margin-left:auto;display:flex;gap:10px;font-variant-numeric:tabular-nums;font-size:12px}
-.dro b{color:var(--dim);font-weight:600;font-size:10px;display:block}.dro span{font-size:15px;font-weight:700}
+.dro{margin-left:auto;display:flex;gap:16px;font-variant-numeric:tabular-nums;font-size:12px;flex-wrap:wrap;justify-content:flex-end}
+.drocell{display:flex;flex-direction:column;align-items:flex-end}
+.drocell>span{font-size:15px;font-weight:700}
+.drocell b{color:var(--dim);font-weight:600;font-size:9px;letter-spacing:.5px}
 main{max-width:900px;margin:0 auto;padding:14px}
 .page{display:none}.page.on{display:block}
 h2{font-size:15px;margin:0 0 10px}
@@ -73,14 +75,18 @@ button:disabled{opacity:.4}
 .actions button{padding:14px 4px;font-size:12px}
 .mover{display:flex;gap:22px;align-items:flex-start;justify-content:center;padding:6px 0 10px}
 .jogpad{display:grid;grid-template-columns:repeat(3,66px);grid-template-rows:repeat(3,66px);gap:7px}
-.jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1}
+.jogpad button{padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;line-height:1;position:relative}
 .jogpad button span{transform:translateY(-1px)}
 #statusbar{position:fixed;left:12px;right:12px;top:8px;z-index:35;margin:0;box-shadow:0 6px 18px rgba(0,0,0,.45)}
 /* The halt control is a dialog, not a button on a page. One place to stop the machine, the
    same on every page, and it can say what is running. Anchored to the bottom: a dialog in
    the middle of the screen hides the board view and the toolpath canvas, which are the two
    things you want to watch while something runs. */
-#workdlg{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:74px;z-index:30}
+/* The backdrop dims but must not swallow clicks: while a job runs the operator
+   still needs the feed rate, Pause and the board (they asked for feed rate to
+   stay live during the flow). The sheet itself stays clickable. */
+#workdlg{position:fixed;inset:0;background:rgba(8,12,17,.55);display:none;align-items:flex-end;justify-content:center;padding-bottom:74px;z-index:30;pointer-events:none}
+#workdlg .sheet{pointer-events:auto}
 #workdlg.on{display:flex}
 /* The sheet carries its own panel here: #workdlg is not a .modal, so .modal .sheet's
    styles do not apply to it and the dialog would otherwise float as bare text. */
@@ -158,7 +164,8 @@ canvas{width:100%;height:220px;display:block}
 .steps div{flex:1;padding:6px;border-radius:7px;background:var(--panel2);border:1px solid var(--line);text-align:center}
 .steps div.on{border-color:var(--acc);color:var(--txt)}
 .steps div.done{border-color:rgba(63,185,80,.5);color:var(--ok);cursor:pointer}
-.wizfooter{display:flex;gap:8px;align-items:center;padding:10px 2px 2px;margin-top:12px}
+.wizfooter{display:flex;gap:8px;align-items:center;padding:10px 2px 2px;margin-top:12px;
+  position:sticky;bottom:0;z-index:6;background:var(--panel2);border-top:1px solid var(--line)}
 .wizfooter .spacer{flex:1}
 .wizfooter button{min-width:96px}
 .wizfooter button:disabled{opacity:.35}
@@ -182,10 +189,13 @@ canvas{width:100%;height:220px;display:block}
  <span class="pill" id="st">…</span>
  <span class="pill" id="pn" style="display:none"></span>
  <div class="dro">
-  <div id="dro-x"><b>X</b><span id="x">0.000</span></div>
-  <div id="dro-y"><b>Y</b><span id="y">0.000</span></div>
-  <div id="dro-z"><b>Z</b><span id="z">0.000</span></div>
-  <div id="dro-a"><b>A</b><span id="a">0.000</span></div>
+  <span class="drocell" id="dro-x"><span id="x">0.000</span><b>work X</b></span>
+  <span class="drocell" id="dro-y"><span id="y">0.000</span><b>work Y</b></span>
+  <span class="drocell" id="dro-z"><span id="z">0.000</span><b>work Z</b></span>
+  <span class="drocell" id="dro-a"><span id="a">0.000</span><b>work A</b></span>
+  <span class="drocell" id="dro-mx"><span id="xm">0.000</span><b>mach X</b></span>
+  <span class="drocell" id="dro-my"><span id="ym">0.000</span><b>mach Y</b></span>
+  <span class="drocell" id="dro-mz"><span id="zm">0.000</span><b>mach Z</b></span>
  </div>
 </header>
 <div id="statusbar" class="card" style="display:none"></div>
@@ -258,10 +268,10 @@ canvas{width:100%;height:220px;display:block}
   <div class="wizfooter">
    <button class="d" onclick="wizCancel()">Cancel</button>
    <span class="spacer"></span>
+   <button id="wizback" onclick="wizBack()">‹ Back</button>
    <button id="wizskip" onclick="wizSkip()">Skip</button>
    <button id="wizaction" class="p" data-need-idle style="display:none" onclick="wizTraceBoundary()"
            title="Zero X0 Y0 at this corner, then walk the head around the design in X/Y. Z is not changed.">Zero XY &amp; trace</button>
-   <button id="wizback" onclick="wizBack()">‹ Back</button>
    <button id="wizprobe" class="p" data-need-idle style="display:none" onclick="wizProbeZ()">Probe Z</button>
    <button id="wiznext" class="p" onclick="wizNext()">Continue →</button>
   </div>
@@ -274,19 +284,28 @@ canvas{width:100%;height:220px;display:block}
    <button class="ok" id="hmprobe" data-need-idle onclick="hmAction('probe')">Probe</button>
    <button onclick="hmAction('clear')">Clear</button>
    <button onclick="hmLoad()">Refresh</button>
+   <button onclick="hmCompBuild(this)" title="Creates or recreates /<project>/comp/top.nc - the compensated copy of top.nc built from the ready heightmap. The source file is never touched.">Build compensated file</button>
    <span class="muted" id="hmstate">…</span>
+   <span class="small muted" id="hmcompmsg"></span>
   </div>
-  <div class="tabs"><button class="on" id="tab3d" onclick="hmView('3d')">3D</button><button id="tab2d" onclick="hmView('2d')">Matrix</button></div>
-  <div class="card" id="hm3dwrap"><canvas id="hm3d" width="600" height="260"></canvas>
+  <div class="row" style="margin:10px 0;gap:8px;align-items:center">
+   <span class="muted">project</span><select id="hmproj" onchange="hmPickProject(this.value)"></select>
+   <button onclick="hmReturnConfirm()" title="Homes Z, rapid to the saved origin, re-zeros XY there, restores the saved Z, then descends 5 mm above it - the wizard's return sequence">Return to WCS</button>
+   <button onclick="wizTraceBoundary()">Zero XY &amp; trace</button>
+   <button data-need-idle onclick="wizZero('xy')" title="Zero X0 Y0 at the current position AND save it as the origin (/wcs.json) - the wizard's own Zero XY, jog to the corner first">Zero XY</button>
+   <button data-need-idle onclick="wizProbeZ()">Probe Z</button>
+   <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="hmflip" onchange="hmFlipSet(this.checked)"><span class="muted">Mirror X</span><span title="do not change unless you know what you are doing - test switch: mirrors the probed surface in X before it compensates or displays. Not stored - every reboot turns it off" style="cursor:help;border:1px solid #5a6b7c;border-radius:50%;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;font-size:11px">i</span></label>
+   <span class="small muted" id="hmstandmsg"></span>
+  </div>
+  <div id="hmjog" style="margin:10px 0"></div>
+  <div class="card"><h3>Jog over the copper</h3>
+   <div id="hmruns-standalone"></div></div>
+  <div class="card" id="hm3dwrap"><canvas id="hm3d" width="600" height="320" style="width:100%;height:320px;display:block"></canvas>
    <div class="legend"><span>low</span><span>high</span></div>
-   <div class="small muted" style="margin-top:4px">Seen from the operator's side: +X right, +Y away from you.
+   <div class="small muted" style="margin-top:4px">The 3D map is built from the grid: one column per probed point,
+    confined to the grid. Drag to rotate · shift-drag to pan · wheel to zoom · double-click to reset.
+    Seen from the operator's side: +X right, +Y away from you.
     Height is exaggerated to make the tenths of a millimetre visible.</div></div>
-  <div class="card" id="hm2dwrap" style="display:none">
-   <div class="hmxax">X →</div>
-   <div class="matrix" id="hmmatrix"></div>
-   <div class="legend"><span>low</span><span>high</span></div>
-   <div class="small muted" style="margin-top:4px">Columns = X, rows = Y with the <b>far side at the top</b>.
-    Values in mm relative to the map's zero; <b>·</b> = not probed yet.</div></div>
   <p class="muted">Values relative to the map zero. A map is saved and loaded per project from the
    PCB wizard's heightmap step.</p>
  </section>
@@ -505,39 +524,48 @@ canvas{width:100%;height:220px;display:block}
   <text x="165" y="124" fill="#9fc7f5" font-size="9" text-anchor="middle">PCB</text>
 
   <g stroke="#3ddc84" stroke-width="1.4" fill="none">
-    <circle cx="126" cy="85" r="5"/><line x1="116" y1="85" x2="136" y2="85"/><line x1="126" y1="75" x2="126" y2="95"/>
+    <circle cx="126" cy="155" r="5"/><line x1="116" y1="155" x2="136" y2="155"/><line x1="126" y1="145" x2="126" y2="165"/>
   </g>
-  <!-- Both axes start at the crosshair: the origin is the BACK-left corner (farthest from
-       the operator), so -Y runs toward you and +X runs right. -->
+  <!-- The crosshair is the WCS origin: the board corner you zero at, wherever the board
+       is clamped. Machine 0,0,0 is the HOME end (red, far-right corner): home switches
+       live there, machine coords run negative into the table. +X runs right, toward the
+       home end. +Y is tool-relative (moving-bed machine): the bit moves away from you
+       while the table slides toward you. -->
   <g stroke="#3ddc84" stroke-width="1.6" fill="#3ddc84">
-    <line x1="126" y1="85" x2="198" y2="85"/><polygon points="198,85 192,82 192,88"/>
-    <line x1="126" y1="85" x2="126" y2="157"/><polygon points="126,157 123,151 129,151"/>
+    <line x1="126" y1="155" x2="198" y2="155"/><polygon points="198,155 192,152 192,158"/>
+    <line x1="126" y1="155" x2="126" y2="83"/><polygon points="126,83 123,89 129,89"/>
   </g>
-  <text x="176" y="80" fill="#3ddc84" font-size="10" font-weight="700">+X</text>
-  <text x="132" y="128" fill="#3ddc84" font-size="10" font-weight="700">−Y</text>
+  <text x="176" y="149" fill="#3ddc84" font-size="10" font-weight="700">+X</text>
+  <text x="132" y="112" fill="#3ddc84" font-size="10" font-weight="700">+Y</text>
 
-  <text x="114" y="88" fill="#3ddc84" font-size="9.5" font-weight="700" text-anchor="end">WCS X0 Y0</text>
+  <text x="114" y="158" fill="#3ddc84" font-size="9.5" font-weight="700" text-anchor="end">WCS X0 Y0</text>
 
-  <circle cx="310" cy="20" r="3.5" fill="#ff5c5c"/>
-  <text x="306" y="14" fill="#ff8b8b" font-size="8" text-anchor="end">machine home (back-right)</text>
+  <circle cx="330" cy="20" r="3.5" fill="#ff5c5c"/>
+  <text x="322" y="32" fill="#ff8b8b" font-size="8" text-anchor="end">machine home + machine 0,0,0 (back-right)</text>
 
   <g fill="#ffd166"><circle cx="180" cy="224" r="7"/>
    <path d="M180 231 L180 243 M180 235 L171 239 M180 235 L189 239 M180 243 L174 250 M180 243 L186 250"
          stroke="#ffd166" stroke-width="2" fill="none" stroke-linecap="round"/></g>
   <text x="192" y="228" fill="#ffd166" font-size="9">you (front of the machine)</text>
  </svg>
- <div class="small muted" style="margin-top:6px">Back-left = farthest from you, on your left. +X runs right, +Y runs away from you.
-  Zero there and the copper sits where the file expects it.</div></details></div></template>
+ <div class="small muted" style="margin-top:6px">Machine home and machine 0,0,0 are at the back-right (home switches); machine coords run negative toward the front-left (-300 / -180 there). WCS X0 Y0 (green crosshair) = the board corner you zero at - front-left on this setup. +X runs right (toward home), +Y runs away from you - tool-relative: the bit moves away from you (toward the back of the board) while the table slides toward you on this moving-bed machine.</div></details></div></template>
 <template id="tpl-consolecmds"><div id="consolecmds" style="display:inline-flex;flex-wrap:wrap;gap:6px"
  title="Queries run at once; commands that move, zero or unlock only fill the box"></div></template>
-<template id="tpl-boardview"><div class="card"><h3>Board and origin</h3>
- <div class="row" style="margin-bottom:6px;gap:6px">
-  <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
-  <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
-  <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
-  <span class="small muted">wheel to zoom · drag to pan</span>
+<template id="tpl-boardview"><div class="card"><h3>Board and origin
+ <button class="mini" id="hmboardbtn" style="margin-left:10px" onclick="nvToggleHm()">Heightmap on board: off</button></h3>
+ <div class="small" id="boardlegend" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:2px 0 8px">
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#4f9cf9;margin-right:5px"></i>copper</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#8bb4f7;margin-right:5px"></i>bottom</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ff5c5c;margin-right:5px"></i>drills</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ffd166;margin-right:5px"></i>profile</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#3ddc84;margin-right:5px"></i>WCS 0,0</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff5c5c;margin-right:5px"></i>head</span>
+  <span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;border:1px dashed #e9eef4;margin-right:5px"></i>traced box</span>
  </div>
- <canvas id="boardcanvas" width="560" height="320" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+ <div id="boardwrap" style="position:relative;height:560px;max-width:660px;margin-left:auto;margin-right:auto">
+  <canvas id="boardcanvas" width="560" height="320" style="position:absolute;inset:0;width:100%;height:100%;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
+  <canvas id="boardovl" width="560" height="320" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
+ </div>
  <div class="small muted" id="boardviewinfo" style="margin-top:6px">green target = X0 Y0 · red = head</div></div></template>
 <template id="tpl-limits"><div class="card"><h3>Limit switches <button class="iBtn" onclick="showHelp('limits')">ⓘ</button></h3>
    <div class="small">Per axis: <b>Live</b> = switch state right now · <b>Seen</b> = latched (a quick tap can't be missed) · <b>Invert</b> = the $5 polarity toggle (this is NOT the live state).</div>
@@ -549,8 +577,8 @@ canvas{width:100%;height:220px;display:block}
    </div>
    <div class="small" style="margin-top:8px">Live: <b id="limtxt">none</b> · inputs seen since clear: <b id="limmask">0</b> · $5 mask: <b id="polmask">?</b></div>
    <div class="row" style="margin-top:10px">
-    <button onclick="polPreset(true)">All NC → invert ON</button>
-    <button onclick="polPreset(false)">All NO → invert OFF</button>
+    <button onclick="polPreset(false)">All NC → invert OFF</button>
+    <button onclick="polPreset(true)">All NO → invert ON</button>
     <button class="p" onclick="polSave()">Save $5</button>
     <button onclick="clearLimits()">Clear seen</button>
     <button onclick="rawMonitor()">Monitor raw inputs (15 s)</button>
@@ -575,10 +603,10 @@ canvas{width:100%;height:220px;display:block}
    <div class="small" style="margin-top:8px"><span id="probetxt">not triggered</span> · invert with <code>$6</code></div></div>
 </template>
 <template id="tpl-homing"><div class="card"><h3>Homing config <button class="iBtn" onclick="showHelp('homingcfg')">ⓘ</button></h3>
-   <div class="small">Homing drives each axis toward its switch. Toggle the axes that must home in the <b>positive</b> direction ($23). Make sure <b>no switch is pressed</b> before starting $H.</div>
+   <div class="small">Homing drives each axis toward its switch at the <b>far-right (max) end</b> — this machine's home switches live there; machine coords run negative into the table and the park sits one pull-off (2 mm) inside the switches. In <code>$23</code> an <b>unset</b> bit homes that axis toward the positive direction (the far-right end), a <b>set</b> bit toward the negative direction (the front-left end). This machine runs <code>$23=0</code>: all bits unset - X/Y/Z home toward the back-right (max) end; machine coords run negative toward the front-left and the park sits one pull-off (2 mm) inside the switches. A button lights when its <code>$23</code> bit is set. Make sure <b>no switch is pressed</b> before starting $H.</div>
    <div class="row" style="margin-top:8px" id="homedir">
-    <button data-hdir="0">X home +</button><button data-hdir="1">Y home +</button>
-    <button data-hdir="2">Z home +</button><button data-hdir="3">A home +</button>
+    <button data-hdir="0">X $23</button><button data-hdir="1">Y $23</button>
+    <button data-hdir="2">Z $23</button><button data-hdir="3">A (unused)</button>
    </div>
    <div class="row" style="margin-top:10px;align-items:flex-end">
     <label class="small">Pull-off (mm)<br><input type="text" id="hpull" value="1.0" style="width:80px"></label>
@@ -768,8 +796,8 @@ const HELP = {
     '<b>When it fails:</b> <code>ALARM:2 Soft limit</code>.<br><br>' +
     '<b>Recovery:</b> reset, then re-home / move back inside the envelope.'],
   homingcfg: ['Homing config ($23/$27)',
-    'Homing moves each axis in the negative direction unless its bit is set in <code>$23</code> (X=1, Y=2, Z=4, A=8). ' +
-    'Set a bit when the switch is at the <b>positive</b> end of that axis.<br><br>' +
+    'A SET bit in <code>$23</code> homes the axis in the <b>negative</b> direction — its switch sits at the negative end; an UNSET bit homes toward the positive direction (X=1, Y=2, Z=4, A=8). ' +
+    'This machine homes X/Y/Z toward the back-right (max) end with $23=0 - machine 0,0,0 lives there; machine coords run negative toward the front-left and the homed park sits one pull-off (2 mm) inside each switch. Work zero (WCS) is set at the board corner - front-left on this setup.<br><br>' +
     '<code>$27</code> is the pull-off distance: after touching the switch the axis backs off this far before zeroing.<br><br>' +
     'Before starting <code>$H</code>: make sure <b>no switch is pressed</b> and the machine has room to move — with hard limits on, an already-triggered switch causes an immediate alarm.'],
   homing: ['Homing ($22)',
@@ -796,10 +824,9 @@ const HELP = {
     'Bit 0=X, 1=Y, 2=Z, 3=A. After saving, jog 1 mm on each axis and confirm the direction. ' +
     'Changing direction also affects homing direction and soft limits — re-check those afterwards.'],
   polarity: ['Limit switch polarity ($5)',
-    'This tells the controller how your switches are wired.<br><br>' +
-    '<b>NC (normally closed)</b> switches wired to GND: at rest the input is low → set <b>invert ON</b>. ' +
-    'Pressing opens the contact → triggered.<br>' +
-    '<b>NO (normally open)</b> switches: at rest open → <b>invert OFF</b>.<br><br>' +
+    'This tells the controller how your switches are wired: a limit reads triggered only after the raw pin level is XORed with <code>$5</code>.<br><br>' +
+    '<b>NC (normally closed)</b> switches to GND — at rest LOW, pressed HIGH (the default wiring with internal pull-ups): keep <b>invert OFF</b> ($5 bits clear).<br>' +
+    '<b>NO (normally open)</b> switches to GND — at rest HIGH, pressed LOW: set <b>invert ON</b> ($5 bits set; this machine runs NO + $5=15).<br><br>' +
     'Symptom of wrong polarity: all indicators ON at rest and any movement triggers a limit alarm. ' +
     'Fix polarity first, verify with the indicators, then enable hard limits ($21).'],
   limits: ['Limit switches',
@@ -893,7 +920,7 @@ const SETUP = {
       <defs><marker id="a" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6z" fill="#e6edf3"/></marker></defs>
     </svg></div>
     <p><b>Before $H:</b> no switch pressed (Live: none), enough clearance, hand near power.
-    Wrong direction → set that axis' <b>home +</b> bit. If a switch is already engaged, move off it first.</p>`,
+    Wrong direction → toggle that axis' <code>$23</code> bit (Homing config: set = home toward the bed corner, unset = positive end). If a switch is already engaged, move off it first.</p>`,
     [['Open homing config','go(\'settings-machine\')'], ['Home the machine','confirmHome()']]],
   steps: ['Steps per mm', `
     <p>Steps/mm converts motor steps to distance: <code>steps/mm = 200 × microsteps ÷ lead (mm/rev)</code>.
@@ -938,7 +965,7 @@ function stepsHTML (p, axis, dist, feed) {
     <div class="small">Command a ${dist} mm ${axis} move, measure it, then apply.
     Formula: <code>new = old × ${dist} / measured</code>.</div>
     <div class="row" style="margin-top:10px">
-     <button data-need-idle onclick="stepMove('${p}','${axis}',${dist},${feed})">Move ${axis} −${dist} mm</button>
+     <button data-need-idle onclick="stepMove('${p}','${axis}',${dist},${feed})">Move ${axis} +${dist} mm</button>
      <label class="small">Measured (mm)<br><input type="text" id="${p}meas" class="minp" placeholder="e.g. ${dist - 2}"></label>
      <button onclick="stepApply('${p}','${axis}',${dist})">Apply</button>
     </div>
@@ -984,9 +1011,9 @@ function travelHTML (p, manual) {
 }
 
 async function stepMove (p, axis, dist, feed) {
-  const r = await cmdLine(`$J=G91 ${axis}${-dist} F${feed}`);
+  const r = await cmdLine(`$J=G91 ${axis}+${dist} F${feed}`);
   const el = $('#' + p + 'res');
-  if (el) el.textContent = r && r.ok ? `moving ${axis} −${dist} mm — measure the real distance` : 'move rejected';
+  if (el) el.textContent = r && r.ok ? `moving ${axis} +${dist} mm — measure the real distance` : 'move rejected';
 }
 
 async function stepApply (p, axis, dist) {
@@ -1582,7 +1609,6 @@ function wizPages () {
     { key: 'changebit', label: 'Change bit (top)', bit: 'top' },
     { key: 'wcs',       label: 'Set WCS' },
     { key: 'probez',    label: 'Probe Z0' },
-    { key: 'flatten',   label: 'Flatten',   optional: true },
     { key: 'heightmap', label: 'Heightmap', optional: true },
     { key: 'run_top',   label: 'Run top', run: 'top' }
   ];
@@ -1669,6 +1695,12 @@ function wcsPaint () {
   }
 }
 
+// The work origin is per project: a single global file made the last project to zero
+// XY overwrite the origin every other project returned to (operator report, 2026-12-28:
+// Return-to-WCS descended onto another board's saved surface). The legacy global file
+// stays as a fallback so origins saved before this change still load.
+function wcsPath () { return WIZ.project ? '/' + WIZ.project + '/wcs.json' : '/wcs.json'; }
+
 async function wcsLoad (attempt) {
   attempt = attempt || 0;
   try {
@@ -1676,7 +1708,9 @@ async function wcsLoad (attempt) {
     // VFS until the mount finishes - bound it, then retry.
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
-    let r = await fetch('/api/file?path=/wcs.json', {cache:'no-store', signal: ctl.signal});
+    let r = await fetch('/api/file?path=' + encodeURIComponent(wcsPath()), {cache:'no-store', signal: ctl.signal});
+    if (!r.ok && WIZ.project)   // no per-project origin yet: the legacy global one
+      r = await fetch('/api/file?path=/wcs.json', {cache:'no-store', signal: ctl.signal});
     if (!r.ok)   // written before the rename: read it once, it is saved as wcs.json
       r = await fetch('/api/file?path=/wos.json', {cache:'no-store', signal: ctl.signal});
     clearTimeout(timer);
@@ -1695,13 +1729,13 @@ async function wcsSave (patch) {
   // read has not completed yet).
   if (!wcsValid()) {
     try {
-      const r = await fetch('/api/file?path=/wcs.json', {cache:'no-store'});
+      const r = await fetch('/api/file?path=' + encodeURIComponent(wcsPath()), {cache:'no-store'});
       if (r.ok) WCS = Object.assign({}, await r.json(), WCS || {});
     } catch (e) {}
   }
-  WCS = Object.assign({}, WCS || {}, patch, {saved: new Date().toISOString()});
+  WCS = Object.assign({}, WCS || {}, patch, {saved: new Date().toISOString(), project: patch.project || WIZ.project});
   try {
-    await fetch('/api/files?path=/wcs.json', {method:'POST', body: JSON.stringify(WCS)});
+    await fetch('/api/files?path=' + encodeURIComponent(wcsPath()), {method:'POST', body: JSON.stringify(WCS)});
   } catch (e) {}
   wcsPaint();
 }
@@ -1731,7 +1765,23 @@ let OP_BUSY = 0;
 function busyOverlay (on, label) {
   OP_BUSY = on ? Math.max(1, OP_BUSY) : 0;
   if (on) workShown(label);
-  else workSync();
+  else { workSync(); wizFooterSync(); }
+}
+
+// The footer's disabled state follows the lock, and an operation that ends does not
+// re-render the page: re-apply it here or a button can stay disabled after the busy
+// overlay is gone (the change-bit lift used to leave "Back" dead that way).
+function wizFooterSync () {
+  const back = $('#wizback');
+  if (!back) return;
+  const locked = wizLocked();
+  back.disabled = WIZ.step === 1 || locked;
+  const skip = $('#wizskip');
+  if (skip) { skip.style.display = wizCanSkip() ? '' : 'none'; skip.disabled = locked; }
+  const probe = $('#wizprobe');
+  if (probe) probe.style.display = wizPage().key === 'probez' ? '' : 'none';
+  const next = $('#wiznext');
+  if (next) next.disabled = locked || wizNextBlocked();
 }
 
 // "Return to WCS": home if needed, move to the stored origin, restore the offset.
@@ -1890,8 +1940,22 @@ async function wizNext () {
       break;
 
     case 'heightmap':
+      // Advance only after a sweep this session; otherwise the button probes
+      // again (that is how a stale or auto-loaded map gets invalidated).
+      if (WIZ.hmFresh) {
+        // Save the copy before the run page (force: a failed automatic attempt is retried
+        // here). A failure keeps the operator on this step with the controller's reason -
+        // Start would refuse the job for the same reason anyway.
+        if (!(await hmCompEnsure(true, null, true))) {
+          await dialogAlert('The compensated file could not be saved:\n\n' + (HMCompErr || 'unknown reason') +
+                            '\n\nFix the cause and press Continue again.', 'Heightmap');
+          return;
+        }
+        WIZ.hmFresh = false;
+        WIZ.step++;
+        break;
+      }
       if (!(await wizProbeHeightmap())) return;     // it started a background probe
-      WIZ.step++;
       break;
 
     case 'flip':
@@ -1915,10 +1979,13 @@ async function wizNext () {
 // wait for it (the poll repaints); a refusal keeps the page and says why.
 async function wizProbeHeightmap () {
   if (WIZ.skipped.heightmap) return true;
-
-  let hm = null;
-  try { hm = await api('/api/heightmap'); } catch (e) {}
-  if (hm && hm.state === 'ready') return true;
+  // The sweep takes minutes and the Z reference probe before it takes seconds:
+  // the same busy dialog as the other long operations, up for the whole flow.
+  // It lifts itself when the sweep reports ready/invalid (the watcher), or at
+  // the first refusal, before any motion has started.
+  let started = false;
+  busyOverlay(true, 'Heightmap: probing the centre, then walking the grid …');
+  try {
 
   const live = await pollNow();
   if (live.state === 'Alarm') {
@@ -1935,6 +2002,10 @@ async function wizProbeHeightmap () {
 
   const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
 
+  // The run re-establishes the frame instead of inheriting it: back to the saved origin,
+  // zero XY on it, trace the design box, then move to the centre for the Z0 reference.
+  // A second run on the same board therefore starts from the same corner the first did
+  // (operator order, 2026-12-28: "same logic as the PCB wizard" - zero XY and trace).
   if (box) {
     // Only the clearance: M102 travels to the grid origin itself (heightmap_plugin.c), and
     // moving here too would be a second mover for the same action.
@@ -1971,10 +2042,16 @@ async function wizProbeHeightmap () {
     return true;
   }
 
+  WIZ.hmFresh = true;                       // a sweep measured THIS map; only then may Continue advance
+  started = true;
+  NV.hmOn = true; nvHmBtn();                // the live sweep is a demo: show it filling in
   setBusy($('#wiznext'), true, 'Probing...');
   wizWatchHeightmap();
 
   return false;
+  } finally {
+    if (!started) busyOverlay(false);       // refusals lift the dialog; a started sweep leaves it to the watcher
+  }
 }
 
 // Two devices, one file: the last writer wins and the other follows. Only while the
@@ -2038,7 +2115,7 @@ function wizSessionBody (updated) {
       bitTop: !!WIZ.done.bitTop, bitBottom: !!WIZ.done.bitBottom,
       run_top: !!WIZ.done.run_top, run_bottom: !!WIZ.done.run_bottom
     },
-    skipped: { flatten: !!WIZ.skipped.flatten, heightmap: !!WIZ.skipped.heightmap },
+    skipped: { heightmap: !!WIZ.skipped.heightmap },
     device: DEVICE_ID,
     up: S.up || 0,                 // controller uptime when this was written: detects restarts
     updated: updated || WIZ.updated || ''
@@ -2112,7 +2189,12 @@ async function wizOpen () {
       WIZ.hasDrills = names.some(n => /^drills\b/i.test(n));
       WIZ.hasProfile = names.some(n => /^profile\b/i.test(n));
       WIZ.resumed = true;
-      WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
+      // Flatten left the wizard: old sessions step past it down by one, and a
+      // session parked on Flatten lands on the heightmap that took its place.
+      let st = s.step || 1;
+      if (s.key === 'flatten') st = 6;
+      else if (st >= 7) st -= 1;
+      WIZ.step = Math.min(Math.max(1, st), wizPages().length);
     } else {
       // names === null means the request FAILED (an empty folder gives []), which is what
       // happens when the controller is busy streaming - and this used to clear the session
@@ -2122,7 +2204,12 @@ async function wizOpen () {
       WIZ.done = Object.assign({}, s.done || {});
       WIZ.skipped = Object.assign({}, s.skipped || {});
       WIZ.resumed = true;
-      WIZ.step = Math.min(Math.max(1, s.step || 1), wizPages().length);
+      // Flatten left the wizard: old sessions step past it down by one, and a
+      // session parked on Flatten lands on the heightmap that took its place.
+      let st = s.step || 1;
+      if (s.key === 'flatten') st = 6;
+      else if (st >= 7) st -= 1;
+      WIZ.step = Math.min(Math.max(1, st), wizPages().length);
     }
   }
 
@@ -2149,14 +2236,29 @@ function wizWatchHeightmap () {
       // have found that one (it comes first in the document) instead of this span.
       const el = $('#wizhmstate');
       if (el) el.innerHTML = '<b>' + hm.state + '</b>' + (hm.n ? ' · ' + (hm.count || 0) + '/' + (hm.n * hm.n) : '');
-      if (hm.state === 'ready' || hm.state === 'invalid') {
+      if (hm.state === 'ready' || hm.state === 'invalid' || S.alarm) {
         clearInterval(WIZ.hmPoll); WIZ.hmPoll = null;
+        busyOverlay(false);
+        if (hm.state === 'ready') {
+          // A completed sweep is a RUN: snapshot it (numbered, max 4) so the repeatability
+          // panels can show runs side by side and per-cell deltas. Signature compare keeps
+          // a re-render or a re-poll from appending the same map twice.
+          const sig = hm.ref_z.toFixed(3) + ':' + (hm.z || []).map(v => v.toFixed(3)).join(',');
+          if (sig !== HMLastSig) {
+            HMLastSig = sig;
+            HMRuns.push({ ts: Date.now(), n: hm.n, x0: hm.x0, y0: hm.y0, dx: hm.dx, dy: hm.dy,
+                          ref: hm.ref_z, wco: hm.wco_z, flip_x: !!hm.flip_x, z: (hm.z || []).slice() });
+            while (HMRuns.length > 4) HMRuns.shift();
+            hmRunPanelUpdate();
+          }
+          if (WIZ.hmFresh) { NV.hmOn = true; nvHmBtn(); }
+        }
         setBusy($('#wiznext'), false);
         const b = $('#wiznext');
         if (b) {
           b.disabled = false;
           b.textContent = hm.state === 'ready'
-            ? (WIZ.hasBottom ? 'Run the top side →' : 'Run the job →')
+            ? (WIZ.hmFresh ? (WIZ.hasBottom ? 'Run the top side →' : 'Run the job →') : 'Probe →')
             : 'Continue →';
         }
       }
@@ -2494,11 +2596,15 @@ function paintLayers (canvas, layers, marks) {
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
-  // ONE mapping for every view (see the toolpath canvas): work Y grows down the screen, so
-  // the origin corner is at the top-left and the bed extends toward the operator - the same
-  // convention as the origin diagram on the Set WCS page.
-  const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  // ONE mapping for every view (see the toolpath canvas): work Y grows UP the screen, so
+  // the origin corner (front-left) sits at the bottom-left and the board extends away
+  // from the operator - the same convention as the origin diagram on the Set WCS page.
+  // Centred in the canvas: a height-bound scale leaves slack on a wide card, and
+  // left-aligned it reads as a rendering fault. Same offset in every mirrored copy.
+  const cxo = ((W - 2 * pad) - (maxx - minx) * k0) / 2;
+  const cyo = ((H - 2 * pad) - (maxy - miny) * k0) / 2;
+  const px = v => (pad + cxo + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
+  const py = v => (pad + cyo + (maxy - v) * k0 - H / 2) * z.k + H / 2 + z.y;
   // Rectangles arrive as min/max pairs, so the device corner is derived from both
   // ends instead of assuming which one lands top-left.
   const rectXY = (x0, x1, y0, y1) => {
@@ -2591,10 +2697,10 @@ function paintLayers (canvas, layers, marks) {
   if (!marks) return;
 
   // The overlay (target AND head) is drawn with the origin at the board corner
-  // shown in the diagram (the far-left corner), not at the numeric (0,0): the same
+  // shown in the diagram (the front-left corner), not at the numeric (0,0): the same
   // shift is applied to both, so their relative positions are unchanged.
   const dxs = (marks.board && marks.wcs ? marks.board.minx - marks.wcs.x : 0);
-  const dys = (marks.board && marks.wcs ? marks.board.maxy - marks.wcs.y : 0);
+  const dys = (marks.board && marks.wcs ? marks.board.miny - marks.wcs.y : 0);
 
   if (marks.wcs) {
     const cx = px(marks.wcs.x + offX + dxs), cy = py(marks.wcs.y + offY + dys);
@@ -2645,6 +2751,18 @@ setInterval(async () => {
   try {
     const r = await fetch('/api/heightmap').then(r => r.json());
     if (r && r.n > 0 && (r.count || 0) > 0) HMSTOCK = r;
+    // Live probe on the standalone heightmap page: while a sweep runs, the matrix and
+    // the 3D view fill in point by point instead of waiting for the run to finish.
+    if (location.hash === '#/heightmap' && r && r.z) { HM = r; hmRender();
+      const cb = $('#hmflip'); if (cb) cb.checked = !!r.flip_x; }
+    // Not gated to one page: the wizard's heightmap step updates live off this same
+    // poll, and the run cards must fill in there too (operator: "the pcb wizard's
+    // heightmap updates live! so why can't you!?"). The hidden container's card is
+    // repainted too; it costs one canvas and is never shown.
+    hmLiveTick(r);
+    // A map turning ready saves its compensated copy right away, on whatever page the
+    // operator is on: the run page must never race the save (operator request).
+    if (r && r.state === 'ready') hmCompEnsure(true, r);
   } catch (e) {}
   const c = document.getElementById('boardcanvas');
   if (c && c.__paintNew) repaintCanvas(c, c.__layers || [], c.__marks || {});
@@ -2655,80 +2773,331 @@ function repaintCanvas (canvas, layers, marks) {
   return paintLayers(canvas, layers, marks);
 }
 
+// The new UI's board renderer, verbatim in logic (this is what /test paints):
+// bold 2.2 px round-cap cuts, faint rapids, holes, the bed frame only when
+// marks.bed is passed, the dashed workpiece box in the machine frame, the
+// ghost shadow before X0 Y0, the WCS cross with its legend, and the head dot
+// with its off-board caption.
 function paintNewBoard (canvas, layers, marks) {
   if (!canvas) return;
-  layers = (layers || []).filter(l => l && l.cuts);
-  canvas.__paintNew = true;
-  canvas.__layers = layers;
-  canvas.__marks = marks;
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
+
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#0b1117'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#0b1117';
+  ctx.fillRect(0, 0, W, H);
+
+  layers = (layers || []).filter(l => l && l.cuts);
+  canvas.__layers = layers;
+  canvas.__tp = layers[0] || null;
   if (!layers.length) return;
+
   const offX = (marks && marks.pos) ? (marks.pos.mx - marks.pos.x) : 0;
   const offY = (marks && marks.pos) ? (marks.pos.my - marks.pos.y) : 0;
-  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
-  const add = (x0, x1, y0, y1) => {
-    minx = Math.min(minx, x0); maxx = Math.max(maxx, x1);
-    miny = Math.min(miny, y0); maxy = Math.max(maxy, y1);
-  };
-  for (const l of layers) add(l.minx + offX, l.maxx + offX, l.miny + offY, l.maxy + offY);
-  if (marks && marks.wcs) add(marks.wcs.x + offX, marks.wcs.x + offX, marks.wcs.y + offY, marks.wcs.y + offY);
-  let wpr = (marks && marks.board) || null;
-  if (!wpr) {
-    const prof = layers.find(l => /^(profile|outline)/i.test(l.name) && l.cuts);
-    if (prof) { const r = (prof.tool || 0) / 2;
-      wpr = { minx: prof.minx + r + offX, maxx: prof.maxx - r + offX,
-              miny: prof.miny + r + offY, maxy: prof.maxy - r + offY }; }
+
+  let minx = Math.min(...layers.map(l => l.minx)) + offX, maxx = Math.max(...layers.map(l => l.maxx)) + offX;
+  let miny = Math.min(...layers.map(l => l.miny)) + offY, maxy = Math.max(...layers.map(l => l.maxy)) + offY;
+
+  // The origin may extend the view (it sits just outside the copper); the head
+  // must not, or a head parked far away would shrink the whole board.
+  if (marks && marks.wcs) {
+    minx = Math.min(minx, marks.wcs.x + offX); maxx = Math.max(maxx, marks.wcs.x + offX);
+    miny = Math.min(miny, marks.wcs.y + offY); maxy = Math.max(maxy, marks.wcs.y + offY);
   }
-  if (wpr) add(wpr.minx, wpr.maxx, wpr.miny, wpr.maxy);
-  const mx = (maxx - minx) * 0.05 + 0.5, my = (maxy - miny) * 0.05 + 0.5;
+  if (marks && marks.bed) {
+    minx = Math.min(minx, marks.bed.minx); maxx = Math.max(maxx, marks.bed.maxx);
+    miny = Math.min(miny, marks.bed.miny); maxy = Math.max(maxy, marks.bed.maxy);
+  }
+  const mx = (maxx - minx) * 0.04 + 0.5, my = (maxy - miny) * 0.04 + 0.5;
   minx -= mx; maxx += mx; miny -= my; maxy += my;
   canvas.__view = { minx, maxx, miny, maxy };
+
+  canvas.__marks = marks;
+  if (marks && marks.board) canvas.__board = marks.board;
+  bindCanvasZoom(canvas);
+
   const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
   const pad = 14;
   const k0 = Math.min((W - 2 * pad) / (maxx - minx), (H - 2 * pad) / (maxy - miny));
-  const px = v => (pad + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
-  const py = v => (pad + (v - miny) * k0 - H / 2) * z.k + H / 2 + z.y;
+  const cxo = ((W - 2 * pad) - (maxx - minx) * k0) / 2;
+  const cyo = ((H - 2 * pad) - (maxy - miny) * k0) / 2;
+  const px = v => (pad + cxo + (v - minx) * k0 - W / 2) * z.k + W / 2 + z.x;
+  const py = v => (pad + cyo + (maxy - v) * k0 - H / 2) * z.k + H / 2 + z.y;   // work Y grows UP the screen
+  const rectXY = (x0, x1, y0, y1) => {
+    const ax = px(x0), bx = px(x1), ay = py(y0), by = py(y1);
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+  };
+
+  const bed = marks && marks.bed;
+  if (bed) {
+    ctx.fillStyle = 'rgba(79,156,249,0.05)';
+    ctx.strokeStyle = 'rgba(139,152,165,0.35)';
+    ctx.lineWidth = 1;
+    const br = rectXY(bed.minx, bed.maxx, bed.miny, bed.maxy);
+    ctx.fillRect(br.x, br.y, br.w, br.h);
+    ctx.strokeRect(br.x, br.y, br.w, br.h);
+    ctx.fillStyle = 'rgba(139,152,165,0.8)';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('machine bed ' + (bed.maxx - bed.minx).toFixed(0) + ' × ' + (bed.maxy - bed.miny).toFixed(0) + ' mm',
+                 br.x + 6, br.y + 12);
+
+    // Fixed references: the home corner, and where the board is expected to sit
+    // (centred on the bed). They do not move when the offset changes.
+    ctx.fillStyle = '#ff5c5c';
+    ctx.beginPath(); ctx.arc(px(0), py(0), 4, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '10px sans-serif';
+    ctx.fillStyle = 'rgba(255,140,140,0.9)';
+    ctx.fillText('home', px(0) - 36, py(0) + 4);
+
+    if (marks && marks.board) {
+      const bwd = marks.board.maxx - marks.board.minx, bhd = marks.board.maxy - marks.board.miny;
+      const sx = (bed.maxx + bed.minx) / 2 - bwd / 2, sy = (bed.maxy + bed.miny) / 2 + bhd / 2;
+      ctx.strokeStyle = 'rgba(233,238,244,0.3)';
+      ctx.setLineDash([4, 5]);
+      const er = rectXY(sx, sx + bwd, sy - bhd, sy);
+      ctx.strokeRect(er.x, er.y, er.w, er.h);
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(233,238,244,0.5)';
+      ctx.fillText('expected position', er.x + 4, er.y + er.h - 4);
+    }
+  }
+
+  let board = marks && marks.board;
+  if (!board && !(marks && marks.noBoardRect)) {
+    const prof = layers.find(l => /^profile|^outline/i.test(l.name) && l.cuts);
+    if (prof) {
+      const r = (prof.tool || 0) / 2;
+      board = { minx: prof.minx + r, maxx: prof.maxx - r,
+                miny: prof.miny + r, maxy: prof.maxy - r };
+    }
+  }
+  if (board) {
+    ctx.strokeStyle = 'rgba(233,238,244,0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    // `board` is work coordinates like the traces, so it takes the same offset;
+    // drawn raw it used to land outside the bed (work 0..60 in a machine frame).
+    const wr = rectXY(board.minx + offX, board.maxx + offX,
+                      board.miny + offY, board.maxy + offY);
+    ctx.strokeRect(wr.x, wr.y, wr.w, wr.h);
+    ctx.setLineDash([]);
+  }
+
+  // Before X0 Y0 is established the job is only a shadow of where it will be cut;
+  // once zeroed it is drawn solid.
+  const ghost = !!(marks && marks.ghost);
+
   for (const l of layers) {
-    ctx.strokeStyle = 'rgba(139,152,165,0.22)'; ctx.lineWidth = 0.5;
+    const col = ghost ? 'rgba(150,163,178,0.55)' : l.color;
+    if (l.holes && l.holes.length) {          // drills: show the holes themselves
+      ctx.fillStyle = col;
+      for (const [hx, hy] of l.holes) {
+        ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Travel moves are not part of the pattern: neutral grey, faint, so they do
+    // not read as a coloured phase (they used to look like stray segments).
+    ctx.strokeStyle = 'rgba(139,152,165,0.22)';
+    ctx.lineWidth = 0.5;
     ctx.beginPath();
     for (const [x0, y0, x1, y1] of l.rapids) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
     ctx.stroke();
-    ctx.strokeStyle = l.color; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.2;          // hairline at board scale made the routing stop
+    ctx.lineCap = 'round';        // reading as traces; bold it, as on /test.
+    ctx.lineJoin = 'round';
     ctx.beginPath();
     for (const [x0, y0, x1, y1] of l.cuts) { ctx.moveTo(px(x0 + offX), py(y0 + offY)); ctx.lineTo(px(x1 + offX), py(y1 + offY)); }
     ctx.stroke();
-    if (l.holes && l.holes.length) {
-      ctx.fillStyle = l.color;
-      for (const [hx, hy] of l.holes) { ctx.beginPath(); ctx.arc(px(hx + offX), py(hy + offY), 2.2, 0, Math.PI * 2); ctx.fill(); }
+  }
+
+  if (!marks) return;
+
+  // The overlay (target AND head) is drawn with the origin at the board corner
+  // shown in the diagram (the front-left corner), not at the numeric (0,0): the
+  // same shift is applied to both, so their relative positions are unchanged.
+  const dxs = (marks.board && marks.wcs ? marks.board.minx - marks.wcs.x : 0);
+  const dys = (marks.board && marks.wcs ? marks.board.miny - marks.wcs.y : 0);
+
+  if (marks.wcs) {
+    const cx = px(marks.wcs.x + offX + dxs), cy = py(marks.wcs.y + offY + dys);
+    ctx.strokeStyle = '#3ddc84';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
+    // A legend instead of text on top of the traces.
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#3ddc84';
+    ctx.fillText('WCS (corner 1)', 10, 16);
+  }
+
+  if (marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hx0 = px(marks.head.x + dxs), hy0 = py(marks.head.y + dys);   // same shift as the target
+    const hx = clamp(hx0, 6, W - 6), hy = clamp(hy0, 6, H - 6);
+    const outside = hx !== hx0 || hy !== hy0;
+    ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
+    ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,92,92,0.55)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
+    ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+    if (outside) {
+      // Parked off the board: say so in the corner instead of leaving a lone dot
+      // whose meaning is anyone's guess.
+      const m = marks.machine;
+      const txt = 'head off board: work X' + marks.head.x.toFixed(0) + ' Y' + marks.head.y.toFixed(0)
+        + (m ? ' · machine X' + m.x.toFixed(0) + ' Y' + m.y.toFixed(0) : '');
+      ctx.font = '10px sans-serif';
+      ctx.fillStyle = 'rgba(255,92,92,0.85)';
+      const w = ctx.measureText(txt).width;
+      ctx.fillText(txt, W - w - 10, H - 10);
     }
   }
-  if (wpr) {
-    ctx.strokeStyle = 'rgba(233,238,244,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
-    const ax = px(wpr.minx), bx = px(wpr.maxx), ay = py(wpr.miny), by = py(wpr.maxy);
-    ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
-    ctx.setLineDash([]);
+}
+
+/* ------------------------------------------------ the new UI's overlay ----
+   The second canvas stacked on the board canvas: interpolated head, fading
+   trail, the dashed traced box, the command target cross and the heightmap
+   cells - the same component /test runs, on the wizard's canvas.          */
+let NV = { target: null, shown: null, trail: [], vel: 0, lastFrame: 0,
+           cmdTarget: null, boardRect: null, busy: false, hmOn: false };
+
+// The heightmap-on-board toggle, same button as /test's "Heightmap on board".
+function nvToggleHm () { NV.hmOn = !NV.hmOn; nvHmBtn(); }
+function nvLegend (show) {
+  const el = document.getElementById('boardlegend');
+  if (el) el.style.display = show ? '' : 'none';
+}
+function nvHmBtn () {
+  const b = document.getElementById('hmboardbtn');
+  if (!b) return;
+  b.textContent = 'Heightmap on board: ' + (NV.hmOn ? 'on' : 'off');
+  // Only where the map is the subject: the heightmap step and the run pages.
+  // Project select, Files and the rest get no button at all.
+  b.style.display = NV.hmBtn ? '' : 'none';
+}
+
+// Lock every control on the wizard page while an operation owns the machine:
+// a button pressed mid-startup or mid-trace is a mistake waiting to happen.
+function nvLockButtons (on) {
+  document.querySelectorAll('#p-wizard-pcb button, #p-wizard-pcb input, #p-wizard-pcb select')
+    .forEach(el => { el.disabled = on; });
+  document.querySelectorAll('[data-jogp]').forEach(el => { el.disabled = on; });
+}
+
+// The traced box of a loaded layer set, new-UI logic: profile/outline shrunk by
+// tool radius + 1 mm and clamped to the WCS origin, else the largest area.
+function nvBoxOfLayers (layers) {
+  const tb = l => /(^|\/)(profile|outline)/i.test(l.name)
+    ? { minx: Math.max(0, l.minx + (l.tool || 0) / 2 + 1), maxx: l.maxx - (l.tool || 0) / 2 - 1,
+        miny: Math.max(0, l.miny + (l.tool || 0) / 2 + 1), maxy: l.maxy - (l.tool || 0) / 2 - 1,
+        name: l.name }
+    : { minx: l.minx, maxx: l.maxx, miny: l.miny, maxy: l.maxy, name: l.name };
+  if (!layers || !layers.length) return null;
+  const prof = layers.find(l => /(^|\/)(profile|outline)/i.test(l.name));
+  const src = prof || layers.reduce((a, b) => {
+    const A = tb(a), B = tb(b);
+    return (B.maxx - B.minx) * (B.maxy - B.miny) > (A.maxx - A.minx) * (A.maxy - A.miny) ? b : a;
+  });
+  return tb(src);
+}
+
+function nvSizeCanvases () {
+  const w = document.getElementById('boardwrap');
+  if (!w) return;
+  // A narrow slot (the probe step's column beside the jog pad) would leave a
+  // sea of black under a viewport-tall wrap: when the wrap carries a fit aspect,
+  // its height follows the width so the board fills the box it is given.
+  const fa = parseFloat(w.dataset.fitAspect || '');
+  if (fa > 0) w.style.height =
+    Math.min(window.innerHeight - 170, Math.round(w.clientWidth * fa)) + 'px';
+  for (const id of ['boardcanvas', 'boardovl']) {
+    const c = document.getElementById(id);
+    if (!c) continue;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (W && H && (c.width !== W || c.height !== H)) { c.width = W; c.height = H; }
   }
-  if (HMSTOCK && HMSTOCK.n && HMSTOCK.z && wpr) {
+}
+
+function nvDrawOverlay () {
+  requestAnimationFrame(nvDrawOverlay);
+  const board = document.getElementById('boardcanvas');
+  const c = document.getElementById('boardovl');
+  if (!board || !c || !board.width) return;
+  nvSizeCanvases();
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const m = board.__view;
+  if (!m) return;
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - NV.lastFrame) / 1000 || 0.016);
+  NV.lastFrame = now;
+
+  // same mapping as paintNewBoard: work Y grows UP the screen (away from the operator)
+  const z = board.__zoom || { k: 1, x: 0, y: 0 };
+  const pad = 14;
+  const k0 = Math.min((c.width - 2 * pad) / (m.maxx - m.minx), (c.height - 2 * pad) / (m.maxy - m.miny));
+  const cxo = ((c.width - 2 * pad) - (m.maxx - m.minx) * k0) / 2;
+  const cyo = ((c.height - 2 * pad) - (m.maxy - m.miny) * k0) / 2;
+  const px = v => (pad + cxo + (v - m.minx) * k0 - c.width / 2) * z.k + c.width / 2 + z.x;
+  const py = v => (pad + cyo + (m.maxy - v) * k0 - c.height / 2) * z.k + c.height / 2 + z.y;
+  const offX = S ? S.mx - S.x : 0, offY = S ? S.my - S.y : 0;
+
+  if (S && !NV.shown) NV.shown = { x: S.x, y: S.y };
+  if (S && NV.shown) {
+    NV.target = { x: S.x, y: S.y };
+    const a = 1 - Math.exp(-dt * 9);
+    const x0 = NV.shown.x, y0 = NV.shown.y;
+    NV.shown.x += (NV.target.x - NV.shown.x) * a;
+    NV.shown.y += (NV.target.y - NV.shown.y) * a;
+    if (Math.hypot(NV.target.x - NV.shown.x, NV.target.y - NV.shown.y) < 0.004) {
+      NV.shown.x = NV.target.x; NV.shown.y = NV.target.y;
+    }
+    NV.vel = Math.hypot(NV.shown.x - x0, NV.shown.y - y0) / dt;
+    if (!NV.trail.length ||
+        Math.hypot(NV.shown.x - NV.trail[NV.trail.length - 1].x,
+                   NV.shown.y - NV.trail[NV.trail.length - 1].y) > 0.05)
+      NV.trail.push({ x: NV.shown.x, y: NV.shown.y, t: now });
+  }
+  while (NV.trail.length && (now - NV.trail[0].t > 8000 || NV.trail.length > 500)) NV.trail.shift();
+
+  // heightmap cells: one coloured cell per probed grid point at its physical
+  // position, sign-coloured and translucent so the copper stays visible.
+  // Off unless asked for: the toggle button, or the heightmap step.
+  if (NV.hmOn && HMSTOCK && HMSTOCK.n && NV.boardRect) {
     const n = HMSTOCK.n;
     const gx0 = HMSTOCK.x0 - HMSTOCK.dx / 2, gx1 = HMSTOCK.x0 + (n - 1) * HMSTOCK.dx + HMSTOCK.dx / 2;
     const gy0 = HMSTOCK.y0 - HMSTOCK.dy / 2, gy1 = HMSTOCK.y0 + (n - 1) * HMSTOCK.dy + HMSTOCK.dy / 2;
-    const vx = (wpr.maxx - wpr.minx) / (gx1 - gx0), vy = (wpr.maxy - wpr.miny) / (gy1 - gy0);
-    const visX = v => (v - gx0) * vx + wpr.minx, visY = v => (v - gy0) * vy + wpr.miny;
+    let vx = 1, vy = 1, bx0 = gx0, by0 = gy0;
+    if (gx1 > gx0 && gy1 > gy0) {
+      vx = (NV.boardRect.maxx - NV.boardRect.minx) / (gx1 - gx0);
+      vy = (NV.boardRect.maxy - NV.boardRect.miny) / (gy1 - gy0);
+      bx0 = NV.boardRect.minx; by0 = NV.boardRect.miny;
+    }
+    const visX = v => (v - gx0) * vx + bx0, visY = v => (v - gy0) * vy + by0;
     for (let ix = 0; ix < n; ix++) {
       for (let iy = 0; iy < n; iy++) {
-        const v = HMSTOCK.z[ix * n + iy];
-        if (v == null) continue;
-        const a = Math.min(1, Math.abs(v) / 0.2);
+        const si = HMSTOCK.flip_x ? n - 1 - ix : ix;
+        const v = HMSTOCK.z ? HMSTOCK.z[si * n + iy] : null;
+        const al = Math.min(1, Math.abs(v || 0) / 0.2);
         const h = Math.abs(v) < 0.001 ? 120 : (v < 0 ? 0 : 48);
-        const l = h === 0 ? 45 - 15 * a : h === 48 ? 48 - 12 * a : 36;
+        const l = h === 0 ? 45 - 15 * al : h === 48 ? 48 - 12 * al : 36;
         const s = h === 0 ? 70 : h === 48 ? 75 : 65;
-        const cx = visX(HMSTOCK.x0 + ix * HMSTOCK.dx) + offX;
-        const cy = visY(HMSTOCK.y0 + iy * HMSTOCK.dy) + offY;
+        const cx = visX(HMSTOCK.x0 + ix * HMSTOCK.dx);
+        const cy = visY(HMSTOCK.y0 + iy * HMSTOCK.dy);
         const hw = HMSTOCK.dx / 2 * vx, hh = HMSTOCK.dy / 2 * vy;
-        const x0 = px(cx - hw), x1 = px(cx + hw), y0 = py(cy - hh), y1 = py(cy + hh);
+        const x0 = px(cx - hw + offX), x1 = px(cx + hw + offX);
+        const y0 = py(cy - hh + offY), y1 = py(cy + hh + offY);
+        // every cell gets its grid line, so while the sweep walks the board the
+        // operator sees the grid itself (no colour, no value); a cell fills in
+        // with colour and its value the moment that point is probed
+        ctx.strokeStyle = 'rgba(233,238,244,0.25)';
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+        if (v == null) continue;
         ctx.fillStyle = 'hsla(' + h + ',' + s + '%,' + l + '%,0.45)';
         ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
         const wpx = Math.abs(x1 - x0), hpx = Math.abs(y1 - y0);
@@ -2744,23 +3113,92 @@ function paintNewBoard (canvas, layers, marks) {
       }
     }
   }
-  if (marks && marks.wcs) {
-    const cx = px(marks.wcs.x + offX), cy = py(marks.wcs.y + offY);
-    ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(cx - 12, cy); ctx.lineTo(cx + 12, cy);
-    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy + 12); ctx.stroke();
-    ctx.font = '11px sans-serif'; ctx.fillStyle = '#3ddc84';
-    ctx.fillText('WCS 0,0', 10, 16);
+
+  // the traced box, dashed: the same rectangle the round trip walks
+  if (NV.boardRect) {
+    const x0 = px(NV.boardRect.minx + offX), y0 = py(NV.boardRect.miny + offY);
+    const x1 = px(NV.boardRect.maxx + offX), y1 = py(NV.boardRect.maxy + offY);
+    ctx.strokeStyle = 'rgba(233,238,244,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+    ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    ctx.setLineDash([]);
   }
-  if (marks && marks.head && isFinite(marks.head.x) && isFinite(marks.head.y)) {
-    const hx = px(marks.head.x), hy = py(marks.head.y);
-    ctx.fillStyle = '#ff5c5c';
+  for (let i = 1; i < NV.trail.length; i++) {
+    const alpha = Math.max(0, 1 - (now - NV.trail[i].t) / 8000) * 0.55;
+    if (alpha <= 0.01) continue;
+    ctx.strokeStyle = 'rgba(255,176,32,' + alpha.toFixed(3) + ')';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px(NV.trail[i - 1].x + offX), py(NV.trail[i - 1].y + offY));
+    ctx.lineTo(px(NV.trail[i].x + offX), py(NV.trail[i].y + offY));
+    ctx.stroke();
+  }
+  if (NV.cmdTarget) {
+    const x = px(NV.cmdTarget.x + offX), y = py(NV.cmdTarget.y + offY);
+    ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 14, y); ctx.lineTo(x + 14, y);
+    ctx.moveTo(x, y - 14); ctx.lineTo(x, y + 14); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#3ddc84'; ctx.font = '11px sans-serif';
+    ctx.fillText('→ ' + (NV.cmdTarget.label || 'target'), x + 12, y + 16);
+  }
+  if (NV.shown) {
+    // same treatment as /test's head: clamped to the frame with a caption when
+    // the head is parked off the board, so it is always visible and tracing
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hx0 = px(NV.shown.x + offX), hy0 = py(NV.shown.y + offY);
+    const hx = clamp(hx0, 6, c.width - 6), hy = clamp(hy0, 6, c.height - 6);
+    const outside = hx !== hx0 || hy !== hy0;
+    ctx.fillStyle = outside ? 'rgba(255,92,92,0.55)' : '#ff5c5c';
     ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,92,92,0.55)'; ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
-    ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,92,92,0.75)'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(hx - 10, hy); ctx.lineTo(hx + 10, hy);
+    ctx.moveTo(hx, hy - 10); ctx.lineTo(hx, hy + 10); ctx.stroke();
+    if (outside) {
+      const txt = 'head off board: work X' + NV.shown.x.toFixed(0) + ' Y' + NV.shown.y.toFixed(0);
+      ctx.font = '10px sans-serif';
+      ctx.fillStyle = 'rgba(255,92,92,0.85)';
+      ctx.fillText(txt, c.width - ctx.measureText(txt).width - 10, c.height - 10);
+    }
+    if (NV.vel > 0.05) {
+      ctx.fillStyle = 'rgba(233,238,244,0.75)'; ctx.font = '10px sans-serif';
+      ctx.fillText(NV.vel.toFixed(1) + ' mm/s', hx + 12, hy - 8);
+    }
   }
+}
+requestAnimationFrame(nvDrawOverlay);
+
+// The new page's motion primitives for the round trip: one G0 per corner,
+// settle on three quiet polls, refuse on alarm or limits.
+async function nvSend (line) {
+  let last = null, ok = false;
+  for (let i = 0; i < 24 && !ok; i++) {
+    try {
+      const r = await api('/api/command', { method: 'POST', body: line });
+      ok = !!(r && r.ok); last = r;
+    } catch (e) { last = { msg: String(e) }; }
+    if (!ok) await new Promise(r => setTimeout(r, 250));
+  }
+  if (!ok) throw new Error('command refused: ' + JSON.stringify(last));
+}
+
+async function nvSettle (x, y, label) {
+  const t0 = Date.now(); let hits = 0;
+  while (Date.now() - t0 < 60000) {
+    const s = await api('/api/poll').catch(() => null);
+    if (!s) throw new Error('controller offline');
+    if (s.alarm || s.limits)
+      throw new Error('controller fault: alarm ' + s.alarm + ' limits ' + s.limits);
+    if (Math.abs(s.x - x) < 0.25 && Math.abs(s.y - y) < 0.25) { if (++hits >= 3) return s; }
+    else hits = 0;
+    await new Promise(r => setTimeout(r, 180));
+  }
+  throw new Error('timeout waiting for ' + label);
+}
+
+async function nvGoXY (x, y, label) {
+  await nvSend('G21 G90 G54 G0 X' + x.toFixed(3) + ' Y' + y.toFixed(3));
+  return nvSettle(x, y, label);
 }
 
 function drawToolpath (canvas, text, label) {
@@ -2780,8 +3218,9 @@ function drawToolpathPaint (canvas, marks) {
 function paintBoardMarkers () {
   const c = document.getElementById('boardcanvas');
   if (c && c.__layers) repaintCanvas(c, c.__layers,
-    { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
-      machine: {x: S.mx, y: S.my}, board: c.__board, bed: bedRect(), ghost: !WIZ.done.xy });
+    { wcs: {x: 0, y: 0}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
+      machine: {x: S.mx, y: S.my}, board: null, bed: null,
+      noBoardRect: true });
 }
 
 // Machine envelope, in WORK coordinates: machine travel is 0..-300 / 0..-180,
@@ -2855,12 +3294,6 @@ function browserMarkup (o) {
       ${o.footer || ''}</div>
     <div style="position:relative">
       <div class="row" id="${o.checksId}" style="margin-bottom:8px"></div>
-      <div class="row" style="margin-bottom:6px;gap:6px">
-        <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1.4)">＋</button>
-        <button class="mini" onclick="zoomBy(document.getElementById('boardcanvas'), 1/1.4)">－</button>
-        <button class="mini" onclick="zoomReset(document.getElementById('boardcanvas'))">fit</button>
-        <span class="small muted">wheel / pinch to zoom, drag to pan</span>
-      </div>
       <div id="${o.slotId}"></div>
       ${o.spinnerId ? `<div id="${o.spinnerId}" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none"><span class="spin big"></span></div>` : ''}
     </div>
@@ -2896,10 +3329,13 @@ async function wizPreviewLayers () {
   }
   if (info) info.textContent = 'loading ' + WIZ.checked.join(' + ') + '...';
   const layers = await loadLayers(WIZ.project, WIZ.checked, canvas);
-  const board = await boardRectFor(WIZ.project);
+  NV.hmBtn = false; nvHmBtn(); nvLegend(true);   // project select: no map toggle
+  // Same view as /test: solid colours, dashed traced box and head on the overlay.
+  NV.boardRect = nvBoxOfLayers(layers);
+  NV.hmBtn = false; nvHmBtn(); nvLegend(true);   // Files: no map toggle
   canvas.__paintNew = true;              // this mount shows the new board view
-  repaintCanvas(canvas, layers, { board, bed: bedRect(), ghost: !WIZ.done.xy,
-                                pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
+  repaintCanvas(canvas, layers, { wcs: {x: 0, y: 0}, pos: {mx:S.mx,my:S.my,x:S.x,y:S.y},
+                                   machine: {x: S.mx, y: S.my}, board: null, noBoardRect: true });
   if (info) info.textContent = WIZ.checked.join(' + ') + ' · blue = copper, red = drills, yellow = profile';
 }
 
@@ -2942,32 +3378,45 @@ const ICO = {
 // Shared jog pad - the Move page layout (XY cross + Z column with their own
 // step selects), so every page that jogs uses the same control and the same
 // hold-to-repeat behaviour. `which` is 'xy', 'z' or 'xyz'.
-function jogTemplateHTML (pfx, which) {
+function jogTemplateHTML (pfx, which, noFeed) {
   const xy = which !== 'z' && (axisOn(0) || axisOn(1));
   const z = which !== 'xy' && axisOn(2);
   let html = '<div class="mover"' + (which === 'xyz' ? '' : ' style="justify-content:flex-start"') + '>';
   if (xy) {
-    html += `<div><div class="muted" style="text-align:center;margin-bottom:6px">XY</div>
-      <div class="jogpad">
-       <div></div><button data-jogp="${pfx}|y|1"><span>↑</span></button><div></div>
-       <button data-jogp="${pfx}|x|-1"><span>←</span></button>
+    // No column-header row: the axis rides inside the button as a small letter,
+    // the cross layout plus the arrows still show the direction.
+    // Y arrows are TABLE-direction on this moving-bed machine: up sends -Y so the table
+    // slides AWAY from the operator (the bit then moves +Y over the board); the DRO's work
+    // coords count the opposite way. X and Z arrows stay machine-direction.
+    html += `<div><div class="jogpad">
+       <div></div><button data-jogp="${pfx}|y|-1"><span>↑</span><small style="position:absolute;top:5px;right:8px;font-size:11px;opacity:.65">Y</small></button><div></div>
+       <button data-jogp="${pfx}|x|-1"><span>←</span><small style="position:absolute;top:5px;right:8px;font-size:11px;opacity:.65">X</small></button>
        <select id="${pfx}-xystep"><option>0.1</option><option selected>1</option><option>10</option><option>50</option></select>
-       <button data-jogp="${pfx}|x|1"><span>→</span></button>
-       <div></div><button data-jogp="${pfx}|y|-1"><span>↓</span></button><div></div>
+       <button data-jogp="${pfx}|x|1"><span>→</span><small style="position:absolute;top:5px;right:8px;font-size:11px;opacity:.65">X</small></button>
+       <div></div><button data-jogp="${pfx}|y|1"><span>↓</span><small style="position:absolute;top:5px;right:8px;font-size:11px;opacity:.65">Y</small></button><div></div>
       </div></div>`;
   }
   if (z) {
-    html += `<div><div class="muted" style="text-align:center;margin-bottom:6px">Z</div>
-      <div class="zcol">
+    html += `<div><div class="zcol">
        <button data-jogp="${pfx}|z|1">Z +</button>
        <select id="${pfx}-zstep"><option>0.01</option><option>0.05</option><option selected>0.1</option><option>0.5</option><option>1</option></select>
        <button data-jogp="${pfx}|z|-1">Z −</button>
       </div></div>`;
   }
-  html += '</div><div class="row" style="padding:0 0 10px">';
+  html += '</div>';                       // closes the .mover wrapper
+  if (!noFeed) html += jogFeedHTML(pfx, which);
+  return html;
+}
+
+// The feed row on its own: pages that lay the pad beside something else (the
+// probe step's board) put it at the top or bottom of the card instead.
+function jogFeedHTML (pfx, which) {
+  const xy = which !== 'z' && (axisOn(0) || axisOn(1));
+  const z = which !== 'xy' && axisOn(2);
+  let html = '<div class="row" style="padding:0 0 10px">';
   if (xy) html += `<label class="small">XY feed (mm/min) <input type="text" size="6" data-feed="xy" id="${pfx}-xyfeed" value="800"></label>`;
   if (z) html += `<label class="small">Z feed (mm/min) <input type="text" size="6" data-feed="z" id="${pfx}-zfeed" value="300"></label>`;
-  html += '<span class="small">used for jogging · saved in this browser</span></div>';
+  html += '</div>';
   return html;
 }
 
@@ -3134,6 +3583,8 @@ function toolDialog () {
     TOOL_ACK_INFLIGHT = false;
     const ok = $('#toolok');
     if (ok) ok.disabled = false;
+    const pb = $('#toolprobe');
+    if (pb) pb.disabled = false;
     return;
   }
 
@@ -3145,8 +3596,12 @@ function toolDialog () {
       `<p>Tool <b>T${(S.tool_pending ?? S.tool) ?? 0}</b>` +
       `${S.tool_pending !== undefined && S.tool_pending !== S.tool ? ' (currently T' + (S.tool ?? 0) + ')' : ''}` +
       `. Diameter: <b id="tooldia">${j.file ? 'reading the file header...' : 'unknown'}</b>.</p>
-       <p>Fit that bit, then press OK. The machine is parked and will not move until you answer;
-        Cancel stops the job and leaves it parked.</p>`;
+       <p>Fit that bit. The machine is parked and will not move on its own; Cancel stops the
+        job and leaves it parked.</p>
+       <p class="small muted">Jog over copper first - the jog pad works while parked - then
+        <b>Probe Z0 here</b> to give the new bit its own zero (bits of different lengths need
+        this). Bits of the same length? Skip the probe and press OK to keep the current zero.</p>
+       <button class="p" id="toolprobe" onclick="toolProbeClick()">Probe Z0 here</button>`;
     if (j.file) fileToolDiameter(j.file).then(d => {
       const el = $('#tooldia');
       if (el) el.textContent = d ? '\u00d8' + d + ' mm (from the file header)' : 'not recorded in the file header';
@@ -3165,6 +3620,18 @@ async function toolChangeAck () {
   if (msg) msg.textContent = (r && r.ok) ? 'Acknowledged - the dialog closes when the controller leaves Tool change.'
                                          : 'Refused - press OK again.';
   if (!(r && r.ok)) { TOOL_ACK_INFLIGHT = false; if (btn) btn.disabled = false; }
+}
+
+// The dialog's re-probe: jog over copper first, then this steps Z down in 0.1 mm
+// increments polling the probe pin until the touch (5 mm window, fail-closed) and
+// latches it as the new bit's work Z0. Firmware refuses outside Tool change.
+async function toolProbeClick () {
+  const btn = $('#toolprobe'), msg = $('#toolmsg');
+  const r = await api('/api/toolchange?action=probe', { method: 'POST' });
+  if (msg) msg.textContent = (r && r.ok)
+    ? 'Stepping down over the copper - the touch prints on the message line.'
+    : ('Refused: ' + ((r && r.msg) || 'no answer'));
+  if (btn && !(r && r.ok)) btn.disabled = false;
 }
 
 async function toolChangeCancel () {
@@ -3239,8 +3706,7 @@ function originMapSVG () {
 function wizStepCard (title, done, text, buttons) {
   return `<div class="card"><h3>${title}${done ? ' ✓' : ''}</h3>
     <div class="small">${text}</div>
-    <div class="row" style="margin-top:10px">${buttons}</div>
-    <div class="small" style="margin-top:8px">Machine state: <b id="wizstate">${S.state || '…'}</b></div></div>`;
+    <div class="row" style="margin-top:10px">${buttons}</div></div>`;
 }
 
 function wizHomeStep () {
@@ -3267,141 +3733,256 @@ function wizNotHomedNote () {
 // Move the head around the work area so the operator can see where the design
 // sits: the copper box of the project (or the travel limits when no project is
 // selected). Requires a homed machine; Z is raised clear first.
+// The new page's trace box, same logic: for the profile/outline layer the cutout
+// shrunk by tool radius + 1 mm and clamped to the WCS origin (tracing the raw
+// cutout envelope walks off the board); otherwise the layer's own bbox. 'auto'
+// picks the largest area, like the new UI's selector.
+async function wizTraceBox () {
+  const names = [];
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
+    for (const f of r.files || []) if (!f.d && /\.(nc|gcode|tap)$/i.test(f.n)) names.push(f.n);
+  } catch (e) {}
+  const layers = await loadLayers(WIZ.project, names, null);
+  return nvBoxOfLayers(layers);
+}
+
 async function wizTraceBoundary () {
-  // Stricter than the wizard gate: this action trusts the controller's own
-  // homed mask, not the page's fallback latch - a stale latch after a reboot
-  // would otherwise let it drive to coordinates it only thinks it knows.
-  if (((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK) {
-    await dialogAlert('Home the machine first - the boundary is drawn in machine coordinates and the ' +
-                      'position is unknown.', 'Trace');
-    return;
-  }
-  if (S.state !== 'Idle') { await dialogAlert('The machine must be idle to trace (it is ' + S.state + ').', 'Trace'); return; }
-  // The head must be at the corner the operator wants as the origin - which is NOT
-  // necessarily the CURRENT origin: re-clamping the board, or moving it, is exactly when
-  // X0 Y0 has to be re-zeroed, and that is normal work. What must never happen is this
-  // action zeroing silently wherever the head happens to be (the design centre, after the
-  // heightmap), which is how the trace ended up tens of mm off the corner in a limit
-  // switch. So an off-origin head is put to the operator as a question, not refused: they
-  // can see where the tool is, and confirming is what makes it the new origin.
-  if (Math.abs(S.x ?? 99) > 5 || Math.abs(S.y ?? 99) > 5) {
-    const ok = await dialogChoose({
-      title: 'Trace',
-      body: `The head is at **X${(S.x ?? 0).toFixed(1)} Y${(S.y ?? 0).toFixed(1)}**, which is not the ` +
-            'current work origin (X0 Y0).\n\nZeroing here makes THIS the new X0 Y0, and the boundary ' +
-            'is traced from it over the design.',
-      options: [ { label: 'Cancel', value: null },
-                 { label: 'Zero X0 Y0 here', value: 'zero', primary: true } ]
-    });
-    if (ok !== 'zero') return;
-  }
+  // Tap-to-run: from the moment the button is pressed the page locks and the
+  // halt dialog stays up for the WHOLE flow. The startup (zero, trace box,
+  // travel check) takes seconds before the first move, and a button pressed
+  // mid-startup or between corners is a mistake waiting to happen.
+  if (NV.busy) return;
+  NV.busy = true;
+  busyOverlay(true, 'Tracing the round trip C1-C2-C3-C4-C1 …');
+  nvLockButtons(true);
+  const tinfo = document.getElementById('boardviewinfo');
+  try {
+    // Stricter than the wizard gate: this action trusts the controller's own
+    // homed mask, not the page's fallback latch - a stale latch after a reboot
+    // would otherwise let it drive to coordinates it only thinks it knows.
+    if (((S.homed || 0) & WIZ_HOMED_MASK) !== WIZ_HOMED_MASK) {
+      await dialogAlert('Home the machine first - the boundary is drawn in machine coordinates and the ' +
+                        'position is unknown.', 'Trace');
+      return;
+    }
+    if (S.state !== 'Idle') { await dialogAlert('The machine must be idle to trace (it is ' + S.state + ').', 'Trace'); return; }
+    // The head must be at the corner the operator wants as the origin - which is NOT
+    // necessarily the CURRENT origin: re-clamping the board, or moving it, is exactly when
+    // X0 Y0 has to be re-zeroed, and that is normal work. What must never happen is this
+    // action zeroing silently wherever the head happens to be (the design centre, after the
+    // heightmap), which is how the trace ended up tens of mm off the corner in a limit
+    // switch. So an off-origin head is put to the operator as a question, not refused: they
+    // can see where the tool is, and confirming is what makes it the new origin.
+    if (Math.abs(S.x ?? 99) > 5 || Math.abs(S.y ?? 99) > 5) {
+      const ok = await dialogChoose({
+        title: 'Trace',
+        body: `The head is at **X${(S.x ?? 0).toFixed(1)} Y${(S.y ?? 0).toFixed(1)}**, which is not the ` +
+              'current work origin (X0 Y0).\n\nZeroing here makes THIS the new X0 Y0, and the boundary ' +
+              'is traced from it over the design.',
+        options: [ { label: 'Cancel', value: null },
+                   { label: 'Zero X0 Y0 here', value: 'zero', primary: true } ]
+      });
+      if (ok !== 'zero') return;
+    }
 
-  // The head is on the corner: zero here first, so the boundary is drawn from the
-  // origin the operator just picked (Continue does the same).
-  if (!(await wizZero('xy'))) return;
+    // The head is on the corner: zero here first, so the boundary is drawn from the
+    // origin the operator just picked (Continue does the same).
+    if (!(await wizZero('xy'))) return;
 
-  const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top');
-  let x0, y0, x1, y1, label;
+    // The traced box is the new page's trace box, not the copper union: the
+    // workpiece outline from the profile file (cutout shrunk by tool radius + 1 mm,
+    // clamped to the WCS origin), else the largest loaded layer. The copper union
+    // walked over trace ends and missed the board edge.
+    const box = await wizTraceBox();
+    let x0, y0, x1, y1, label;
 
-  if (box) {
-    x0 = box.minx; y0 = box.miny; x1 = box.maxx; y1 = box.maxy; label = 'design';
-  } else {
+    if (box) {
+      x0 = box.minx; y0 = box.miny; x1 = box.maxx; y1 = box.maxy; label = box.name || 'design';
+    } else {
+      try {
+        const st = await api('/api/settings');
+        const t = {};
+        st.axes.forEach(a => { t[a.letter] = a.travel; });
+        x0 = Math.min(t.X || 0, 0); x1 = Math.max(t.X || 0, 0);
+        y0 = Math.min(t.Y || 0, 0); y1 = Math.max(t.Y || 0, 0);
+        label = 'travel';
+      } catch (e) { await dialogAlert('No design is selected and the travel limits are unavailable.', 'Trace'); return; }
+    }
+
+    // The travel limits are MACHINE coordinates, the box is in WORK coordinates:
+    // convert before comparing (work->machine = + the current work offset), the
+    // same way the soft limit check does it.
     try {
       const st = await api('/api/settings');
       const t = {};
       st.axes.forEach(a => { t[a.letter] = a.travel; });
-      x0 = Math.min(t.X || 0, 0); x1 = Math.max(t.X || 0, 0);
-      y0 = Math.min(t.Y || 0, 0); y1 = Math.max(t.Y || 0, 0);
-      label = 'travel';
-    } catch (e) { await dialogAlert('No design is selected and the travel limits are unavailable.', 'Trace'); return; }
-  }
+      const minX = Math.min(t.X || 0, 0), maxX = Math.max(t.X || 0, 0);
+      const minY = Math.min(t.Y || 0, 0), maxY = Math.max(t.Y || 0, 0);
+      const wcoX = (S.mx ?? 0) - (S.x ?? 0), wcoY = (S.my ?? 0) - (S.y ?? 0);
+      const mX0 = x0 + wcoX, mX1 = x1 + wcoX, mY0 = y0 + wcoY, mY1 = y1 + wcoY;
+      if (mX0 < minX || mX1 > maxX || mY0 < minY || mY1 > maxY) {
+        const need = [];
+        if (mX1 > maxX) need.push(`X is ${(mX1 - maxX).toFixed(1)} mm past the ${maxX.toFixed(0)} end`);
+        if (mX0 < minX) need.push(`X is ${(minX - mX0).toFixed(1)} mm past the ${minX.toFixed(0)} end`);
+        if (mY1 > maxY) need.push(`Y is ${(mY1 - maxY).toFixed(1)} mm past the ${maxY.toFixed(0)} end`);
+        if (mY0 < minY) need.push(`Y is ${(minY - mY0).toFixed(1)} mm past the ${minY.toFixed(0)} end`);
 
-  // The travel limits are MACHINE coordinates, the box is in WORK coordinates:
-  // convert before comparing (work->machine = + the current work offset), the
-  // same way the soft limit check does it.
-  try {
-    const st = await api('/api/settings');
-    const t = {};
-    st.axes.forEach(a => { t[a.letter] = a.travel; });
-    const minX = Math.min(t.X || 0, 0), maxX = Math.max(t.X || 0, 0);
-    const minY = Math.min(t.Y || 0, 0), maxY = Math.max(t.Y || 0, 0);
-    const wcoX = (S.mx ?? 0) - (S.x ?? 0), wcoY = (S.my ?? 0) - (S.y ?? 0);
-    const mX0 = x0 + wcoX, mX1 = x1 + wcoX, mY0 = y0 + wcoY, mY1 = y1 + wcoY;
-    if (mX0 < minX || mX1 > maxX || mY0 < minY || mY1 > maxY) {
-      const need = [];
-      if (mX1 > maxX) need.push(`X is ${(mX1 - maxX).toFixed(1)} mm past the ${maxX.toFixed(0)} end`);
-      if (mX0 < minX) need.push(`X is ${(minX - mX0).toFixed(1)} mm past the ${minX.toFixed(0)} end`);
-      if (mY1 > maxY) need.push(`Y is ${(mY1 - maxY).toFixed(1)} mm past the ${maxY.toFixed(0)} end`);
-      if (mY0 < minY) need.push(`Y is ${(minY - mY0).toFixed(1)} mm past the ${minY.toFixed(0)} end`);
+        // What the operator can actually do about it, in machine coordinates.
+        const fix = [];
+        if (mY0 < minY) fix.push(`the origin must sit at machine Y ${(minY - y0).toFixed(1)} or higher, ` +
+                                 `i.e. zero at the opposite corner in Y or move the board`);
+        if (mY1 > maxY) fix.push(`the origin must sit at machine Y ${(maxY - y1).toFixed(1)} or lower`);
+        if (mX0 < minX) fix.push(`the origin must sit at machine X ${(minX - x0).toFixed(1)} or higher`);
+        if (mX1 > maxX) fix.push(`the origin must sit at machine X ${(maxX - x1).toFixed(1)} or lower`);
 
-      // What the operator can actually do about it, in machine coordinates.
-      const fix = [];
-      if (mY0 < minY) fix.push(`the origin must sit at machine Y ${(minY - y0).toFixed(1)} or higher, ` +
-                               `i.e. zero at the opposite corner in Y or move the board`);
-      if (mY1 > maxY) fix.push(`the origin must sit at machine Y ${(maxY - y1).toFixed(1)} or lower`);
-      if (mX0 < minX) fix.push(`the origin must sit at machine X ${(minX - x0).toFixed(1)} or higher`);
-      if (mX1 > maxX) fix.push(`the origin must sit at machine X ${(maxX - x1).toFixed(1)} or lower`);
+        await dialogAlert(`The ${label} is ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm and starts at the origin you set ` +
+                          `(machine X ${wcoX.toFixed(1)}, Y ${wcoY.toFixed(1)}).\n\n` +
+                          `It would need to reach machine X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
+                          `but travel is X ${minX.toFixed(0)}..${maxX.toFixed(0)}, Y ${minY.toFixed(0)}..${maxY.toFixed(0)}.\n\n` +
+                          `Out of range: ${need.join('; ')}.\n` +
+                          (fix.length ? `Fix: ${fix.join('; ')}.` : ''), 'Trace');
+        return;
+      }
+    } catch (e) {}
 
-      await dialogAlert(`The ${label} is ${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm and starts at the origin you set ` +
-                        `(machine X ${wcoX.toFixed(1)}, Y ${wcoY.toFixed(1)}).\n\n` +
-                        `It would need to reach machine X ${mX0.toFixed(1)}..${mX1.toFixed(1)}, Y ${mY0.toFixed(1)}..${mY1.toFixed(1)}, ` +
-                        `but travel is X ${minX.toFixed(0)}..${maxX.toFixed(0)}, Y ${minY.toFixed(0)}..${maxY.toFixed(0)}.\n\n` +
-                        `Out of range: ${need.join('; ')}.\n` +
-                        (fix.length ? `Fix: ${fix.join('; ')}.` : ''), 'Trace');
-      return;
+    // The new page's round trip, same logic: closed loop C1-C2-C3-C4-C1 at the
+    // current Z, one G0 per corner, settle on three quiet polls, 600 ms between.
+    const corners = [ { x: x0, y: y0, label: 'C1' }, { x: x1, y: y0, label: 'C2' },
+                      { x: x1, y: y1, label: 'C3' }, { x: x0, y: y1, label: 'C4' } ];
+    for (const i of [0, 1, 2, 3, 0]) {
+      const k = corners[i];
+      NV.cmdTarget = { x: k.x, y: k.y, label: k.label };
+      if (tinfo) tinfo.textContent = k.label + ' …';
+      await nvGoXY(k.x, k.y, k.label);
+      await new Promise(r => setTimeout(r, 600));
     }
-  } catch (e) {}
-
-  // X/Y ONLY. The rectangle is the one thing this page knows (it read the design's bounds);
-  // the motion is a firmware sequence (ui_seq.c) that never touches Z, so there is nothing to
-  // lift, nothing to restore, and no second mover.
-  busyOverlay(true, `Tracing the ${label} boundary...`);
-  try {
-    if (!(await runSeq('trace', { x0, y0, x1, y1 }))) {
-      await dialogAlert('The controller refused the trace (it must be idle).', 'Trace');
-      return;
-    }
-    await seqWait(120000);
-    if (S.state === 'Alarm')
-      await dialogAlert('The trace stopped on an alarm - the machine is at ALARM:' + (S.last_alarm || '?') + '.', 'Trace');
-  } finally {
-    busyOverlay(false);
-  }
-}
-
-// The board drawing on the XY step: the copper of the side that is mounted, from
-// the file already on the card, plus the origin target and the live head.
-async function wizXYPreview () {
-  const canvas = document.getElementById('boardcanvas');
-  if (!canvas || !WIZ.project) return;
-  const info = document.getElementById('boardviewinfo');
-  const side = WIZ.flipped ? 'bottom' : 'top';
-  if (info) info.textContent = 'Loading the board...';
-  try {
-    const r = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
-    const f = (r.files || []).find(f => !f.d && new RegExp('^' + side + '\\.(nc|gcode|tap)$', 'i').test(f.n));
-    if (!f) { if (info) info.textContent = 'No ' + side + ' file in this project.'; return; }
-    const fr = await fetch(`/api/file?path=/${encodeURIComponent(WIZ.project)}/${encodeURIComponent(f.n)}`, {cache:'no-store'});
-    if (!fr.ok) throw new Error('http ' + fr.status);
-    const text = await fr.text();
-    drawToolpath(canvas, text, null);
-    const board = await boardRectFor(WIZ.project);
-    repaintCanvas(canvas, canvas.__layers || [],
-      { wcs: {x: 0, y: 0}, head: {x: S.mx, y: S.my}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
-        machine: {x: S.mx, y: S.my}, board, bed: bedRect(), ghost: !WIZ.done.xy });
-    if (info) {
-      const b = canvas.__tp;
-      info.textContent = `${f.n} · ${(b.maxx - b.minx).toFixed(1)} × ${(b.maxy - b.miny).toFixed(1)} mm · `
-        + 'green target = X0 Y0 · red = head';
-    }
+    if (tinfo) tinfo.textContent = `round trip done - back at C1 · ${label} `
+      + `${(x1 - x0).toFixed(1)} × ${(y1 - y0).toFixed(1)} mm`;
   } catch (e) {
-    if (info) info.textContent = 'Cannot draw the board (' + e.message + ').';
+    await dialogAlert(e.message, 'Trace');
+  } finally {
+    NV.cmdTarget = null; NV.busy = false;
+    busyOverlay(false);
+    nvLockButtons(false);
+    wizFooterSync();               // hand the footer back in its normal gated state
   }
 }
+
+ // The board drawing on the XY step, with the same logic as the new UI (/test,
+ // /newui): the new board view renderer, every G-code file of the project (the
+ // card holds relay4 variants with DIFFERENT top.nc files - the saved WCS names
+ // the one with the routing), a 200 + {"ok":false} body treated as a miss, and
+ // the workpiece outline shrunk by tool radius + 1 mm and clamped to the WCS
+ // origin. View only: the jog pad above does the moving.
+ const RAW_CACHE = {};     // path -> text (or null for a miss), survives previews
+const LAYER_CACHE = {};  // project -> parsed layers, survives previews and toggles
+
+async function wizXYPreview (only) {
+   const canvas = document.getElementById('boardcanvas');
+   if (!canvas) return;
+   canvas.__paintNew = true;               // the new board view, as on /test
+   const info = document.getElementById('boardviewinfo');
+   if (info) info.textContent = 'Loading the board...';
+   try {
+     // Project pick, new-UI style: the wizard's pick, else the project the
+     // saved WCS names, else relay4_1l - whichever first has readable G-code.
+     const pick = async p => {
+       if (!p) return null;
+       let names = [];
+       try {
+         const r = await api('/api/files?path=' + encodeURIComponent('/' + p));
+         names = (r.files || []).filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n)).map(f => f.n);
+         FILES_CACHE[p] = (r.files || []).filter(f => !f.d).map(f => f.n);
+       } catch (e) {}
+       return names.length ? { proj: p, names } : null;
+     };
+     const got = await pick(WIZ.project) || await pick(WCS && WCS.project) || await pick('relay4_1l');
+     if (got && only) got.names = got.names.filter(n => only.some(t => t(n)));
+     if (!got) {
+       repaintCanvas(canvas, [], null);
+       if (info) info.textContent = 'No project with G-code on the card.';
+       return;
+     }
+     const proj = got.proj;
+     // A file read that lands on a miss answers HTTP 200 + {"ok":false,...};
+     // that is not content and must not be parsed as G-code.
+     // Content and parsed layers are cached per project+file: a big project file
+     // (one operator board carries a ~1 MB nc) must not be re-fetched and re-parsed
+     // on every preview, and the fetches run in parallel instead of one per round
+     // trip. The info line names the file being read so a slow first load reads as
+     // progress instead of a broken board (operator report, 2026-12-29).
+     const grab = async n => {
+       const key = proj + '/' + n;
+       if (RAW_CACHE[key] !== undefined) return RAW_CACHE[key];
+       try {
+         const r = await fetch('/api/file?path=/' + [proj, n].map(encodeURIComponent).join('/'), {cache:'no-store'});
+         if (!r.ok) { RAW_CACHE[key] = null; return null; }
+         const t = await r.text();
+         RAW_CACHE[key] = t.startsWith('{"ok":false') ? null : t;
+       } catch (e) { RAW_CACHE[key] = null; }
+       return RAW_CACHE[key];
+     };
+     // Only the phase files the machine machines (top/bottom/flip/profile/drills/
+     // adrills) become layers: an operator folder with ad-hoc nc files whose
+     // coordinates are not board millimetres used to stretch the view to a
+     // 235 km "board" and paint nothing readable (operator report, 2026-12-29).
+     const phaseNames = got.names.filter(n => /^(top|bottom|flip|profile|drills|adrills|outline)\b/i.test(n));
+     if (!phaseNames.length) {
+       repaintCanvas(canvas, [], null);
+       if (info) info.textContent = 'No copper/phase G-code in ' + proj +
+         ' (files there: ' + (got.names.join(', ') || 'none') + ').';
+       return;
+     }
+     const layers = [];
+     if (LAYER_CACHE[proj]) {
+       for (const l of LAYER_CACHE[proj].layers) {
+         if (info) info.textContent = 'Loading ' + l.name + '…';
+       }
+       for (const l of LAYER_CACHE[proj].layers) layers.push(l);
+     } else {
+       const texts = await Promise.all(phaseNames.map(grab));
+       for (let li = 0; li < phaseNames.length; li++) {
+         const n = phaseNames[li], t = texts[li];
+         if (info) info.textContent = 'Parsing ' + n + '…';
+         if (!t) continue;
+         const tp = parseToolpath(t);
+         if (tp) layers.push({ name: n, color: layerColor(n), ...tp });
+       }
+       LAYER_CACHE[proj] = { layers };
+     }
+     if (!layers.length) {
+       repaintCanvas(canvas, [], null);
+       if (info) info.textContent = 'No readable G-code in ' + proj + '.';
+       return;
+     }
+     // Workpiece outline == the new UI's trace box for the profile layer:
+     // cutout shrunk by tool radius + 1 mm margin, clamped to the WCS origin.
+     const prof = layers.find(l => /^(profile|outline)/i.test(l.name));
+     let board = null;
+     if (prof) {
+       const m = (prof.tool || 0) / 2 + 1;
+       board = { minx: Math.max(0, prof.minx + m), maxx: prof.maxx - m,
+                 miny: Math.max(0, prof.miny + m), maxy: prof.maxy - m };
+     }
+     NV.boardRect = board;                 // the dashed box on the overlay, as on /test
+     repaintCanvas(canvas, layers,
+       { wcs: {x: 0, y: 0}, pos: {mx: S.mx, my: S.my, x: S.x, y: S.y},
+         machine: {x: S.mx, y: S.my}, board: null, noBoardRect: true });
+     if (info) {
+       const b = board || layers[0];
+       info.textContent = proj + ' · ' + layers.map(l => l.name).join(' + ') + ' · '
+         + (b.maxx - b.minx).toFixed(1) + ' × ' + (b.maxy - b.miny).toFixed(1) + ' mm · '
+         + 'green target = X0 Y0 · red = head';
+     }
+   } catch (e) {
+     if (info) info.textContent = 'Cannot draw the board (' + e.message + ').';
+   }
+ }
 
 function wizXYStep () {
   $('#wizbody').innerHTML = wizNotHomedNote() + wizStepCard('Zero X and Y on the PCB corner', WIZ.done.xy,
-    'Jog to the <b>back-left</b> corner of the board (farthest from you, on the left) and zero here. ' +
+    'Jog to the <b>front-left</b> corner of the board (closest to you, on the left) and zero here. ' +
     '+X runs to the right and +Y runs away from you, so the board extends right and away.' +
     '<div style="margin-top:6px"><label><input type="checkbox" id="wizshowmap" ' +
       'onchange="document.getElementById(\'wizmap\').style.display = this.checked ? \'\' : \'none\'"> ' +
@@ -3409,10 +3990,10 @@ function wizXYStep () {
     '<div id="wizmap" style="display:none;margin-top:6px">' + originMapSVG() + '</div>',
     '')
     + jogTemplateHTML('wizxy', 'xyz')      // Z too: lower the tool to aim at the corner
-    + `<div class="small muted" id="wizzeromsg" style="margin-top:8px"></div>
-       <div id="wiz-slot-board" style="margin-top:10px"></div>`;
+    + `<div id="wiz-slot-board" style="margin-top:10px"></div>`;
   bindJogTemplate('wizxy');
   mountCard('boardview', 'wiz-slot-board');
+  NV.hmOn = false; NV.hmBtn = false; nvHmBtn(); nvLegend(true);
   wizXYPreview();
 }
 
@@ -3424,14 +4005,44 @@ function wizProbeStep () {
     'Jog Z down until the tip is <b>&le; 5 mm above the surface</b> (closer is better). Then press <b>Probe Z</b>: ' +
     'it searches down (up to 6 mm), stops on contact, zeroes Z there and retracts 2 mm. If it finds nothing ' +
     'it comes straight back up and says so - it does not alarm.',
-    `<button data-need-idle onclick="wizZero('z', true)" title="No probe? Zero at the current Z and retract the clearance">Zero at current Z</button>`) +
-    `<div class="card"><h3>Jog over the copper</h3>${jogTemplateHTML('wizz', 'z')}</div>` +
+    `<button data-need-idle onclick="wizZeroAtCurrentZ()" title="No probe? Zero at the current Z and retract the clearance">Zero at current Z</button>`) +
+    `<div class="card"><h3>Jog over the copper</h3>
+      ${jogFeedHTML('wizz', 'z')}
+      <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;justify-content:center">
+        <div>${jogTemplateHTML('wizz', 'xyz', true)}</div>
+        <div id="wiz-slot-board" style="flex:1 1 400px;min-width:300px"></div>
+      </div></div>` +
     `<div class="card"><h3>Probe settings</h3>
       <div class="jogrow">
         <div class="joggrp"><span class="muted">feed</span><input id="wizprobe-feed" value="50" size="4"><span class="muted">mm/min</span></div>
       </div>
-      <div class="small" id="wizprobemsg" style="margin-top:8px"></div></div>`;
+      <div class="small" id="wizprobemsg" style="margin-top:8px"></div>
+      ${WIZ.done.z ? '' : '<div class="small muted" style="margin-top:6px">Continue stays locked until Probe Z has zeroed Z at the copper.</div>'}</div>`;
   bindJogTemplate('wizz');
+  // A small board beside the Z jog: "where is the tip over the copper" is the
+  // question this page answers, and the pad alone leaves it to imagination.
+  mountCard('boardview', 'wiz-slot-board');
+  const wr = document.querySelector('#wiz-slot-board #boardwrap');
+  if (wr) { wr.style.height = Math.max(420, window.innerHeight - 170) + 'px';
+            wr.style.maxWidth = 'none';
+            wr.dataset.fitAspect = '0.95'; }   // board is ~78x70: keep the box square-ish
+  // the file/dimension line under the board is noise here: the pad and the
+  // board are the whole story on this page
+  const bi = document.querySelector('#wiz-slot-board #boardviewinfo');
+  if (bi) bi.style.display = 'none';
+  NV.hmOn = false; NV.hmBtn = false; nvHmBtn(); nvLegend(false);
+  wizXYPreview();
+  // A reload lands here WITHOUT the Continue transition that used to drive the head to the
+  // copper, so the claim "the head is moved to the centre" was false after a reload and the
+  // Z-only jog pad left the operator stranded at the corner. Check on render: if the tip is
+  // not over the design centre, move it there (same move.center sequence, same as Continue).
+  (async () => {
+    if (!WIZ.project || WIZ.done.z) return;
+    const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').catch(() => null);
+    if (!box || typeof S.x !== 'number') return;
+    const d = Math.hypot(S.x - box.cx, S.y - box.cy);
+    if (d > 5) await wizGoToProbeCentre();
+  })();
 }
 
 // After zeroing X/Y the head sits on the board corner. Probing belongs at the centre of the
@@ -3462,7 +4073,9 @@ async function wizGoToProbeCentre () {
 // height while this side's Z zero exists; with no zero it is an absolute machine move
 // through the top switch, and it added a lift nobody asked for.
 async function wizProbeZ () {
-  const msg = $('#wizprobemsg');
+  // The standalone heightmap page has no #wizprobemsg: fall back to its own message
+  // line so a refusal or a miss is never silent there.
+  const msg = $('#wizprobemsg') || $('#hmstandmsg');
   const feed = parseFloat($('#wizprobe-feed')?.value) || 50;
 
   // Fresh facts: the cached poll can be a second old, and this moves the machine.
@@ -3505,7 +4118,13 @@ async function wizProbeZ () {
   }
   WIZ.done.z = true;
   WIZ.probed = true;                    // this tool now has a zero: Start may be pressed
-  WIZ.wosZ = typeof after.mz === 'number' ? after.mz + PCB_CLEARANCE_MM : undefined;
+  // The saved origin is the CONTACT the firmware reports (probe_z_mz): the page stores
+  // machine truth verbatim and does no clearance arithmetic of its own. The old fallback
+  // (post-retract mz +/- clearance) is what stored contact + 2x clearance and made every
+  // run after a Return-to-WCS cut that much above the copper.
+  WIZ.wosZ = typeof after.probe_z_mz === 'number' && after.probe_z_mz !== 0
+    ? after.probe_z_mz
+    : (typeof after.mz === 'number' ? after.mz - PCB_CLEARANCE_MM : undefined);
   // Render FIRST, then write the result: wizRender() re-creates the probe card (including
   // #wizprobemsg) because WIZ.done.z changed, so a message written before it lived for exactly
   // one line and the operator never saw the retract it just promised.
@@ -3514,6 +4133,9 @@ async function wizProbeZ () {
     const done = $('#wizprobemsg');
     if (done) done.textContent = `Z zeroed at the surface, retracted ${PCB_CLEARANCE_MM} mm.`;
   }
+  // Persist AFTER the UI update: an await here blocked the render on a slow SD write and
+  // left Continue disabled after a probe that had already zeroed Z.
+  await wizSessionSave();
   return true;
 }
 
@@ -3556,6 +4178,19 @@ async function seqWait (timeout) {
 // The firmware owns this now: work Z0 IS the probed surface, so the clearance is a machine
 // Z the controller can compute itself. It does nothing when the head is already clear, and
 // it cannot be talked into a height from a stale file.
+// The escape hatch with no probe: it sets work 0 wherever the head is, so it asks first.
+// Zeroing at home (head parked there by the change-bit lift) puts work 0 above the board
+// and makes every later cut fly over the copper.
+async function wizZeroAtCurrentZ () {
+  const ok = await dialogConfirm(
+    'This sets work 0 at the head\'S CURRENT POSITION - only correct if the bit is touching ' +
+    'the copper right now. With the head parked at home it puts work 0 above the board and ' +
+    'every later cut flies over it. Use Probe Z (step 5) whenever the probe works.',
+    'Zero at current Z?', 'Zero here', true);
+  if (!ok) return;
+  await wizZero('z', true);
+}
+
 async function ensureClear (why) {
   if (!(await runSeq('clearance'))) return false;
   return await seqWait(20000);
@@ -3571,16 +4206,6 @@ function wizWaitState (wanted, timeout) {
   });
 }
 
-function wizFlattenStep () {
-  const skipped = WIZ.skipped.flatten
-    ? '<div class="small" style="color:var(--warn)">Skipped - the board is assumed flat.</div>' : '';
-  $('#wizbody').innerHTML = `
-   <div class="card"><h3>Flatten the spoil board (optional)</h3>
-    <div class="small">Flattening mills the spoil board flat so the PCB sits level. Not recommended to skip.<br>
-     <b>Not available yet:</b> the flatten routine is part of the P2 backend - use Skip for now.</div>
-    ${skipped}
-    <div class="row" style="margin-top:10px"><button disabled title="P2">${ico('layers')}Run flatten</button></div></div>`;
-}
 
 // ---- heightmap file: probing takes minutes, and a map measured once for a board should not
 // have to be measured again. The format is the plugin's own text (HM1 header + n*n machine Z).
@@ -3618,9 +4243,11 @@ async function hmLoadMap () {
     const j = await res.json().catch(() => ({ ok: false }));
     if (!j.ok) { if (msg) msg.textContent = 'map not loaded: ' + ((j && j.msg) || 'refused'); return; }
     if (msg) msg.textContent = 'map loaded';
+    NV.hmOn = true; nvHmBtn();             // they asked for it: put it on the board
     WIZ.skipped.heightmap = false;
     hmNoteSaved();
-    wizRender();
+    // no wizRender() here: re-entering the step would switch the map view back
+    // off the instant the operator loaded it
   } catch (e) { if (msg) msg.textContent = 'map not loaded'; }
 }
 
@@ -3636,6 +4263,406 @@ async function hmNoteSaved () {
     const when = (t.match(/saved=([^\s]+)/) || [])[1] || '';
     el.textContent = `saved map: ${n}x${n}${when ? ' · ' + when.slice(0, 16).replace('T', ' ') : ''}`;
   } catch (e) { el.textContent = ''; }
+}
+
+// ---- heightmap repeatability: runs 1..4 side by side, per-cell deltas ----
+// Same logic as the PCB wizard: a run IS the wizard's probe flow (centre Z0 probe +
+// grid probe via wizProbeHeightmap), a run snapshot IS what /api/heightmap reports,
+// and a saved run IS the same HM1 text the wizard's "Save this map" writes. Nothing
+// here invents a second mover or a second map format.
+let HMRuns = [];
+let HMLastSig = '';
+
+// Copper + outline layers for the per-run board views, cached per project/side: every
+// run card paints from the same parsed files, and the cache key carries the project, so
+// switching project (which also clears the runs) can never paint another board's copper.
+let HMRunLayers = { key: '', layers: null };
+async function hmRunLayerSet () {
+  const side = WIZ.flipped ? 'bottom' : 'top';
+  const key = (WIZ.project || '') + ':' + side;
+  if (HMRunLayers.key === key && HMRunLayers.layers) return HMRunLayers.layers;
+  let names = [];
+  try {
+    const r = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project));
+    names = (r.files || []).filter(f => !f.d && /\.(nc|gcode|tap)$/i.test(f.n) &&
+            /^(top|bottom|flip|profile|outline)\b/i.test(f.n)).map(f => f.n);
+  } catch (e) {}
+  HMRunLayers = { key, layers: await loadLayers(WIZ.project, names, null) };
+  return HMRunLayers.layers;
+}
+
+// One run card's canvas: the board (same renderer as the main view), then that run's
+// grid on top - cell outlines always, colour + probe value once the point was measured.
+// Runs are snapshots, so every card keeps showing its own run after the next lands.
+async function hmRunBoardPaint () {
+  const canvases = Array.from(document.querySelectorAll('canvas.hmrunboard'));
+  if (!canvases.length) return;
+  const layers = await hmRunLayerSet();
+  for (const c of canvases) {
+    const run = HMRuns[+c.dataset.run];
+    if (!run) continue;
+    const w = c.clientWidth || 340, h = c.clientHeight || 230;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    paintNewBoard(c, layers, null);
+    hmRunCells(c, run);
+  }
+}
+
+function hmRunCells (canvas, run) {
+  const ctx = canvas.getContext('2d');
+  const view = canvas.__view;
+  if (!view || !run.n) return;
+  const W = canvas.width, H = canvas.height;
+  const z = canvas.__zoom || { k: 1, x: 0, y: 0 };
+  const pad = 14;
+  // Same transform paintNewBoard laid out with, so the grid lands on the copper.
+  const k0 = Math.min((W - 2 * pad) / (view.maxx - view.minx), (H - 2 * pad) / (view.maxy - view.miny));
+  const cxo = ((W - 2 * pad) - (view.maxx - view.minx) * k0) / 2;
+  const cyo = ((H - 2 * pad) - (view.maxy - view.miny) * k0) / 2;
+  const px = v => (pad + cxo + (v - view.minx) * k0 - W / 2) * z.k + W / 2 + z.x;
+  const py = v => (pad + cyo + (view.maxy - v) * k0 - H / 2) * z.k + H / 2 + z.y;
+  const n = run.n;
+  for (let ix = 0; ix < n; ix++) for (let iy = 0; iy < n; iy++) {
+    const ax = px(run.x0 + (ix - 0.5) * run.dx), bx = px(run.x0 + (ix + 0.5) * run.dx);
+    const ay = py(run.y0 + (iy + 0.5) * run.dy), by = py(run.y0 + (iy - 0.5) * run.dy);
+    const x = Math.min(ax, bx), y = Math.min(ay, by), w = Math.abs(bx - ax), h = Math.abs(by - ay);
+    ctx.strokeStyle = 'rgba(233,238,244,0.25)'; ctx.lineWidth = 0.5;
+    ctx.strokeRect(x, y, w, h);
+    const si = run.flip_x ? n - 1 - ix : ix;
+    const v = run.z ? run.z[si * n + iy] : null;
+    if (v == null) continue;
+    ctx.fillStyle = hmCellCol(v, 0.2);
+    ctx.fillRect(x, y, w, h);
+    if (w >= 26 && h >= 12) {
+      const fs = Math.max(7, Math.min(10, h * 0.4));
+      ctx.font = fs + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = 3;
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      // A narrow cell cannot hold six characters: two decimals fit, three would
+      // bleed into the neighbour. The full-precision values stay in the table.
+      ctx.fillText(w < 36 ? v.toFixed(2) : v.toFixed(3), x + w / 2, y + h / 2);
+      ctx.shadowBlur = 0; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    }
+  }
+}
+
+function hmCellCol (v, scale) {
+  const al = Math.min(1, Math.abs(v || 0) / (scale || 0.2));
+  const h = Math.abs(v) < 0.001 ? 120 : (v < 0 ? 0 : 48);
+  const l = h === 0 ? 45 - 15 * al : h === 48 ? 48 - 12 * al : 36;
+  const s = h === 0 ? 70 : h === 48 ? 75 : 65;
+  return 'hsla(' + h + ',' + s + '%,' + l + '%,0.45)';
+}
+
+function hmRunPanelHTML () {
+  const bar = '<div class="row" style="gap:8px;margin-bottom:10px">' +
+    '<button class="p" data-need-idle onclick="hmRunCentered()">Probe heightmap (run ' + (HMRuns.length + 1) + ')</button>' +
+    '<button onclick="hmSaveRuns()">Save runs to SD</button>' +
+    '<button onclick="HMRuns=[];HMLastSig=\'\';hmRunPanelUpdate()">Clear runs</button>' +
+    '<span class="small muted">a run = the wizard\'s centre Z0 probe + grid probe; runs are numbered, nothing overwrites silently</span></div>';
+  // One card per run, and each card IS the board view: the project's copper + outline
+  // (the same renderer the PCB wizard paints with) plus that run's grid and probe
+  // values on top. Full width, because nine columns of values need the room - the
+  // number tables this replaces are gone, the card carries the numbers now.
+  let grids = '';
+  HMRuns.forEach((run, ri) => {
+    grids += '<div style="border:1px solid #223;border-radius:8px;padding:8px">' +
+             '<div class="small muted" style="margin-bottom:6px">Run ' +
+             (ri + 1) + ' · ' + new Date(run.ts).toLocaleTimeString() + ' · n=' + run.n + ' · ref ' + run.ref.toFixed(3) + '</div>' +
+             '<canvas class="hmrunboard" data-run="' + ri +
+             '" style="width:100%;height:320px;display:block;border-radius:6px"></canvas></div>';
+  });
+  // The current card is always the first cell: the selected project's board with the
+  // 9x9 grid, values only where the map owned by this project has them. Selecting a
+  // project therefore shows the view at once - cells, no values - instead of an empty
+  // panel (operator request, 2026-12-29). It fills in point by point from the polled
+  // map while a sweep walks the grid; the snapshot cards follow below.
+  const live = '<div class="hmlivecard" style="border:1px solid #223;border-radius:8px;padding:8px">' +
+               '<div class="small muted hmlivehead" style="margin-bottom:6px"></div>' +
+               '<canvas class="hmrunboard hmrunlive" style="width:100%;height:320px;display:block;border-radius:6px"></canvas></div>';
+  return '<div class="card"><h3>Runs</h3>' + bar +
+         // Empty state keeps the current card too: selecting a project shows the board
+         // and the 9x9 grid at once (cells, no values), full width, plus the hint.
+         '<div style="display:grid;grid-template-columns:' + (HMRuns.length ? '1fr 1fr' : '1fr') +
+         ';gap:10px">' + live + grids +
+         (HMRuns.length ? '' : '<div class="small muted">No runs yet - probe one.</div>') +
+         '</div></div>';
+}
+
+function hmRunPanelUpdate () {
+  const html = hmRunPanelHTML();
+  const a = $('#hmruns');
+  if (a) a.innerHTML = html;
+  const b = $('#hmruns-standalone');
+  if (b) b.innerHTML = html;
+  hmRunBoardPaint();   // async: paints once the layers are in
+}
+
+// Per-cell deviations between the probe runs: one row per grid cell, one column per run,
+// plus the delta against the previous run, coloured once it matters (>0.005 warn, >0.02 err).
+// The standalone heightmap page, mounted from one template so the markup lives in a
+// single place: project pick, XYZ jog, the wizard's Z probe, the runs 2x2, the deviation
+// table and the board view. Every action calls the wizard's own function.
+async function hmPageMount () {
+  hmLoad(); hmRunPanelUpdate(); hmFlipSync(); hmCompStatus(); hm3dBind();
+  // The dropdown is the project picker; waiting for it here means the board view below
+  // loads with a project instead of an empty canvas, and no second dialog is needed.
+  await hmProjInit();
+  const hj = $('#hmjog');
+  if (hj && !hj.firstChild) hj.innerHTML = jogFeedHTML('hmjog', 'xy') + jogTemplateHTML('hmjog', 'xyz', true);
+  bindJogTemplate('hmjog');
+  // The wizard's step entry walks the head to the design centre before it lets the
+  // operator probe; arriving here does the same, same function.
+  wizGoToProbeCentre();
+  // No board panel of its own any more: each run card IS the board view (ncview +
+  // grid), painted from the project's design files by hmRunBoardPaint().
+}
+
+// Standalone page (#/heightmap) project pick: same project list source as the wizard,
+// and switching project drops the run buffer so runs from two boards never mix.
+async function hmProjInit () {
+  const sel = $('#hmproj');
+  if (!sel) return;
+  let dirs = [];
+  try {
+    const j = await api('/api/files?path=/');
+    dirs = (j.files || []).filter(f => f.d).map(f => f.n).sort();
+  } catch (e) { dirs = []; }
+  if (!dirs.includes(WIZ.project)) WIZ.project = dirs[0] || WIZ.project;
+  sel.innerHTML = dirs.map(n => '<option' + (n === WIZ.project ? ' selected' : '') + '>' + n + '</option>').join('');
+}
+
+// The return sequence homes Z and ends by descending onto the saved surface; a one-click
+// press that moves Z into the board is a surprise nobody wants. Confirm first, with the
+// steps named.
+async function hmReturnConfirm () {
+  const v = await dialogChoose({
+    title: 'Return to WCS',
+    body: 'Runs the wizard\'s return sequence: home Z (up), rapid to the saved origin, ' +
+          're-zero XY there, restore the saved Z, then descend 5 mm above the saved surface. ' +
+          'Z WILL come down. Continue?',
+    options: [ { label: 'Continue', value: 1, primary: true }, { label: 'Cancel', value: 0 } ] });
+  if (v === 1) await wcsGo();
+}
+
+// Repeat runs must re-take the Z0 reference at the design centre every time: the
+// wizard's own comment says a zero taken anywhere else is not the same surface, and a
+// run started from wherever the last one ended references the grid to a moving datum.
+async function hmRunCentered () {
+  const box = await designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').catch(() => null);
+  if (box) {
+    const msg = $('#hmstandmsg');
+    if (msg) msg.textContent = `Moving to the design centre (X${box.cx.toFixed(1)} Y${box.cy.toFixed(1)})…`;
+    if (!(await runSeq('move.center', { x: box.cx.toFixed(3), y: box.cy.toFixed(3) }))) {
+      if (msg) msg.textContent = 'Could not move to the centre - jog there by hand, then run.';
+      return false;
+    }
+    await seqWait(30000);
+  }
+  return wizProbeHeightmap();
+}
+
+// The toggle reads its truth from /api/hmflip, not from the heightmap JSON: an empty map
+// carries no flip_x, and a toggle that shows its markup default while the machine flag is
+// on is a lie (operator screenshot, 2026-12-29).
+async function hmFlipSync () {
+  const r = await api('/api/hmflip').catch(() => null);
+  if (!r) return;
+  const cb = $('#hmflip');
+  if (cb) cb.checked = !!r.mirrorX;
+  if (HM) HM.flip_x = !!r.mirrorX;
+  hmRender();
+  hmRunPanelUpdate();
+}
+
+async function hmFlipSet (on) {
+  await api('/api/hmflip?on=' + (on ? 1 : 0), { method: 'POST' });
+  hmLoad();
+  hmFlipSync();
+}
+
+// The source file the compensated copy is built from: the side on the table, the same
+// choice designBox() makes (top before the flip, bottom after it).
+function hmCompSrc () {
+  return '/' + WIZ.project + '/' + (WIZ.flipped ? 'bottom' : 'top') + '.nc';
+}
+
+// The compensated copy of the project's top.nc lives at /<proj>/comp/top.nc; the job
+// path builds it when stale, the button builds it on demand so the operator can have
+// the file (and see its provenance) before the job ever runs.
+async function hmCompStatus () {
+  const el = $('#hmcompmsg');
+  if (!el) return;
+  if (!WIZ.project) { el.textContent = ''; return; }
+  try {
+    const r = await api('/api/hmcomp?path=' + encodeURIComponent(hmCompSrc()));
+    el.textContent = r && r.ok
+      ? 'comp ' + r.path + ': ' + (r.fresh ? 'fresh' : r.exists ? 'stale' : 'missing')
+      : 'comp: ' + ((r && r.msg) || 'unavailable');
+  } catch (e) { el.textContent = ''; }
+}
+
+// The map's signature: what the compensated copy's provenance names, minus the source
+// stat (the page cannot see it). Two maps with the same values and zero are the same
+// map for compensation purposes; anything else means the copy is stale.
+let HMBuiltSig = '', HMTriedSig = '', HMCOMP_BUSY = false;
+function hmMapSig (r) {
+  return r && r.n && r.state === 'ready'
+    ? [r.wco_z, r.flip_x ? 1 : 0, (r.z || []).map(v => typeof v === 'number' ? v.toFixed(3) : 'n').join(',')].join(':')
+    : '';
+}
+
+// Create or refresh the compensated copy, with the page's busy overlay as the progress
+// indicator. Called when a map turns ready and when the wizard leaves the heightmap
+// step for the run page; the button and the firmware's job path remain the fallbacks.
+let HMCompErr = '';                       // why the last save failed ('' = it did not)
+async function hmCompEnsure (progress, r, force) {
+  if (HMCOMP_BUSY || !WIZ.project) return false;
+  r = r || HM_LIVE_R || await api('/api/heightmap').catch(() => null);
+  if (!r || r.state !== 'ready') return false;
+  const src = hmCompSrc();
+  // The signature now carries the side: after the flip the same map values still need
+  // bottom.nc's copy, not top.nc's.
+  const sig = hmMapSig(r) && (src + '|' + hmMapSig(r));
+  if (!sig) return false;
+  if (sig === HMBuiltSig && !force) return true;
+  if (sig === HMTriedSig && !force) return false;   // one attempt per map: a failure must not
+  HMTriedSig = sig;                                 // re-popper the overlay every poll tick
+  HMCOMP_BUSY = true;
+  HMCompErr = '';
+  if (progress) busyOverlay(true, 'Saving compensated file ' + src.split('/').pop() + ' …');
+  try {
+    // The FIRMWARE decides freshness (the copy's header names the source's size and date,
+    // which the page cannot see): an up-to-date copy is not rewritten.
+    const st = await api('/api/hmcomp?path=' + encodeURIComponent(src)).catch(() => null);
+    if (st && st.ok && st.fresh) { HMBuiltSig = sig; HMTriedSig = ''; hmCompStatus(); return true; }
+    const q = await api('/api/hmcomp?path=' + encodeURIComponent(src), { method: 'POST' });
+    if (q && q.ok) { HMBuiltSig = sig; HMTriedSig = ''; hmCompStatus(); }
+    else HMCompErr = (q && q.msg) || 'no answer from the controller';
+    return !!(q && q.ok);
+  } catch (e) {
+    HMCompErr = 'no answer from the controller';
+    return false;
+  } finally {
+    HMCOMP_BUSY = false;
+    if (progress) busyOverlay(false);
+  }
+}
+
+async function hmCompBuild (btn) {
+  const el = $('#hmcompmsg');
+  if (!WIZ.project) { if (el) el.textContent = 'no project selected - pick one first'; return; }
+  // Visible progress: the build can take seconds on the card, and a silent button
+  // reads as "nothing happened" (operator report, 2026-12-29). setBusy disables the
+  // button, so a second click cannot start a second writer on the same .tmp.
+  if (el) el.textContent = 'building the compensated copy…';
+  setBusy(btn, true, 'Building…');
+  try {
+    const r = await api('/api/hmcomp?path=' + encodeURIComponent(hmCompSrc()), { method: 'POST' });
+    if (el) el.textContent = r && r.ok
+      ? (r.rebuilt ? 'comp rebuilt: ' + r.path : 'comp already fresh: ' + r.path)
+      : 'comp failed: ' + ((r && r.msg) || 'refused');
+  } finally {
+    setBusy(btn, false);
+    hmCompStatus();
+  }
+  HMBuiltSig = hmMapSig(HM_LIVE_R) && (hmCompSrc() + '|' + hmMapSig(HM_LIVE_R));
+}
+
+// The current card, repainted from the poll: header = project + map state + count;
+// cells = the map's values where this project owns the map, plain grid otherwise.
+// The grid is 9x9 everywhere (HEIGHTMAP_GRID_N is a constant, not size-derived), so
+// with no map the cell lattice is laid over the project's design box.
+let HM_LIVE_R = null, HMGridBox = { key: '', box: null };
+
+// The map's values are shown on the current card only when the map's grid matches the
+// selected project's design box - after a page reload the machine map is real but its
+// project is unknown, and a geometry match is the honest test. A map measured over
+// another board (or a stale WCO) then shows cells without values instead of lying.
+function hmLiveGridRun () {
+  const b = HMGridBox.key === (WIZ.project || '') ? HMGridBox.box : null;
+  const r = HM_LIVE_R;
+  if (r && r.n && r.z && b) {
+    const msx = r.dx * (r.n - 1), msy = r.dy * (r.n - 1);
+    if (Math.abs(r.x0 + msx / 2 - b.cx) < 2 && Math.abs(r.y0 + msy / 2 - b.cy) < 2 &&
+        Math.abs(msx - b.sizex) < 2 && Math.abs(msy - b.sizey) < 2)
+      return { n: r.n, x0: r.x0, y0: r.y0, dx: r.dx, dy: r.dy,
+               flip_x: !!r.flip_x, z: r.z };
+  }
+  if (!b) return null;
+  const n = 9;
+  return { n, x0: b.cx - b.sizex / 2, y0: b.cy - b.sizey / 2, dx: b.sizex / (n - 1),
+           dy: b.sizey / (n - 1), flip_x: false, z: new Array(n * n).fill(null) };
+}
+
+function hmLiveTick (r) {
+  if (r) HM_LIVE_R = r;
+  const cards = document.querySelectorAll('.hmlivecard');
+  if (!cards.length) return;
+  const st = HM_LIVE_R && HM_LIVE_R.state ? HM_LIVE_R.state : 'empty';
+  const cnt = HM_LIVE_R && HM_LIVE_R.n ? (HM_LIVE_R.count || 0) + '/' + (HM_LIVE_R.n * HM_LIVE_R.n) : '';
+  const headTxt = (WIZ.project || '(no project)') + ' · ' + st + (cnt ? ' ' + cnt : '');
+  cards.forEach(card => {
+    const head = card.querySelector('.hmlivehead');
+    if (head) head.textContent = headTxt;
+    const c = card.querySelector('canvas.hmrunlive');
+    if (!c) return;
+    const run = hmLiveGridRun();
+    if (run === null) {
+      // No design box yet for this project: fetch it, then repaint on the next pass.
+      if (HMGridBox.key !== (WIZ.project || '')) {
+        HMGridBox = { key: WIZ.project || '', box: null };
+        designBox(WIZ.project).then(b => { HMGridBox.box = b; hmLiveTick(null); });
+      }
+      return;
+    }
+    if (!c.width || !c.__view) {
+      // Size from the layout and paint the board once; a canvas element defaults to
+      // 300x150, so "no width" alone would never fire and the card would stay blank.
+      const w = c.clientWidth || 340, h = c.clientHeight || 320;
+      c.width = w; c.height = h;
+      hmRunLayerSet().then(layers => { paintNewBoard(c, layers, null); hmRunCells(c, run); });
+      return;
+    }
+    hmRunCells(c, run);
+  });
+}
+
+function hmPickProject (v) {
+  if (v === WIZ.project) return;
+  WIZ.project = v;
+  HMRuns = [];
+  HMLastSig = '';
+  HMGridBox = { key: '', box: null };   // the new project's board, fetched fresh
+  hmRunPanelUpdate();
+  hmLoad();
+  hmCompStatus();
+  hmLiveTick(HM_LIVE_R);
+}
+
+async function hmSaveRuns () {
+  // The hm/ folder does not exist on the card until something creates it, and the file
+  // POST cannot make parent directories: create it first or every save silently fails
+  // with "cannot create" (operator report, 2026-12-29: tapped save, nothing on the card).
+  if (!WIZ.project) {
+    const el = $('#hmsaved');
+    if (el) el.textContent = 'no project selected - pick one first';
+    return;
+  }
+  await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project + '/hm') + '&dir=1', { method: 'POST' });
+  let saved = 0;
+  for (let k = 0; k < HMRuns.length; k++) {
+    const r = HMRuns[k];
+    const head = 'HM1 n=' + r.n + ' x0=' + r.x0.toFixed(3) + ' y0=' + r.y0.toFixed(3) + ' gflipx=' + (r.flip_x ? 1 : 0) +
+                 ' dx=' + r.dx.toFixed(3) + ' dy=' + r.dy.toFixed(3) +
+                 ' wco_z=' + r.wco.toFixed(3) + ' saved=' + new Date(r.ts).toISOString();
+    const body = head + '\n' + r.z.map(v => v.toFixed(4)).join(' ') + '\n';
+    const res = await api('/api/files?path=' + encodeURIComponent('/' + WIZ.project + '/hm/run' + (k + 1) + '.map'), { method: 'POST', body });
+    if (res && res.ok) saved++;
+  }
+  const el = $('#hmsaved');
+  if (el) el.textContent = saved ? saved + ' runs saved to /' + WIZ.project + '/hm/' : 'could not save the runs';
 }
 
 function wizHeightmapStep () {
@@ -3657,15 +4684,37 @@ function wizHeightmapStep () {
         <span class="small muted" id="hmsaved"></span>
       </div>
       ${skipped}</div>
-      <div class="card"><h3>Surface map <span class="small muted" id="hmlive"></span></h3>
-        <canvas id="wizhm" width="520" height="300" style="width:100%;height:auto;background:#0b1117;border:1px solid var(--line);border-radius:6px"></canvas>
-        <div class="small muted" id="wizhminfo" style="margin-top:6px">the grid fills in as the probe walks it</div></div>`;
+      <div id="wiz-slot-board" style="margin-top:10px"></div>`;
+  // The new UI's heightmap, on by default: the same board view as the Set WCS
+  // page, with the map painted over the copper; when the controller holds no
+  // live map the project's saved map loads itself, so the board shows it at once.
+  mountCard('boardview', 'wiz-slot-board');
+  // The heatmap starts off on a fresh visit, and the live map is empty after any
+  // reboot (RAM only): the fetch above then auto-loads the project's saved map,
+  // which turns the heatmap on and paints it at once. A re-render inside this
+  // step (the probe flow re-renders the page) keeps whatever the operator has it
+  // set to; only arriving from another page resets it.
+  const freshVisit = WIZ.hmVisit !== 'heightmap';
+  WIZ.hmVisit = 'heightmap';
+  NV.hmOn = freshVisit ? false : NV.hmOn;
+  NV.hmBtn = true; nvHmBtn(); nvLegend(false); // the map is the point; the key is not
+  const whm = document.querySelector('#wiz-slot-board #boardwrap');
+  if (whm) { // capped: a board that fills the whole window reads as a black void on
+             // this step and buries everything below it (operator report, 2026-12-29)
+    whm.style.height = Math.min(Math.max(420, window.innerHeight - 170), 560) + 'px';
+             whm.style.maxWidth = 'none'; }
+  wizXYPreview();
   api('/api/heightmap').then(r => {
     const el = $('#wizhmstate');
     if (el) el.innerHTML = '<b>' + r.state + '</b>' + (r.n ? ' · ' + r.n + '×' + r.n : '');
+    // The live map is RAM only: every reboot (flash, alarm, power) wipes it. Arriving
+    // here fresh with nothing live, bring the project's saved map back by itself instead
+    // of making the operator remember the button; probing overwrites it as usual, and
+    // a re-render inside the step (the probe flow) never auto-loads over an operator's
+    // live choice.
+    if (freshVisit && (!r.n || r.state === 'empty')) hmLoadMap();
   }).catch(() => {});
   hmNoteSaved();
-  wizHmPaint();
   designBox(WIZ.project, WIZ.flipped ? 'bottom' : 'top').then(box => {
     const el = $('#hmarea');
     if (el) el.textContent = box
@@ -3702,11 +4751,32 @@ async function fileToolDia (path) {
   } catch (e) { return null; }
 }
 
-function wizPhaseStep (kind) {
+async function wizPhaseStep (kind) {
   const name = kind === 'Drilling' ? 'Drills' : 'Profile';
-  const file = kind === 'Drilling' ? 'drills.nc' : 'profile.nc';
+  // One tool per file is the rule this page runs on. When the CAM helper split the drill
+  // file per tool (drills_t0.nc, drills_t1.nc, ...), pick among those; each carries a single
+  // TOOL header and no M6/M0, so the wizard declares the tool with M61 and re-probes Z0 per
+  // file instead of stopping mid-job. Fall back to the whole drills.nc when none exist.
+  if (kind === 'Drilling') {
+    try {
+      const j = await fetch('/api/files?path=/' + encodeURIComponent(WIZ.project)).then(r => r.json());
+      WIZ.drillFiles = (j.files || []).map(f => f.n).filter(n => /^drills_t\d+\.nc$/.test(n)).sort();
+    } catch (e) { WIZ.drillFiles = WIZ.drillFiles || []; }
+  }
+  let file = kind === 'Drilling' ? 'drills.nc' : 'profile.nc';
+  if (kind === 'Drilling') {
+    // One file is the default: M6 opens the tool-change dialog (park, swap, OK) and the
+    // M0 that used to follow every M6 is stripped by the wrapper, so a change is now a
+    // single stop. The per-tool splits stay selectable for the probe-Z0-per-file flow.
+    if (WIZ.drillsFile) {
+      file = (WIZ.drillsFile === 'drills.nc' || (WIZ.drillFiles || []).includes(WIZ.drillsFile))
+             ? WIZ.drillsFile : 'drills.nc';
+    } else if (!WIZ.hasDrills && (WIZ.drillFiles || []).length) {
+      file = WIZ.drillFiles[0];
+    }
+  }
   const path = `/${WIZ.project}/${file}`;
-  const exists = kind === 'Drilling' ? WIZ.hasDrills : WIZ.hasProfile;
+  const exists = kind === 'Drilling' ? (WIZ.hasDrills || (WIZ.drillFiles || []).length > 0) : WIZ.hasProfile;
 
   if (!exists) {
     $('#wizbody').innerHTML = wizStepCard(name, false,
@@ -3721,13 +4791,27 @@ function wizPhaseStep (kind) {
     `<b>clip the probe lead to the new bit</b>. The probe input must read <b>open</b> now - ` +
     `triggered means the clip is shorted or the input is stuck. Then jog down over copper, ` +
     `<b>probe Z0 again</b> (a different tool, so the copper phase's zero does not apply) and press Start.` +
-    `<div class="small muted" style="margin-top:6px">File <code>${path}</code>. The size is what the CAM ` +
+    `<div class="small muted" style="margin-top:6px">File ` +
+    ((WIZ.drillFiles || []).length
+      ? `<select id="drillfile" onchange="WIZ.drillsFile=this.value; WIZ.probed=false; wizRender()"></select>`
+      : `<code>${path}</code>`) +
+    `. The size is what the CAM ` +
     `wrote in its header, not a measurement of the collet.</div>` +
     `<div class="small" id="phasetools" style="margin-top:6px"></div>`,
+    `<div id="ph-jog" style="margin-bottom:10px">${jogTemplateHTML('ph-jog', 'xyz')}</div>` +
     `<button class="p" data-need-idle onclick="wizProbeZ()">${ico('zdown')}Probe Z0</button>` +
     `<div class="small muted" style="margin-top:6px">probe input: <b id="phaseprobe">...</b>` +
-    `${WIZ.probed ? ' &middot; Z0 probed, Start is enabled' : ' &middot; Z0 must be probed before Start'}</div>`) +
-    jobCardHTML(path);
+    `${WIZ.probed ? ' &middot; Z0 probed, Start is enabled' : ' &middot; jog over the copper first, then probe Z0 before Start'}</div>`) +
+    jobCardHTML(path, false);
+  bindJogTemplate('ph-jog');
+
+  const sel = $('#drillfile');
+  if (sel && (WIZ.drillFiles || []).length) {
+    const cur = path.split('/').pop();
+    const opts = (WIZ.hasDrills ? ['drills.nc'] : []).concat(WIZ.drillFiles);
+    sel.innerHTML = opts.map(n =>
+      `<option value="${n}"${n === cur ? ' selected' : ''}>${n}</option>`).join('');
+  }
 
   Promise.all([fileToolHeader(path), fileToolDia(path), fileToolChanges(path)]).then(([tool, d, tc]) => {
     const el = $('#phasedia');
@@ -3738,11 +4822,12 @@ function wizPhaseStep (kind) {
     }
     const warn = $('#phasetools');
     if (!warn) return;
+    // Not a red banner: the tool-change dialog stops and explains itself at each M6, so
+    // this is one muted line saying the file has several changes - the gate test and the
+    // operator both want the count on the page, nobody wants it screaming (2026-12-29).
     if (tc > 1) {
-      warn.style.color = 'var(--err)';
-      warn.innerHTML = `<b>This file asks for a new tool ${tc} times (M6).</b> The wizard runs one tool ` +
-        `per file: the machine stops at each change and cannot re-probe Z0 from there. Split it in the ` +
-        `CAM into one NC per tool and run them one at a time.`;
+      warn.style.color = 'var(--warn)';
+      warn.textContent = `This file asks for a new tool ${tc} times (M6); the tool-change dialog stops at each one.`;
     } else warn.textContent = '';
   });
 
@@ -3755,8 +4840,9 @@ function wizFlipStep () {
   const done = WIZ.flipped && WIZ.done.z;
   $('#wizbody').innerHTML = wizStepCard('Flip the board', !!WIZ.flipped,
     need ? 'Unclamp the board, turn it over about the front edge and re-clamp it. The bottom file is ' +
-           'mirrored in Y, so the origin corner moves to the <b>opposite side in Y</b> - zero X/Y at that ' +
-           'corner, not the one used for the top. The heightmap belongs to the top side: it is discarded ' +
+           'mirrored in X (the CAM flips Y about the outline), which cancels the flip: the origin corner ' +
+           'does not move - it stays on the same <b>front-left</b> corner. Zero X/Y at that same corner ' +
+           'on both sides. The heightmap belongs to the top side: it is discarded ' +
            'and Z must be zeroed again.'
          : 'This project has no <code>bottom.nc</code>, so there is nothing to flip - continue.',
     need ? `<button class="p" data-need-idle onclick="wizConfirmFlip()">${ico('layers')}Board is flipped</button>` : '') +
@@ -3779,6 +4865,7 @@ async function wizConfirmFlip () {
   WIZ.done.z = false;               // the old zero referred to the other side
   HM_CLEAR_EXPECTED++;                                        // a flip is meant to drop the map
   await api('/api/heightmap?action=clear', {method:'POST'});   // M104
+  WIZ.hmFresh = false;
   wizRender();
 }
 
@@ -3811,8 +4898,10 @@ async function wizHmPaint (canvasId, infoId, liveId) {
     return;
   }
 
+  // The sweep is serpentine: a cell is measured when it holds a number (null otherwise),
+  // never "the first `count` entries".
   const n = hm.n, done = Math.min(hm.count || 0, n * n);
-  const zs = hm.z.slice(0, done).filter(v => isFinite(v));
+  const zs = hm.z.filter(v => typeof v === 'number' && isFinite(v));
   const lo = zs.length ? Math.min(...zs) : 0, hi = zs.length ? Math.max(...zs) : 0;
   const pad = 16, size = Math.min(W, H) - 2 * pad, cell = size / n;
 
@@ -3821,9 +4910,9 @@ async function wizHmPaint (canvasId, infoId, liveId) {
   // operator's near edge at the top - the map read upside down.
   for (let ix = 0; ix < n; ix++)
     for (let iy = 0; iy < n; iy++) {
-      const k = ix * n + iy;
+      const k = (hm.flip_x ? n - 1 - ix : ix) * n + iy;
       const x = pad + ix * cell, y = pad + (n - 1 - iy) * cell;
-      if (k >= done) {
+      if (typeof hm.z[k] !== 'number' || !isFinite(hm.z[k])) {
         ctx.strokeStyle = 'rgba(139,152,165,0.18)';
         ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
         continue;
@@ -3848,40 +4937,34 @@ async function wizHmPaint (canvasId, infoId, liveId) {
 // The controller streams the file from the card ($F=...) and reports progress in
 // /api/poll (S.job). These handlers only forward the operator's intent; what is
 // shown is always what the controller says, never a local guess.
-function jobCardHTML (path) {
+function jobCardHTML (path, showFile = true) {
   JT.want = path;
   const j = S.job || {};
   const st = j.state || 'idle';
   const busy = st === 'running' || st === 'paused';
   return `<div class="card" id="jobcard"><h3>Job</h3>
-    <div class="small">File <code>${path}</code></div>
-    <div class="small" style="margin-top:6px">State <b id="jobstate">${st}</b> · line <b id="jobline">${j.line || 0}</b><span id="jobtotal">${j.total ? ' of ' + j.total : ''}</span> · <span id="jobpercent">${j.percent || 0}</span>%</div>
-    <div class="prog"><i id="jobbar"></i></div>
+    ` + (showFile === false ? '' : `<div class="small">File <code id="jobfilepath">${path}</code><span class="muted" id="jobcomp"></span></div>`) + `
+    
     <div class="row" style="margin-top:10px">
       <button class="p" id="jobstart" onclick="jobStartClick('${path}')" ${busy || !WIZ.probed ? 'disabled' : ''}${busy || !WIZ.probed ? ' title="Probe Z0 for the tool in the collet first"' : ''}>${ico('play')}Start</button>
       <button id="jobpause" onclick="jobPauseClick()" ${st === 'running' ? '' : 'disabled'}>Pause</button>
       <button id="jobresume" onclick="jobResumeClick()" ${st === 'paused' ? '' : 'disabled'}>Resume</button>
       <button id="jobstop" onclick="jobStopClick()" ${busy ? '' : 'disabled'}>Stop</button></div>
     <div class="row" style="margin-top:8px;align-items:center">
-      <span class="small muted">Feed&nbsp;rate</span>
-      <button onclick="rt('92')" title="10% slower (applies to the running job)">−</button>
+      <span class="small">Feed&nbsp;rate</span>
+      <button onclick="rt('92')" title="10% slower - live during the running job">−</button>
       <b id="frval" style="min-width:46px;text-align:center">${(S.fr || 100)}%</b>
-      <button onclick="rt('91')" title="10% faster (applies to the running job)">+</button>
+      <button onclick="rt('91')" title="10% faster - live during the running job">+</button>
       <button onclick="rt('90')" title="back to 100%">100%</button>
-      <span class="small muted">rapids <b id="rrval">${(S.rr || 100)}%</b></span>
-      <span class="small muted">map <b id="zcval">${(S.zcn ? (S.zc >= 0 ? '+' : '') + S.zc.toFixed(3) : 'off')}</b> mm</span>
+      <span class="small">rapids <b id="rrval">${(S.rr || 100)}%</b></span>
+      <span class="small">map <b id="zcval">${(S.zcn ? (S.zc >= 0 ? '+' : '') + S.zc.toFixed(3) : 'off')}</b> mm</span>
+      <span class="small muted">- live during the job</span>
     </div>
     <div class="small muted" style="margin-top:4px">The F values in the file are the base; this
       re-scales them live. Rapids have their own override.</div>
     <div class="small" id="jobverdict" style="margin-top:8px"></div>
     <div class="small muted" id="jobmsg"></div>
-    <div style="margin-top:10px">
-      <canvas id="jobtrace" width="560" height="320"
-        style="width:100%;max-width:560px;height:auto;display:block;background:var(--panel2);border:1px solid var(--line);border-radius:10px"></canvas>
-      <div class="small muted" style="margin-top:5px">
-        <span style="color:#5b6780">—</span> toolpath &nbsp;·&nbsp;
-        <span style="color:#43d17f">—</span> cut &nbsp;·&nbsp; <span style="color:#e8eefc">●</span> head
-        <span id="jobtraceinfo"></span></div></div></div>`;
+    <div class="small muted" id="jobtraceinfo" style="margin-top:8px"></div></div>`;
 }
 
 // ---- job toolpath preview ---------------------------------------------------
@@ -3928,9 +5011,12 @@ async function jobTraceLoad (path) {
 
 function jobTracePaint () {
   const c = $('#jobtrace');
-  if (!c) return;
-  if (JT.want && JT.path !== JT.want) { jobTraceLoad(JT.want); return; }
   const info = $('#jobtraceinfo');
+  if (JT.want && JT.path !== JT.want) { jobTraceLoad(JT.want); return; }
+  const jline = (S.job && S.job.line) || 0;
+  if (info) info.textContent = (JT.segs && JT.segs.length)
+    ? ` · ${JT.segs.length} moves` : '';
+  if (!c) return;
 
   if (!JT.segs || !JT.segs.length) {
     const ctx0 = c.getContext('2d');
@@ -3946,7 +5032,7 @@ function jobTracePaint () {
   const ox = pad + ((w - 2 * pad) - sx * k) / 2 - JT.minx * k;
   const oy = pad + ((h - 2 * pad) - sy * k) / 2 - JT.miny * k;
   const px = v => v * k + ox;
-  const py = v => v * k + oy;                  // work Y grows DOWN the screen (see above)
+  const py = v => (JT.maxy - v) * k + oy;         // work Y grows UP the screen (see above)
 
   // A drill file has no feed moves: its "path" is a starburst of rapids between holes, which
   // is noise. Those files are drawn as the holes themselves.
@@ -4002,7 +5088,6 @@ function jobTracePaint () {
     ctx.strokeStyle = '#0b0f14'; ctx.lineWidth = 1.5; ctx.stroke();
   }
 
-  if (info) info.textContent = ` · ${JT.segs.length} moves · line ${line}`;
 }
 
 let JOB_PREV_STATE = 'idle';
@@ -4037,14 +5122,27 @@ function jobUpdate () {
   const stale = !!(jobFile && cardFile && jobFile !== cardFile);
   const stShown = stale ? 'idle' : st;
   set('#jobstate', stShown);
+  // What actually runs: the controller's compensated copy once a job reports one, the
+  // copy Start WILL build while a map is ready. The source path alone reads as if the
+  // cut ignored the heightmap (operator screenshot, 2026-12-30).
+  const jc = $('#jobcomp');
+  if (jc) {
+    const comp = (S.job && S.job.comp) || '';
+    if (comp) jc.textContent = ' → ' + comp;
+    else if (HM && HM.state === 'ready' && JT.want)
+      jc.textContent = ' → ' + JT.want.replace(/([^/]+)$/, 'comp/$1') + ' (Start runs the compensated copy)';
+    else jc.textContent = '';
+  }
   set('#jobline', j.line || 0);
   set('#frval', (S.fr || 100) + '%');
   set('#zcval', S.zcn ? ((S.zc >= 0 ? '+' : '') + (+S.zc).toFixed(3)) : 'off');
   set('#rrval', (S.rr || 100) + '%');
   set('#jobtotal', (!stale && j.total) ? ' of ' + j.total : '');
   set('#jobpercent', stale ? 0 : (j.percent || 0));
-  const bar = $('#jobbar');
+  const bar = $('#jobbarwork');
   if (bar) bar.style.width = Math.max(0, Math.min(100, j.percent || 0)) + '%';
+  const wb = $('#workbody');
+  if (wb) wb.textContent = workBusyLabel();   // the dialog carries the line count now
   // How the last job ended, from the controller: the line it stopped on and the
   // parser's status code, not a generic "failed".
   const v = $('#jobverdict');
@@ -4067,7 +5165,15 @@ function jobUpdate () {
     pp.style.color = S.probe ? 'var(--err)' : '';
   }
   const dis = (sel, d) => { const el = $(sel); if (el) el.disabled = !!d; };
-  dis('#jobstart', busy || !WIZ.probed);
+  const rk = wizKey();
+  const doneKey = rk === 'run_top' ? 'run_top' : rk === 'run_bottom' ? 'run_bottom'
+                : rk === 'drills' ? 'run_drills' : rk === 'profile' ? 'run_profile' : null;
+  const ranThisSide = !!(doneKey && WIZ.done[doneKey]);
+  dis('#jobstart', busy || !WIZ.probed || ranThisSide);
+  const js = $('#jobstart');
+  if (js) js.title = ranThisSide
+    ? 'This side already ran - continue to the next page'
+    : (!WIZ.probed ? 'Probe Z0 for the tool in the collet first' : '');
   dis('#jobpause', st !== 'running');
   dis('#jobresume', st !== 'paused');
   dis('#jobstop', !busy);
@@ -4079,9 +5185,12 @@ async function jobStartClick (path) {
     if (msg) msg.textContent = 'Probe Z0 for the tool in the collet first.';
     return;
   }
-  if (msg) msg.textContent = 'Starting ' + path + '...';
+  if (msg) msg.textContent = 'Starting ' + path + ' (with a map the controller first builds the compensated copy)...';
   const r = await api('/api/job?path=' + encodeURIComponent(path), { method: 'POST' });
-  if (msg) msg.textContent = (r && r.ok) ? 'Job started - the controller is streaming it.' : ('Refused: ' + ((r && r.msg) || 'no answer'));
+  const comp = r && r.job && r.job.comp;
+  if (msg) msg.textContent = (r && r.ok)
+    ? ('Job started - the controller is streaming ' + (comp ? 'the compensated copy ' + comp : 'it') + '.')
+    : ('Refused: ' + ((r && r.msg) || 'no answer'));
   if (r && r.job) { S.job = r.job; jobUpdate(); }
 }
 
@@ -4114,7 +5223,19 @@ function wizRunStep (side) {
     // The map itself belongs to the Heightmap step; here it was a second copy of the same
     // picture, empty whenever the map had not been measured. What matters at run time is
     // only whether compensation is active, and that is one line.
-    `<div class="small muted" id="runhmnote" style="margin-top:6px">surface compensation: ...</div>`;
+    `<div class="small muted" id="runhmnote" style="margin-top:6px">surface compensation: ...</div>` +
+    `<div id="wiz-slot-board" style="margin-top:10px"></div>`;
+  // The same board view as every other step: the overlay's interpolated head and
+  // fading trail trace the running job over the copper.
+  mountCard('boardview', 'wiz-slot-board');
+  NV.hmOn = false; NV.hmBtn = true; nvHmBtn();  // map off by default, but switchable here
+  nvLegend(false);                                 // the run page does not need the key
+  const wrun = document.querySelector('#wiz-slot-board #boardwrap');
+  if (wrun) { wrun.style.height = Math.max(420, window.innerHeight - 170) + 'px';
+              wrun.style.maxWidth = 'none'; }      // cover the screen: the cut is the show
+  NV.runFiles = [n => /^(top|bottom)\.(nc|gcode|tap)$/i.test(n),
+                 n => /^(profile|outline)\.(nc|gcode|tap)$/i.test(n)];
+  wizXYPreview(NV.runFiles);
   jobUpdate();
   hmRunNote();
 }
@@ -4125,9 +5246,17 @@ async function hmRunNote () {
   if (!el) return;
   let hm = null;
   try { hm = await api('/api/heightmap'); } catch (e) {}
-  if (hm && hm.state === 'ready')
-    el.textContent = `surface compensation: active (${hm.nx || 5}x${hm.ny || 5} points, spread ${(hm.spread || 0).toFixed(2)} mm)`;
-  else
+  if (hm && hm.state === 'ready') {
+    // Real values from the API: the grid size is n, the spread is the range of the
+    // finite z[] values (max - min). The old code read fields the API never sends
+    // (hm.nx/hm.ny/hm.spread) and so always showed "5x5, spread 0.00".
+    const zs = (Array.isArray(hm.z) ? hm.z : []).filter(Number.isFinite);
+    const spread = zs.length ? Math.max(...zs) - Math.min(...zs) : 0;
+    // The controller runs a COMPENSATED COPY (/<project>/comp/<file>, built at Start from the
+    // file and this map); the mirror switch is part of what the copy was built with.
+    el.textContent = `surface compensation: active (${hm.n}x${hm.n} points, spread ${spread.toFixed(2)} mm` +
+      `${hm.flip_x ? ', MIRRORED in X' : ''}) - Start builds a compensated copy in comp/ and runs that`;
+  } else
     el.textContent = 'surface compensation: off - no map, the job runs at the flat Z0.';
 }
 
@@ -4153,29 +5282,34 @@ function wizChangeBitStep (bit) {
     top ? 'Change bit - top side' : 'Change bit - bottom side', !!done,
     `Fit the ${top ? 'isolation' : 'bottom-side'} bit and clip the probe lead to it, then press Continue. ` +
     `Z goes to <b>home</b> first - 5 mm only clears the work, it does not give room to reach the collet. ` +
-    `File: <code>${file}</code>.`,
+    `File: <code>${file}</code>.` +
+    `<div style="margin-top:8px"><b id="bittool">reading the file header...</b></div>` +
+    `<div class="small muted" id="bitdia" style="margin-top:4px"></div>` +
+    `<div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the ` +
+    `CAM assumed, not proof of what is in the collet - nothing here can check that.</div>`,
+    // No lift button: the lift is automatic on entry, with the busy dialog up -
+    // a second way to do the same move only invited the wrong order.
     alarm
       ? `<button class="p" onclick="unlockAlarm()">Unlock ($X)</button>`
-      : `<button data-need-idle onclick="wizBitLift('${key}', true)"${movable ? '' : ' disabled'}
-           title="Raise Z to home so there is room to reach the collet">${ico('zup')}Lift Z home</button>
-         <span class="small muted" id="bitliftmsg">${bitAtTop() ? 'Z is already at the top' : ''}</span>`) +
+      : '') +
     (hint ? `<div class="card" style="border-color:var(--warn)"><div class="small" style="color:#f0d47a">${hint}</div></div>` : '') +
-    `<div class="card"><h3>Which bit</h3>
-      <div class="small"><b id="bittool">reading the file header...</b></div>
-      <div class="small muted" id="bitdia" style="margin-top:4px"></div>
-      <div class="small muted" style="margin-top:6px">The controller never measures a bit, so this is what the
-       CAM assumed, not proof of what is in the collet - nothing here can check that.</div></div>
-    <div class="small muted" id="bitmsg" style="margin-top:8px"></div>` +
+    `<div class="small muted" id="bitmsg" style="margin-top:8px"></div>` +
     parkReadoutHTML();
 
-  if (movable && !WIZ.lifted[key]) wizBitLift(key);
-
-  Promise.all([fileToolHeader(file), fileToolDiameter(file)]).then(([tool, d]) => {
+  const loadBit = () => Promise.all([fileToolHeader(file), fileToolDiameter(file)]).then(([tool, d]) => {
     const t = $('#bittool'), el = $('#bitdia');
     if (t) t.textContent = tool || 'no (TOOL:) line in the file header - regenerate with the helper';
     if (el) el.textContent = d ? '\u00d8' + d + ' mm effective width (from the file header)'
                                : (tool ? '' : 'no TOOL DIAMETER in the file header either');
   });
+  if (movable && !WIZ.lifted[key]) {
+    // Z first, with the busy dialog up: the header read is the slow part, and
+    // silence made the lift look like nothing was happening.
+    busyOverlay(true, 'Change bit: Z goes to home first, then the file header is read …');
+    wizBitLift(key).then(loadBit).catch(() => {}).finally(() => busyOverlay(false));
+  } else {
+    loadBit();
+  }
 }
 
 // Lift once per visit; the flag stops a re-render from lifting again on every poll.
@@ -4216,7 +5350,7 @@ async function wizBitLift (key, manual) {
 // there is no tool table (N_TOOLS = 0), so the G-code is the only source of truth.
 async function pageToolNo () {
   const key = wizKey();
-  const file = key === 'drills' ? 'drills.nc'
+  const file = key === 'drills' ? (WIZ.drillsFile || 'drills.nc')
              : key === 'profile' ? 'profile.nc'
              : key === 'run_bottom' ? 'bottom.nc' : 'top.nc';
   if (!WIZ.project) return null;
@@ -4238,7 +5372,17 @@ async function fileToolChanges (path) {
 // Everything that must be true before a phase page may start: room to reach the collet, and a
 // feed override that is not a leftover from the last job. The lift is upward only, and it clears
 // the "probed" latch because the bit is about to change.
+// Prepared once per PHASE ENTRY, not per render: the probe handler re-renders this page
+// (wizRender) right after a successful Probe Z0, and an unguarded prepare there lifted
+// the head back to Z home and cleared the WIZ.probed latch - so every probe undid itself:
+// the head climbed away from the copper and Start blinked off again (seen on the machine
+// 2026-12-21, drills page). The lift and the latch clear belong to entering the phase
+// (a new bit changes the zero), never to re-rendering the same phase.
+let wizPreparedStep = -1;
+
 async function phasePrepare () {
+  if (wizPreparedStep === WIZ.step) return;
+  wizPreparedStep = WIZ.step;
   try { await rt('90'); } catch (e) {}
   const d = await livePoll().catch(() => null);
   if (!d || d.state !== 'Idle' || ((d.homed || 0) & 7) !== 7) return;
@@ -4299,10 +5443,11 @@ function wizSignal () {
 function wizHome () { cmdLine('$H'); wizRender(); }
 
 async function wizZero (axis, lift) {
-  const msg = $('#wizzeromsg');
-  if (msg) msg.textContent = 'Setting zero...';
+  // No inline progress line here: it appeared and vanished under the feed row and
+  // made the page jump. A refusal is an error the operator can act on, so it is a
+  // dialog, not a line of muted text.
   if (!(await zero(axis))) {
-    if (msg) msg.textContent = 'Zero was refused (machine busy) - press again.';
+    await dialogAlert('Zero was refused (machine busy) - press again.', 'Zero');
     return false;
   }
   WIZ.done[axis === 'xy' ? 'xy' : 'z'] = true;
@@ -4319,7 +5464,6 @@ async function wizZero (axis, lift) {
     WIZ.wosZ = p && typeof p.mz === 'number' ? p.mz : S.mz;
     await ensureClear('zero retract');
   }
-  if (msg) msg.textContent = axis === 'xy' ? 'X0 Y0 set at this corner.' : 'Z0 set at the surface.';
   wizRender();
   return true;
 }
@@ -4330,6 +5474,7 @@ function wizRender () {
   const pages = wizPages();
   if (WIZ.step > pages.length) WIZ.step = pages.length;
   const page = wizPage();
+  if (page.key !== 'heightmap') WIZ.hmVisit = null;
 
   const locked = wizLocked();
   const st = $('#wizsteps');
@@ -4352,7 +5497,6 @@ function wizRender () {
     case 'changebit': wizChangeBitStep(page.bit); break;
     case 'wcs':       wizXYStep(); break;
     case 'probez':    wizProbeStep(); break;
-    case 'flatten':   wizFlattenStep(); break;
     case 'heightmap': wizHeightmapStep(); break;
     case 'run_top':
     case 'run_bottom': wizRunStep(page.run); break;
@@ -4377,7 +5521,8 @@ function wizRender () {
   if (act) act.style.display = page.key === 'wcs' ? '' : 'none';
 
   if (next) {
-    next.textContent = page.key === 'heightmap' && !WIZ.skipped.heightmap ? 'Probe →' : 'Continue →';
+    next.textContent = page.key === 'heightmap' && !WIZ.skipped.heightmap && !WIZ.hmFresh
+      ? 'Probe →' : 'Continue →';
     next.disabled = wizNextBlocked();
   }
 
@@ -4422,8 +5567,10 @@ async function axesLoad () {
 
 function axesPaint () {
   ['x','y','z','a'].forEach((ax, i) => {
-    const el = document.getElementById('dro-' + ax);
-    if (el) el.style.display = axisOn(i) ? '' : 'none';
+    ['dro-' + ax, 'dro-m' + ax].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = axisOn(i) ? '' : 'none';
+    });
   });
 }
 
@@ -4699,6 +5846,7 @@ const NOT_BUILT = {
 
 function showPage(name, from) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('on'));
+  if (name === 'heightmap') { hmPageMount(); }
   let el = $('#p-' + name);
   if (!el) {
     el = $('#p-main');
@@ -4728,7 +5876,24 @@ function showPage(name, from) {
     if (t && !t.dataset.wired) { t.dataset.wired = '1'; t.onclick = filesDeleteSelected; }
   }
   if (name === 'console') { mountCard('consolecmds', 'consolectx'); consoleCmdsRender(); }
-  if (name === 'heightmap') { hmLoad(); }
+  if (name === 'heightmap') {
+    hmLoad(); hmProjInit(); hmRunPanelUpdate();
+    // The wizard's step entry walks the head to the design centre before it lets the
+    // operator probe; arriving here does the same, same function.
+    wizGoToProbeCentre();
+    // The wizard's probe step shows the board beside the jog: "where is the tip over the
+    // copper" is the question this page answers too. Same mount, same fit.
+    mountCard('boardview', 'hm-slot-board');
+    const hwr = document.querySelector('#hm-slot-board #boardwrap');
+    if (hwr) { hwr.style.height = Math.max(420, window.innerHeight - 260) + 'px';
+               hwr.style.maxWidth = 'none';
+               hwr.dataset.fitAspect = '0.95'; }
+    // The jog pad is injected here, not baked into the static markup: this section is
+    // plain HTML, and a ${...} template literal in it renders as literal text.
+    const hj = $('#hmjog');
+    if (hj && !hj.firstChild) hj.innerHTML = jogTemplateHTML('hmjog', 'xyz');
+    bindJogTemplate('hmjog');
+  }
   if (name === 'wizard-pcb') wizOpen();
   if (name === 'firmware') { fwInfo(); aboutInfo(); }
   if (name === 'settings-machine') { mountMachineCards(); machineLoad(); tcLoad(); }
@@ -4827,6 +5992,9 @@ function render() {
   $('#y').textContent = (S.y ?? 0).toFixed(3);
   $('#z').textContent = (S.z ?? 0).toFixed(3);
   $('#a').textContent = (S.a ?? 0).toFixed(3);
+  $('#xm').textContent = (S.mx ?? 0).toFixed(3);
+  $('#ym').textContent = (S.my ?? 0).toFixed(3);
+  $('#zm').textContent = (S.mz ?? 0).toFixed(3);
   const pins = [];
   if (S.probe) pins.push('Probe');
   if (S.door) pins.push('Door');
@@ -4918,12 +6086,32 @@ function render() {
   });
 }
 
+// /test polls at 200 ms and the head reads smooth there; at 700 ms the overlay's
+// interpolation only has coarse samples to smooth between and steps. Same rate
+// here, with the same never-stack guard /test's pollNow has.
+let POLLING = false;
 async function poll() {
+  if (POLLING) return;
+  POLLING = true;
   try {
     const onConsole = (parseRoute().name === 'console');
     const r = await api('/api/poll' + (onConsole ? '?console=1' : ''));
     if (r) {
       S = r; adoptClearance(r); render();
+      // a board canvas that never got its layers (a re-render raced the async
+      // preview) repaints on the next poll instead of staying blank
+      const bc = document.getElementById('boardcanvas');
+      if (bc && bc.__paintNew && !bc.__layers && !bc.__previewing && WIZ.project &&
+          parseRoute().name === 'wizard-pcb') {
+        const pk = wizKey();
+        if (pk === 'project' || pk === 'wcs' || pk === 'heightmap' || pk === 'probez' ||
+            pk === 'run_top' || pk === 'run_bottom') {
+          bc.__previewing = true;
+          Promise.resolve(pk === 'project' ? wizPreviewLayers()
+            : wizXYPreview(pk === 'run_top' || pk === 'run_bottom' ? NV.runFiles : undefined))
+            .finally(() => { bc.__previewing = false; });
+        }
+      }
       if (r.out) {
         TERM += r.out;
         if (TERM.length > 20000) TERM = TERM.slice(-16000);
@@ -4932,8 +6120,9 @@ async function poll() {
       }
     }
   } catch (e) {}
+  finally { POLLING = false; }
 }
-setInterval(poll, 700); poll();
+setInterval(poll, 200); poll();
 
 // --- busy/disabled state with spinner -------------------------------------
 function setBusy (el, on, label) {
@@ -5230,6 +6419,7 @@ async function filesPreview () {
   const slot = $('#files-slot-board');
   if (!slot) return;
   mountCard('boardview', 'files-slot-board');
+  NV.hmBtn = false; nvHmBtn(); nvLegend(true);   // Files: no map toggle, legend stays
   const canvas = document.getElementById('boardcanvas');
   if (canvas) canvas.__paintNew = true;   // this mount always shows the new board view
   const info = document.getElementById('boardviewinfo');
@@ -5256,7 +6446,7 @@ async function filesPreview () {
     });
   }
 
-  if (!FILES_CHECKED.length) { repaintCanvas(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file above to draw it'; return; }
+  if (!FILES_CHECKED.length) { NV.boardRect = null; repaintCanvas(canvas, [], {wcs:{x:0,y:0}}); if (info) info.textContent = 'tick a file above to draw it'; return; }
   if (info) info.textContent = 'loading...';
 
   const layers = [];
@@ -5271,11 +6461,12 @@ async function filesPreview () {
     } catch (e) {}
   }
   if (token !== PREVIEW_TOKEN) return;
-  const board = await boardRectFor(FILES_CURRENT || '');
-  const zeroed = Math.abs(S.mx - S.x) > 0.05 || Math.abs(S.my - S.y) > 0.05;
+  // Same view as /test and the wizard: solid colours (no ghost shadow), no bed
+  // frame, the dashed traced box and the live head come from the overlay.
+  NV.boardRect = nvBoxOfLayers(layers);
   canvas.__paintNew = true;              // this mount shows the new board view
-  repaintCanvas(canvas, layers, { wcs:{x:0,y:0}, board, bed: bedRect(), ghost: !zeroed,
-                                head:{x:S.mx,y:S.my}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y} });
+  repaintCanvas(canvas, layers, { wcs:{x:0,y:0}, pos:{mx:S.mx,my:S.my,x:S.x,y:S.y},
+                                   machine:{x:S.mx,y:S.my}, board: null, noBoardRect: true });
   if (info) info.textContent = layers.length
     ? layers.map(l => l.name).join(' + ') + ' · blue = copper, red = drills, yellow = profile'
     : 'nothing to draw (empty or unreadable)';
@@ -5313,18 +6504,18 @@ async function uploadPcb() {
   pcbFolders();
 }
 
-function hmView(v) {
-  $('#hm3dwrap').style.display = v === '3d' ? '' : 'none';
-  $('#hm2dwrap').style.display = v === '2d' ? '' : 'none';
-  $('#tab3d').classList.toggle('on', v === '3d');
-  $('#tab2d').classList.toggle('on', v === '2d');
-}
 
 function color(t) {
   t = Math.max(0, Math.min(1, t));
   const s = [[40,90,220],[40,190,230],[70,200,110],[240,210,60],[240,90,60]];
   const u = t * (s.length - 1), i = Math.floor(u), f = u - i, a = s[i], b = s[Math.min(i + 1, s.length - 1)];
   return `rgb(${a[0]+(b[0]-a[0])*f|0},${a[1]+(b[1]-a[1])*f|0},${a[2]+(b[2]-a[2])*f|0})`;
+}
+
+// Darker copy of an rgb() colour, for the side walls of a 3D grid column.
+function shade (rgb, f) {
+  const m = String(rgb).match(/\d+/g);
+  return m ? 'rgb(' + m.map(v => Math.round(+v * f)).join(',') + ')' : rgb;
 }
 
 // The plugin stores the grid as [ix][iy] and the probe walks it ix (X) slowest, iy (Y)
@@ -5342,90 +6533,99 @@ function hmAt (hm, ix, iy) {
 }
 
 function hmRender() {
-  const st = $('#hmstate'), grid = $('#hmmatrix'), c = $('#hm3d');
+  const st = $('#hmstate');
+  if (HM && HM.n && HM.z) {
+    const zs = HM.z.filter(v => typeof v === 'number' && isFinite(v));
+    const mn = zs.length ? Math.min.apply(null, zs) : 0;
+    const mx = zs.length ? Math.max.apply(null, zs) : 0;
+    if (st) st.textContent = `${HM.state} · ${zs.length}/${HM.n * HM.n} points`
+      + (zs.length > 1 ? ` · delta ${(mx - mn).toFixed(3)} mm` : '');
+  } else if (st) st.textContent = (HM && HM.state) || 'no map';
+  hmDraw3D();
+}
+
+// The 3D map: one extruded column per probed point, standing on the grid floor,
+// confined to the grid. The view is the operator's: drag to rotate, shift-drag to
+// pan, wheel to zoom, double-click to reset; the canvas fills its card and
+// follows the window. Height stays exaggerated (a PCB deviates in tenths).
+let HM3D = { yaw: -0.65, pitch: 0.55, zoom: 1, panX: 0, panY: 0 };
+const HM3D_HOME = { yaw: -0.65, pitch: 0.55, zoom: 1, panX: 0, panY: 0 };
+
+function hmDraw3D () {
+  const c = $('#hm3d');
   const ctx = c && c.getContext('2d');
-  if (!HM || !HM.n || !HM.z) {
-    if (st) st.textContent = (HM && HM.state) || 'no map';
-    if (grid) { grid.innerHTML = ''; grid.removeAttribute('data-n'); }
-    if (ctx) ctx.clearRect(0, 0, c.width, c.height);
-    return;
-  }
-  const n = HM.n, total = n * n;
-  const zs = HM.z.filter(v => typeof v === 'number' && isFinite(v));
-  const known = zs.length;
-  const mn = known ? Math.min.apply(null, zs) : 0;
-  const mx = known ? Math.max.apply(null, zs) : 0;
-  const span = (mx - mn) || 1;
-
-  if (st) st.textContent = `${HM.state} · ${known}/${total} points`
-    + (known > 1 ? ` · delta ${(mx - mn).toFixed(3)} mm` : '');
-
-  // The grid is rebuilt only when its size changes. While the probe walks, cells are
-  // updated in place: clearing the container on every poll is what made the matrix blink
-  // and reflow under the operator's eyes.
-  if (grid) {
-    if (grid.dataset.n !== String(n)) {
-      grid.dataset.n = String(n);
-      grid.style.gridTemplateColumns = `repeat(${n},1fr)`;
-      grid.innerHTML = '';
-      for (let r = 0; r < n; r++)
-        for (let col = 0; col < n; col++) {
-          grid.appendChild(document.createElement('div'));
-        }
-    }
-    for (let r = 0; r < n; r++) {              // r = 0 is the far side (iy = n-1)
-      const iy = n - 1 - r;
-      for (let ix = 0; ix < n; ix++) {
-        const cell = grid.children[r * n + ix];
-        if (!cell) continue;
-        const v = hmAt(HM, ix, iy);
-        const key = v === null ? 'x' : v.toFixed(3);
-        if (cell.dataset.v === key) continue;   // unchanged: leave the DOM alone
-        cell.dataset.v = key;
-        if (v === null) {
-          cell.style.background = 'rgba(139,152,165,0.12)';   // not measured yet
-          cell.style.color = 'var(--dim)';
-          cell.textContent = '·';
-        } else {
-          cell.style.background = color((v - mn) / span);
-          cell.style.color = '#e8eef5';
-          cell.textContent = (v >= 0 ? '+' : '') + v.toFixed(2);
-        }
-      }
-    }
-  }
-
   if (!ctx) return;
+  const w = c.clientWidth || 600, h = c.clientHeight || 320;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   ctx.clearRect(0, 0, c.width, c.height);
-
-  // Oblique view of the bed, seen from the operator's side: +X to the right, +Y away
-  // (up and slightly right), the far row at the top - the same orientation as the
-  // matrix above. The cell size follows the canvas and the grid, so a 5x5 map and a 9x9
-  // map both fill the card; the height scale is deliberately exaggerated (a PCB deviates
-  // by tenths of a millimetre) and the caption says so.
-  const stepX = 0.78, stepY = 0.40, stepYx = 0.33;
-  const size = Math.min(90, (c.width * 0.86) / (Math.max(1, n - 1) * (stepX + stepYx)));
-  const sz = 300, mid = (n - 1) / 2, ox = c.width / 2, oy = c.height * 0.50;
+  if (!HM || !HM.n || !HM.z) return;
+  const n = HM.n;
+  const zs = HM.z.filter(v => typeof v === 'number' && isFinite(v));
+  const mn = zs.length ? Math.min.apply(null, zs) : 0;
+  const mx = zs.length ? Math.max.apply(null, zs) : 0;
+  const span = (mx - mn) || 1;
+  const V = HM3D;
+  const mid = (n - 1) / 2;
+  const scale = Math.min((c.width * 0.86) / (n * 1.6), (c.height * 0.8) / (n * 0.9)) * V.zoom;
+  // Height in the same grid units as x/y, scaled so a millimetre of deviation draws
+  // ~300 px at any canvas size (the projection multiplies by `scale` again - doing
+  // that here with scale*3.2 squared it and threw the columns off the canvas).
+  const hz = 300 / scale;
+  const cosY = Math.cos(V.yaw), sinY = Math.sin(V.yaw);
+  const cosP = Math.cos(V.pitch), sinP = Math.sin(V.pitch);
+  // Orthographic projection: yaw about the vertical axis, then pitch. The third
+  // component is view depth, farther first, for the painter's algorithm - so the
+  // sort stays correct at any angle, unlike the old fixed row order.
   const proj = (ix, iy, v) => {
-    const u = ix - mid, w = iy - mid;
-    return [ox + u * size * stepX + w * size * stepYx,
-            oy - w * size * stepY - v * sz];
+    const u = ix - mid, wv = iy - mid, hv = v * hz;
+    const x1 = u * cosY - wv * sinY;
+    const y1 = u * sinY + wv * cosY;
+    return [c.width / 2 + x1 * scale + V.panX,
+            c.height / 2 - (hv * cosP + y1 * sinP) * scale + V.panY,
+            y1 * cosP - hv * sinP];
   };
 
-  // Only quads whose four corners are probed: a partial surface must not be closed
-  // up into triangles that the machine has not measured. Far rows first, so a spike
-  // never gets painted over by the row in front of it (painter's algorithm).
-  for (let iy = n - 2; iy >= 0; iy--) for (let ix = 0; ix < n - 1; ix++) {
-    const v0 = hmAt(HM, ix, iy), v1 = hmAt(HM, ix + 1, iy),
-          v2 = hmAt(HM, ix + 1, iy + 1), v3 = hmAt(HM, ix, iy + 1);
-    if (v0 === null || v1 === null || v2 === null || v3 === null) continue;
-    const pts = [proj(ix, iy, v0), proj(ix + 1, iy, v1), proj(ix + 1, iy + 1, v2), proj(ix, iy + 1, v3)];
-    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let k = 1; k < 4; k++) ctx.lineTo(pts[k][0], pts[k][1]);
-    ctx.closePath();
-    ctx.fillStyle = color(((v0 + v1 + v2 + v3) / 4 - mn) / span);
-    ctx.globalAlpha = 0.88; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.strokeStyle = '#0b1016'; ctx.lineWidth = 1; ctx.stroke();
+  const base = mn;
+  ctx.strokeStyle = 'rgba(139,152,165,0.35)'; ctx.lineWidth = 0.6;
+  for (let g = 0; g <= n; g++) {
+    let a = proj(g - 0.5, -0.5, base), b = proj(g - 0.5, n - 0.5, base);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    a = proj(-0.5, g - 0.5, base); b = proj(n - 0.5, g - 0.5, base);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+
+  const cols = [];
+  for (let iy = 0; iy < n; iy++) for (let ix = 0; ix < n; ix++) {
+    const m = q => HM.flip_x ? n - 1 - q : q;
+    const v = hmAt(HM, m(ix), iy);
+    if (v === null) continue;
+    cols.push({ ix, iy, v, d: proj(ix, iy, (v + base) / 2)[2] });
+  }
+  cols.sort((a, b) => a.d - b.d);
+
+  for (const col of cols) {
+    const ix = col.ix, iy = col.iy, v = col.v;
+    const cc = color((v - mn) / span);
+    const t = [proj(ix - 0.5, iy - 0.5, v), proj(ix + 0.5, iy - 0.5, v),
+               proj(ix + 0.5, iy + 0.5, v), proj(ix - 0.5, iy + 0.5, v)];
+    if (v > base + 1e-6) {
+      // Four walls down to the floor, shaded per orientation; the painter's sort
+      // hides the far walls behind nearer columns at any angle.
+      const b = [proj(ix - 0.5, iy - 0.5, base), proj(ix + 0.5, iy - 0.5, base),
+                 proj(ix + 0.5, iy + 0.5, base), proj(ix - 0.5, iy + 0.5, base)];
+      const sh = [0.8, 0.6, 0.7, 0.5];
+      for (let k = 0; k < 4; k++) {
+        const k2 = (k + 1) % 4;
+        ctx.fillStyle = shade(cc, sh[k]);
+        ctx.beginPath(); ctx.moveTo(t[k][0], t[k][1]); ctx.lineTo(t[k2][0], t[k2][1]);
+        ctx.lineTo(b[k2][0], b[k2][1]); ctx.lineTo(b[k][0], b[k][1]); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.fillStyle = cc; ctx.globalAlpha = 0.92;
+    ctx.beginPath(); ctx.moveTo(t[0][0], t[0][1]);
+    ctx.lineTo(t[1][0], t[1][1]); ctx.lineTo(t[2][0], t[2][1]); ctx.lineTo(t[3][0], t[3][1]);
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#0b1016'; ctx.lineWidth = 0.8; ctx.stroke();
   }
 
   // Axis hints, so "which way is away from me" is answered on the picture itself.
@@ -5441,6 +6641,37 @@ function hmRender() {
   ctx.fillText('+Y (away)', oY[0] + 4, oY[1] - 2);
   ctx.fillStyle = 'rgba(139,152,165,.9)';
   ctx.fillText('X0 Y0', o0[0] - 12, o0[1] + 12);
+}
+
+function hm3dBind () {
+  const c = $('#hm3d');
+  if (!c || c.dataset.hm3d) return;
+  c.dataset.hm3d = '1';
+  c.style.cursor = 'grab';
+  let drag = null;
+  c.addEventListener('mousedown', e => {
+    drag = { x: e.clientX, y: e.clientY, shift: e.shiftKey };
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.shift) { HM3D.panX += dx; HM3D.panY += dy; }
+    else {
+      HM3D.yaw += dx * 0.008;
+      HM3D.pitch = Math.min(1.5, Math.max(0.05, HM3D.pitch + dy * 0.008));
+    }
+    hmDraw3D();
+  });
+  window.addEventListener('mouseup', () => { drag = null; });
+  c.addEventListener('wheel', e => {
+    e.preventDefault();
+    HM3D.zoom = Math.min(6, Math.max(0.3, HM3D.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    hmDraw3D();
+  }, { passive: false });
+  c.addEventListener('dblclick', () => { Object.assign(HM3D, HM3D_HOME); hmDraw3D(); });
+  window.addEventListener('resize', hmDraw3D);
 }
 
 // ---- live matrix while probing -------------------------------------------
@@ -5727,7 +6958,21 @@ cmdHistoryLoad();
 $('#mvjog').innerHTML = jogTemplateHTML('mv', 'xyz');
 bindJogTemplate('mv');
 setTimeout(wcsLoad, 5000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* needs HTTPS */ });
+  // An open tab keeps running its loaded page forever; when a flash lands and the
+  // new worker installs, reload so the operator sees the firmware they are on.
+  navigator.serviceWorker.ready.then(reg => {
+    if (reg.update) reg.update();
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) location.reload();
+      });
+    });
+  }).catch(() => {});
+}
 </script>
 
 <!-- Dialogs live at body level: inside a .page they are children of a display:none element
@@ -5757,6 +7002,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
   <div class="sheet">
     <div class="hdr"><span class="spin big"></span><span id="worktitle">Working</span></div>
     <div class="small" id="workbody"></div>
+    <div class="prog"><i id="jobbarwork"></i></div>
     <div class="row">
       <button class="d" onclick="haltNow()" title="Stop now: soft reset (0x18)">■ HALT</button>
       <span class="spacer"></span>

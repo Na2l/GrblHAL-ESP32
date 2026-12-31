@@ -47,6 +47,7 @@
 
 #include "build_stamp.h"
 #include "heightmap.h"
+#include "hm_gcode.h"
 #include "job.h"
 #include "lg.h"
 #include "motion_defaults.h"
@@ -54,6 +55,7 @@
 #include "ota.h"
 #include "ui.h"
 #include "log.h"
+#include "memmon.h"
 #include "app_assets.h"   // generated: manifest, SW, icons, gzip + plain page
 
 #define UI_HTTP_PORT 80
@@ -256,6 +258,7 @@ static void ui_job_finished (void)
         return;
 
     ui_job_verdict_done = true;
+    heightmap_comp_set_precompensated(false);   // live compensation is back for anything after the job
 
     {
         // The stream has usually released its job info by the time a program completes,
@@ -269,10 +272,15 @@ static void ui_job_finished (void)
         {
             float lo, hi;
             char msg[128];
+            uint32_t skipped;
             heightmap_comp_range(&lo, &hi);
+            skipped = heightmap_skip_count();   // fail-open moves of this job (R7)
             if(heightmap_comp_count())
-                snprintf(msg, sizeof(msg), "JOB: compensation on %lu moves, %.4f..%.4f mm",
-                         (unsigned long)heightmap_comp_count(), (double)lo, (double)hi);
+                snprintf(msg, sizeof(msg), "JOB: compensation on %lu moves, %u skipped, %.4f..%.4f mm",
+                         (unsigned long)heightmap_comp_count(), (unsigned)skipped, (double)lo, (double)hi);
+            else if(skipped)
+                snprintf(msg, sizeof(msg), "JOB: no compensation applied - %u moves ran uncorrected (implausible offsets)",
+                         (unsigned)skipped);
             else
                 snprintf(msg, sizeof(msg), "JOB: no compensation applied (no map, or outside it)");
             report_message(msg, Message_Info);
@@ -307,6 +315,9 @@ static void ui_program_completed (program_flow_t program_flow, bool check_mode)
         ui_on_program_completed(program_flow, check_mode);
 }
 
+static volatile bool ui_comp_seen;            // the compensated copy has started streaming
+static volatile uint8_t ui_comp_wait;         // snapshots since the start, before it streamed
+
 static void ui_snapshot_task (void *arg)
 {
     axes_signals_t lim = {0};
@@ -315,6 +326,17 @@ static void ui_snapshot_task (void *arg)
     spindle_t *spindle;
 
     ui_status.state = (uint32_t)state_get();
+    // A stopped or reset job may end without the file-end callback: once the copy HAS streamed
+    // and nothing streams any more, the precompensated flag must not survive into a terminal or
+    // jog move. (Before the stream opens, ui_comp_seen is false, so the start is not undone.)
+    if(heightmap_comp_precompensated()) {
+        if(stream_is_file())
+            ui_comp_seen = true;
+        else if(ui_comp_seen || ++ui_comp_wait > 50) {     // 50 x 100 ms: $F never opened
+            heightmap_comp_set_precompensated(false);
+            ui_comp_seen = false;
+        }
+    }
     ui_status.alarm = (ui_status.state & STATE_ALARM) ? (uint8_t)sys.alarm : 0;
     if(ui_status.alarm != 0)
         ui_status.last_alarm = ui_status.alarm;
@@ -730,6 +752,10 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
     // it lags behind incremental builds. Report the compiled-in stamp instead,
     // the same one the UI header shows.
     char version[80];
+    char mem[200];                  // memmon: min free heap, largest block, stack margins
+
+    memmon_note_httpd();            // this handler runs on the web server task
+    memmon_json(mem, sizeof(mem));
 
     if(running)
         esp_ota_get_state_partition(running, &state);
@@ -741,7 +767,7 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
              "{\"version\":\"%s\",\"project\":\"%s\",\"idf\":\"%s\","
              "\"date\":\"%s\",\"time\":\"%s\",\"built\":\"%s\",\"api\":1,\"reset_reason\":%d,"
              "\"branch\":\"%s\",\"commit\":\"%s\",\"dirty\":\"%s\",\"core\":\"%s\",\"board\":\"%s\","
-             "\"slot\":\"%s\",\"ota_state\":%d,\"free_heap\":%u,\"uptime\":%lu}",
+             "\"slot\":\"%s\",\"ota_state\":%d,\"free_heap\":%u,\"uptime\":%lu,%s}",
              version,
              desc ? desc->project_name : "?",
              desc ? desc->idf_ver : "?",
@@ -758,7 +784,8 @@ static esp_err_t ui_info_handler (httpd_req_t *req)
              running ? running->label : "?",
              (int)state,
              (unsigned)esp_get_free_heap_size(),
-             (unsigned long)ui_status.uptime_ms);
+             (unsigned long)ui_status.uptime_ms,
+             mem);
 
     return ui_send_json(req, buf);
 }
@@ -829,6 +856,231 @@ static esp_err_t ui_realtime_handler (httpd_req_t *req)
 
 static size_t ui_job_total_lines;     // line count of the file being run, 0 if unknown
 static char ui_job_last_file[JOB_PATH_MAX];   // the file those numbers belong to
+static char ui_job_comp_file[JOB_PATH_MAX];   // the compensated copy that runs, "" = the source runs
+
+// ---- compensated copy (/<dir>/comp/<name>) ----------------------------------------------------
+// With a ready map the job runs a COMPENSATED COPY of the file: every G1 split along the map
+// (hm_gcode.c) and every Z corrected. The source is never touched. The copy's first line records
+// what it was built from; it is rebuilt whenever that no longer matches - another map, the mirror
+// switched, or the source changed - so a stale copy can never run.
+
+static bool ui_comp_offset (float wx, float wy, float *off, void *ctx)
+{
+    (void)ctx;
+    if(heightmap_get_mirror_x()) {
+        const heightmap_t *hm = heightmap_get();
+        if(hm)
+            wx = hm_mirror_x(wx, hm->x0, hm->dx, hm->n);
+    }
+    return heightmap_offset(wx, wy, 0.0f, off) && hm_comp_decide(true, *off) == Hm_Comp_Apply;
+}
+
+static bool ui_comp_write (const char *line, void *ctx)
+{
+    vfs_file_t *f = (vfs_file_t *)ctx;
+    return vfs_puts(line, f) >= 0 && vfs_puts("\n", f) >= 0;
+}
+
+// /a/b/top.nc -> /a/b/comp/top.nc (false when it does not fit)
+static bool ui_comp_path (const char *src, char *dir, char *out, size_t len)
+{
+    const char *leaf = strrchr(src, '/');
+    int w;
+
+    if(leaf == NULL)
+        return false;
+    w = snprintf(dir, len, "%.*s/comp", (int)(leaf - src), src);
+    if(w < 0 || (size_t)w >= len)
+        return false;
+    w = snprintf(out, len, "%s%s", dir, leaf);
+    return w > 0 && (size_t)w < len;
+}
+
+// The provenance line: source size + mtime, map checksum, mirror, split settings.
+static void ui_comp_header (const char *src, const vfs_stat_t *st, char *buf, size_t len)
+{
+    snprintf(buf, len, HMG_HEADER_TAG " src=%s size=%lu mtime=%lld map=0x%08lx mirror_x=%u seg=%.2f tol=%.3f)",
+             src, (unsigned long)st->st_size,
+#ifdef ESP_PLATFORM
+             (long long)st->st_mtim,
+#else
+             (long long)st->st_mtime,
+#endif
+             (unsigned long)heightmap_checksum(), (unsigned)heightmap_get_mirror_x(),
+             (double)HMG_SEG_MM, (double)HMG_TOL_MM);
+}
+
+// Is `comp` a copy built from exactly this source, map and mirror?
+static bool ui_comp_fresh (const char *comp, const char *want)
+{
+    vfs_file_t *f = vfs_open(comp, "r");
+    char line[200];
+    size_t n = 0;
+    char c;
+
+    if(f == NULL)
+        return false;
+    while(n < sizeof(line) - 1 && vfs_read(&c, 1, 1, f) == 1 && c != '\n')
+        line[n++] = c;
+    line[n] = '\0';
+    vfs_close(f);
+
+    return strcmp(line, want) == 0;
+}
+
+// Build /<dir>/comp/<name> from `src`. Written to .tmp first, renamed only when complete.
+static bool ui_comp_build (const char *src, const char *dir, const char *comp, const char *header,
+                           char *err, size_t errlen)
+{
+    char tmp[JOB_PATH_MAX + 8], line[HMG_LINE_MAX];
+    vfs_file_t *in, *out;
+    hmg_t g;
+    unsigned ln = 0;
+    size_t n = 0;
+    bool ok = true, overflow = false;
+    char c;
+
+    snprintf(tmp, sizeof(tmp), "%s.tmp", comp);
+    vfs_mkdir(dir);                                    // exists already: fine
+
+    if((in = vfs_open(src, "r")) == NULL) {
+        snprintf(err, errlen, "cannot read %s", src);
+        return false;
+    }
+    if((out = vfs_open(tmp, "w")) == NULL) {
+        vfs_close(in);
+        snprintf(err, errlen, "cannot write %s", tmp);
+        return false;
+    }
+
+    hmg_init(&g, ui_comp_offset, NULL, ui_comp_write, out);
+    ok = ui_comp_write(header, out);
+
+    while(ok) {
+        size_t got = vfs_read(&c, 1, 1, in);
+        if(got == 1 && c != '\n') {
+            if(n < sizeof(line) - 1)
+                line[n++] = c;
+            else
+                overflow = true;
+            continue;
+        }
+        if(got != 1 && n == 0)
+            break;                                     // EOF, nothing pending
+        line[n] = '\0';
+        if(overflow) {
+            snprintf(err, errlen, "line %u: line too long", ln + 1);
+            ok = false;
+            break;
+        }
+        ok = hmg_line(&g, line, ++ln, err, errlen);
+        n = 0;
+        if(got != 1)
+            break;                                     // last line had no newline
+    }
+
+    vfs_close(in);
+    vfs_close(out);
+
+    if(ok) {
+        vfs_unlink(comp);
+        if(vfs_rename(tmp, comp) != 0) {
+            snprintf(err, errlen, "cannot rename %s", tmp);
+            ok = false;
+        }
+    }
+    if(!ok)
+        vfs_unlink(tmp);
+    else {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "COMP built %s: %u lines, %u moves (%u split), offset %.4f..%.4f mm",
+                 comp, ln, g.pieces, g.splits, (double)g.off_min, (double)g.off_max);
+        report_message(msg, Message_Info);
+    }
+
+    return ok;
+}
+
+/* What runs for `src`: the source itself with no map, or its compensated copy (rebuilt when
+   stale). false + err when a map is ready but the copy cannot be built - the job must not run
+   uncompensated by surprise. */
+static bool ui_comp_prepare (const char *src, char *run, size_t runlen, char *err, size_t errlen)
+{
+    char dir[JOB_PATH_MAX], comp[JOB_PATH_MAX], header[200];
+    vfs_stat_t st;
+
+    ui_job_comp_file[0] = '\0';
+    snprintf(run, runlen, "%s", src);
+
+    if(heightmap_get_state() != Heightmap_Ready)
+        return true;                                   // no map: the source runs as it is
+
+    if(!ui_comp_path(src, dir, comp, sizeof(comp))) {
+        snprintf(err, errlen, "path too long for the compensated copy");
+        return false;
+    }
+    if(vfs_stat(src, &st) != 0) {
+        snprintf(err, errlen, "file not found");
+        return false;
+    }
+
+    ui_comp_header(src, &st, header, sizeof(header));
+    if(!ui_comp_fresh(comp, header) && !ui_comp_build(src, dir, comp, header, err, errlen))
+        return false;
+
+    snprintf(run, runlen, "%s", comp);
+    snprintf(ui_job_comp_file, sizeof(ui_job_comp_file), "%s", comp);
+    return true;
+}
+
+// GET/POST /api/hmcomp?path=/<proj>/top.nc - the compensated copy on demand. GET reports
+// what is on the card (exists/fresh/path); POST creates or recreates it: the same build
+// the job path runs, forced here so the operator can have the file before the job does.
+// A ready map is required - the offsets ARE the compensation, and a copy built without
+// one would be a lie in the header. The source file is never touched.
+static esp_err_t ui_hmcomp_handler (httpd_req_t *req)
+{
+    char path[JOB_PATH_MAX] = "";
+    char dir[JOB_PATH_MAX], comp[JOB_PATH_MAX], header[200], err[120], out[JOB_PATH_MAX + 96];
+    vfs_stat_t st;
+    bool fresh = false, exists = false;
+
+    if(!ui_query_str(req, "path", path, sizeof(path)) || path[0] != '/')
+        return ui_ok(req, false, "bad path");
+    if(!ui_comp_path(path, dir, comp, sizeof(comp)))
+        return ui_ok(req, false, "path too long for the compensated copy");
+
+    if(req->method == HTTP_GET) {
+        if(vfs_stat(comp, &st) == 0) {
+            exists = true;
+            // The provenance header names the SOURCE's size and mtime: stat the source,
+            // not the copy, or freshness can never match (the copy's own stat is different).
+            vfs_stat_t src;
+            if(vfs_stat(path, &src) == 0) {
+                ui_comp_header(path, &src, header, sizeof(header));
+                fresh = ui_comp_fresh(comp, header);
+            }
+        }
+        snprintf(out, sizeof(out), "{\"ok\":true,\"exists\":%s,\"fresh\":%s,\"path\":\"%s\"}",
+                 exists ? "true" : "false", fresh ? "true" : "false", comp);
+        return ui_send_json(req, out);
+    }
+
+    if(heightmap_get_state() != Heightmap_Ready)
+        return ui_ok(req, false, "a ready heightmap is required first");
+    if(vfs_stat(path, &st) != 0)
+        return ui_ok(req, false, "file not found");
+
+    ui_comp_header(path, &st, header, sizeof(header));
+    // The button says "create / recreate": every click rebuilds and overwrites. The
+    // old copy lives until the atomic rename below, so a failed build never leaves
+    // the project without one; the freshness check stays a read-only status report.
+    if(!ui_comp_build(path, dir, comp, header, err, sizeof(err)))
+        return ui_ok(req, false, err);
+
+    snprintf(out, sizeof(out), "{\"ok\":true,\"rebuilt\":true,\"path\":\"%s\"}", comp);
+    return ui_send_json(req, out);
+}
 
 static size_t ui_job_count_lines (const char *path)
 {
@@ -863,19 +1115,21 @@ static int ui_job_json (char *buf, size_t len)
         // The line count outlives the job: report the FILE it belongs to as well, or a page for
         // another file reads the previous file's total as its own (drills.nc showing top.nc's
         // 11911 lines). The UI compares the two names and shows the numbers as "last run".
-        return snprintf(buf, len, "{\"state\":\"%s\",\"file\":\"%s\",\"line\":0,\"total\":%u,\"percent\":0}",
-                        job_state_name(js), ui_job_last_file, (unsigned)ui_job_total_lines);
+        return snprintf(buf, len, "{\"state\":\"%s\",\"file\":\"%s\",\"comp\":\"%s\",\"line\":0,\"total\":%u,\"percent\":0}",
+                        job_state_name(js), ui_job_last_file, ui_job_comp_file, (unsigned)ui_job_total_lines);
 
+    /* "file" is the SOURCE the operator chose; "comp" is the compensated copy that streams.
+       The copy numbers its lines N<source line>, so "line" is a line of the source. */
     return snprintf(buf, len,
-                    "{\"state\":\"%s\",\"file\":\"%s\",\"line\":%lu,\"total\":%u,\"percent\":%u}",
-                    job_state_name(js), job->name,
+                    "{\"state\":\"%s\",\"file\":\"%s\",\"comp\":\"%s\",\"line\":%lu,\"total\":%u,\"percent\":%u}",
+                    job_state_name(js), ui_job_comp_file[0] ? ui_job_last_file : job->name, ui_job_comp_file,
                     (unsigned long)job->line_number, (unsigned)ui_job_total_lines,
                     job_percent(job->pos, job->size));
 }
 
 static esp_err_t ui_ok_job (httpd_req_t *req, bool ok, const char *msg)
 {
-    char job[192], buf[320];
+    char job[288], buf[448];
 
     ui_job_json(job, sizeof(job));
 
@@ -891,7 +1145,7 @@ static esp_err_t ui_ok_job (httpd_req_t *req, bool ok, const char *msg)
 // POST /api/job?action=pause|resume      hold / cycle start (tool change: ack byte)
 static esp_err_t ui_job_handler (httpd_req_t *req)
 {
-    char path[JOB_PATH_MAX], action[8], line[JOB_PATH_MAX + 4];
+    char path[JOB_PATH_MAX], action[8], line[JOB_PATH_MAX + 4], run[JOB_PATH_MAX], err[96];
     vfs_stat_t st;
 
     if(ui_query_str(req, "action", action, sizeof(action))) {
@@ -934,6 +1188,19 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     if(vfs_stat(path, &st) != 0 || st.st_mode.directory)
         return ui_ok_job(req, false, "file not found");
 
+    // With a map the compensated copy runs (built or rebuilt here); without one the source.
+    if(!ui_comp_prepare(path, run, sizeof(run), err, sizeof(err))) {
+        // 47 chars of prose + path + err must fit without the compiler's truncation
+        // warning becoming an error (JOB_PATH_MAX + err + prose < 224).
+        char msg[224];
+        snprintf(msg, sizeof(msg), "JOB refused: compensated copy of %s not built - %s", path, err);
+        report_message(msg, Message_Warning);
+        return ui_ok_job(req, false, err);
+    }
+    ui_comp_seen = false;
+    ui_comp_wait = 0;
+    heightmap_comp_set_precompensated(ui_job_comp_file[0] != '\0');
+
     heightmap_comp_reset();                  // compensation range is per job
     ui_job_total_lines = ui_job_count_lines(path);
     strncpy(ui_job_last_file, path, sizeof(ui_job_last_file) - 1);
@@ -943,14 +1210,14 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
     ui_park_step = 0;
     ui_job_verdict_done = false;
 
-    snprintf(line, sizeof(line), "$F=%s", path);
+    snprintf(line, sizeof(line), "$F=%s", run);
 
     // What the job starts from: the frame it will run in, and whether a map is in play. A
     // wrong offset or a stale map is visible here and nowhere else.
     {
         char msg[160];
-        snprintf(msg, sizeof(msg), "JOB start %s | wco %.2f,%.2f,%.2f | work %.2f,%.2f,%.2f | map %s",
-                 path,
+        snprintf(msg, sizeof(msg), "JOB start %s%s | wco %.2f,%.2f,%.2f | work %.2f,%.2f,%.2f | map %s",
+                 path, ui_job_comp_file[0] ? " (compensated copy)" : "",
                  (double)gc_get_offset(X_AXIS,false), (double)gc_get_offset(Y_AXIS,false),
                  (double)gc_get_offset(Z_AXIS,false),
                  (double)ui_status.pos[X_AXIS], (double)ui_status.pos[Y_AXIS], (double)ui_status.pos[Z_AXIS],
@@ -966,6 +1233,22 @@ static esp_err_t ui_job_handler (httpd_req_t *req)
 // by the settings card. Read here rather than in /api/poll: settings_read_coord_data() goes
 // through the NVS layer and rewrites a zero vector if the stored entry fails its checksum,
 // which is not something to do four times a second.
+// GET/POST /api/hmflip: the machine-level X mirror of the surface map, a TEST switch. POST ?on=0|1
+// sets it for this boot only - it is not stored, every boot starts with it OFF (operator,
+// 2026-12-29: the flag exists to retest a failed job). GET reports the current state.
+static esp_err_t ui_hmflip_handler (httpd_req_t *req)
+{
+    if(req->method == HTTP_POST) {
+        char value[8] = "";
+        if(ui_query_str(req, "on", value, sizeof(value)))
+            heightmap_set_mirror_x(value[0] == '1');
+    }
+    char buf[48];
+    snprintf(buf, sizeof(buf), "{\"ok\":true,\"mirrorX\":%u}", (unsigned)heightmap_get_mirror_x());
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, buf);
+}
+
 static esp_err_t ui_toolchange_handler (httpd_req_t *req)
 {
     char buf[256];
@@ -989,6 +1272,71 @@ static esp_err_t ui_toolchange_handler (httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, buf);
+}
+
+// Tool-change re-probe (operator flow, 2026-12-23): M6 parks, the bit is swapped, and
+// THEN the operator jogs over copper and presses "Probe Z0 here" in the dialog - or
+// presses OK to keep the previous bit's zero when the bits are the same length.
+// The search cannot be a queued G38.3: during Tool change the planner is suspended and
+// enqueued moves only run after resume, i.e. after the holes that need the new zero.
+// Jog ($J) does run in this state, so the search is a sequence of 0.1 mm jogs with a
+// probe-pin poll between them, capped at a 5 mm window; on contact the touch becomes
+// work Z0, on no contact the zero is left alone and the operator told.
+static bool tp_active;
+static int tp_steps;
+
+static void ui_toolprobe_tick (void *arg)
+{
+    if(!tp_active)
+        return;
+
+    if(state_get() != STATE_TOOL_CHANGE) {      // resumed, stopped or alarmed
+        tp_active = false;
+        return;
+    }
+
+    probe_state_t probe = {0};
+    if(hal.probe.get_state)
+        probe = hal.probe.get_state();
+
+    if(probe.triggered) {
+        float mz = (float)sys.position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+        gc_state.modal.g5x_offset.data.coord.values[Z_AXIS] += mz - gc_get_offset(Z_AXIS, false);
+        tp_active = false;
+        report_message("TOOL CHANGE: Z0 re-probed at the new bit's touch", Message_Info);
+        return;
+    }
+
+    if(tp_steps >= 50) {                        // 50 x 0.1 mm: the search window
+        tp_active = false;
+        report_message("TOOL CHANGE: probe found no contact - Z0 unchanged", Message_Warning);
+        return;
+    }
+
+    if(grbl.enqueue_gcode("$J=G91 Z-0.100 F120")) {
+        tp_steps++;
+        task_add_delayed(ui_toolprobe_tick, NULL, 120);
+    } else {
+        task_add_delayed(ui_toolprobe_tick, NULL, 60);   // queue busy: retry, uncounted
+    }
+}
+
+static esp_err_t ui_toolchange_post (httpd_req_t *req)
+{
+    char action[16] = "";
+    ui_query_str(req, "action", action, sizeof(action));
+
+    if(strcmp(action, "probe"))
+        return ui_ok(req, false, "unknown action");
+    if(state_get() != STATE_TOOL_CHANGE)
+        return ui_ok(req, false, "not in tool change");
+    if(tp_active)
+        return ui_ok(req, false, "probe already running");
+
+    tp_active = true;
+    tp_steps = 0;
+    task_add_delayed(ui_toolprobe_tick, NULL, 50);
+    return ui_ok(req, true, NULL);
 }
 
 // Stop in two steps: feed hold first, then reset once the planner has stopped. A reset
@@ -1805,7 +2153,11 @@ static esp_err_t ui_heightmap_action_handler (httpd_req_t *req)
 #if HM_TEST_INJECT
     if(!strcmp(action, "inject")) {
         // Bench only: build a map with a known ramp so the compensation can be measured
-        // without a probe. Uses the same module calls the real probing uses.
+        // without a probe. Uses the same module calls the real probing uses. Never
+        // mid-job: like the load handler above, the machine must be idle (R5).
+        if(state_get() != STATE_IDLE)
+            return ui_ok(req, false, "machine not idle");
+
         char v[16], buf[192];
         float x0 = 0.0f, y0 = 0.0f, size = 10.0f, ramp = 0.2f;
         float wco = gc_get_offset(Z_AXIS, false);
@@ -1849,7 +2201,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
     // poll showed a frozen "Run" and the tool change was invisible to the UI.
     uint32_t live_state = (uint32_t)state_get();
     bool tool_change = gc_state.flags.tool_change || (live_state & STATE_TOOL_CHANGE) != 0;
-    char out[768], esc[1024], job[192];
+    char out[768], esc[1024], job[288];   // job: two 64-char paths now (source + compensated copy)
     size_t len = 0;
     char val[8];
     bool with_console = ui_query_str(req, "console", val, sizeof(val)) && val[0] == '1';
@@ -1883,6 +2235,7 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              // the closing brace of the whole object is the third } here: the seq object is
              // nested, and forgetting it produced JSON that no browser could parse
              "\"seq\":{\"name\":\"%s\",\"step\":%u,\"total\":%u,\"state\":\"%s\",\"ok\":%u},"
+             "\"probe_z_mz\":%.3f,\"probe_z_ok\":%u,"
              "\"probe_ok\":%u}",
              tool_change ? "Tool change" : ui_state_name(live_state),
              ui_num(ui_status.pos[X_AXIS]), ui_num(ui_status.pos[Y_AXIS]), ui_num(ui_status.pos[Z_AXIS]),
@@ -1920,6 +2273,8 @@ static esp_err_t ui_poll_handler (httpd_req_t *req)
              ui_seq_run_state() == UI_SEQ_RUNNING ? "running" :
              (ui_seq_run_state() == UI_SEQ_FAILED ? "failed" : "done"),
              (unsigned)(ui_seq_result_ok() ? 1 : 0),
+             (double)ui_seq_probe_contact_mz(),
+             (unsigned)ui_seq_probe_contact_ok(),
              (unsigned)(sys.flags.probe_succeeded ? 1 : 0));
 
     httpd_resp_set_type(req, "application/json");
@@ -2021,6 +2376,11 @@ static void ui_start (void *arg)
         { .uri = "/api/job",       .method = HTTP_POST,   .handler = ui_job_handler },
         { .uri = "/api/job",       .method = HTTP_DELETE, .handler = ui_job_stop_handler },
         { .uri = "/api/toolchange", .method = HTTP_GET,   .handler = ui_toolchange_handler },
+        { .uri = "/api/hmflip",     .method = HTTP_GET,    .handler = ui_hmflip_handler },
+        { .uri = "/api/hmcomp",     .method = HTTP_GET,    .handler = ui_hmcomp_handler },
+        { .uri = "/api/hmcomp",     .method = HTTP_POST,   .handler = ui_hmcomp_handler },
+        { .uri = "/api/hmflip",     .method = HTTP_POST,   .handler = ui_hmflip_handler },
+        { .uri = "/api/toolchange", .method = HTTP_POST,  .handler = ui_toolchange_post },
         { .uri = "/api/jog",       .method = HTTP_GET,    .handler = ui_jog_handler },
         { .uri = "/api/seq",       .method = HTTP_POST,   .handler = ui_seq_handler },
         { .uri = "/api/zero",      .method = HTTP_GET,    .handler = ui_zero_handler },
@@ -2064,12 +2424,15 @@ static void ui_start (void *arg)
     config.stack_size = 10240;
     config.task_priority = 5;
     config.core_id = 0;                     // keep core 1 free for grbl
-    config.max_uri_handlers = 52;
+    config.max_uri_handlers = 56;
     config.uri_match_fn = httpd_uri_match_wildcard;
 
     if(httpd_start(&ui_server, &config) != ESP_OK) {
         ui_server = NULL;
-        if(++attempts < 10)
+        // A slow Wi-Fi association at boot used to exhaust 10 tries and leave port 80
+        // dead for good while the OTA server (which retries from the grbl task) kept
+        // answering: keep retrying for a couple of minutes before giving up.
+        if(++attempts < 150)
             task_add_delayed(ui_start, NULL, 1000);
         else
             report_plugin("WebUI", "start failed");

@@ -19,6 +19,11 @@ Patches:
                                 can reach the handler a suspended file stream installs
                                 (its await_toolchange_ack) - without it the UI cannot
                                 release a tool change
+6. main/grbl/motion_control.c -> mc_arc() segments go through the grbl.mc_line hook
+                                so heightmap Z compensation sees every arc segment (R8)
+7. main/grbl/tool_change.c   -> automatic tool change parks X/Y only and keeps Z at
+                                the home lift; dragging the head down to the stored
+                                G30 Z left no room to change the bit (2026-12-23)
 """
 import os
 import sys
@@ -112,6 +117,41 @@ def main():
         "            else if (*mode == 'a')\n"
         "                flags |= FA_WRITE | FA_OPEN_APPEND;     // append, create if missing",
         "main/sdcard fs_fatfs append mode",
+    )
+    ok &= patch(
+        "main/grbl/motion_control.c",
+        "            // Bail mid-circle on system abort. Runtime command check already performed by mc_line.\n"
+        "            if((status = mc_line(position, pl_data)) != Status_Handled)\n"
+        "                return status;\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    // Ensure last segment arrives at target location.\n"
+        "    return mc_line(target, pl_data);",
+        "            // Bail mid-circle on system abort. Runtime command check already performed by mc_line.\n"
+        "            // Through the grbl.mc_line hook so the Z compensation sees every arc segment (R8).\n"
+        "            if((status = grbl.mc_line(position, pl_data)) != Status_Handled)\n"
+        "                return status;\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    // Ensure last segment arrives at target location. Through the hook, as above (R8).\n"
+        "    return grbl.mc_line(target, pl_data);",
+        "main/grbl motion_control.c arc through mc_line hook",
+    )
+    ok &= patch(
+        "main/grbl/tool_change.c",
+        "        if(target.values[plane.axis_linear] != change_position.values[plane.axis_linear]) {\n"
+        "\n"
+        "            target.values[plane.axis_linear] = change_position.values[plane.axis_linear];\n"
+        "            if(!mc_line(target.values, &plan_data))\n"
+        "                return Status_Reset;\n"
+        "        }",
+        "        /* X/Y park only: go_linear_home above already lifted Z to the home position and\n"
+        "           it STAYS there, exactly like the job-start lift (phasePrepare / bit.lift). The\n"
+        "           stored G30 Z is usually near the surface; dragging the head down to it leaves\n"
+        "           no room to change the bit (operator report, 2026-12-23). */",
+        "main/grbl tool_change.c X/Y-only park",
     )
     return 0 if ok else 1
 

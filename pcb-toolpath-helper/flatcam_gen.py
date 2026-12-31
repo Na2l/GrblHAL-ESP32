@@ -40,6 +40,46 @@ import postprocess  # noqa: E402  (local helper module)
 
 PHASES = ("top", "bottom", "drills", "profile")
 
+# ---- toolpath check (FlatCAM milledcheck) -------------------------------------------------
+# After each isolation job, FlatCAM sweeps the job's real cutter over the copper and reports,
+# per net (from the Gerber's X2 %TO.N labels), what the milled board would look like. These
+# kinds fail the run - nothing is shipped. sliver / source_conflict fire on clean boards too
+# and are reported but never gate.
+MILLCHECK_FAIL = ("short", "open", "cut_copper", "copper_removed", "thin_neck")
+MILLCHECK_REPORT = "milledcheck_%s.txt"
+
+
+def gerber_has_nets(path):
+    """True if the Gerber carries X2 net labels (%TO.N): without them the short check is blind."""
+    if not path:
+        return False
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return "%TO.N," in fh.read()
+    except OSError:
+        return False
+
+
+def parse_milledcheck(text):
+    """(counts, failures) from a milledcheck report. failures is a list of finding lines that
+    gate; a report without a 'Findings:' line counts as a failure (nothing was verified)."""
+    import re
+    counts = {}
+    m = re.search(r"^Findings:\s*(.*)$", text or "", re.M)
+    if not m:
+        return counts, ["milledcheck produced no Findings line"]
+    for kind, n in re.findall(r"(\w+)=(\d+)", m.group(1)):
+        counts[kind] = int(n)
+    failures = []
+    for kind in MILLCHECK_FAIL:
+        if counts.get(kind, 0):
+            lines = [ln for ln in text.splitlines() if ln.startswith(kind + " at ")]
+            failures.append("%s=%d" % (kind, counts[kind]))
+            failures.extend("  " + ln for ln in lines[:15])
+            if len(lines) > 15:
+                failures.append("  ... %d more %s" % (len(lines) - 15, kind))
+    return counts, failures
+
 
 def vbit_diameter(tip_dia, angle_deg, depth):
     """Cut width of a V-bit at `depth`: tip + 2 * |depth| * tan(angle/2).
@@ -138,7 +178,7 @@ def tcl_script(paths, out_dir, opts):
         "cncjob %(src)s_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
         "-feedrate_z %(feedz)s -pp default -outname %(src)s_cnc",
         "write_gcode %%(src)s_cnc %s/top.nc" % out_dir,
-    ]
+    ] + _milledcheck_tcl("%(src)s", "%(src)s_cnc", out_dir, "top")
 
     if paths.get("bottom") and not single:
         lines += [
@@ -147,7 +187,7 @@ def tcl_script(paths, out_dir, opts):
             "cncjob bottom_iso -dia %(isodia)s -z_cut %(zcut)s -z_move %(zmove)s -feedrate %(feed)s "
             "-feedrate_z %(feedz)s -pp default -outname bottom_cnc",
             "write_gcode bottom_cnc %s/bottom.nc" % out_dir,
-        ]
+        ] + _milledcheck_tcl("bottom", "bottom_cnc", out_dir, "bottom")
 
     if paths.get("drill"):
         lines += [
@@ -156,18 +196,38 @@ def tcl_script(paths, out_dir, opts):
             "-endxy 0,0 -outname drills_cnc",
             "write_gcode drills_cnc %s/drills.nc" % out_dir,
         ]
+        if not single:
+            # Two-sided alignment pass (F3): adrills.nc is run BEFORE the flip so the
+            # bottom side registers to the top.  The wizard treats it as an extra
+            # (its Alignment page is not implemented yet - see docs/TODO.md page 9).
+            lines += ["write_gcode drills_cnc %s/adrills.nc" % out_dir]
 
     if paths.get("outline"):
         lines += [
             "cutout profile -dia %(cutdia)s -margin %(margin)s -gapsize %(gapsize)s -gaps tb "
             "-outname profile_cutout",
-            "cncjob profile_cutout -dia %(cutdia)s -z_cut %(cutz)s -dpp %(dpp)s -z_move %(zmove)s "
+            "cncjob profile_cutout -dia %(cutdia)s -z_cut %(cutz)s -dpp %(cutdpp)s -z_move %(zmove)s "
             "-feedrate %(feed)s -feedrate_z %(feedz)s -startz 2 -endz 25 -pp default -outname profile_cnc",
             "write_gcode profile_cnc %s/profile.nc" % out_dir,
         ]
 
     body = "\n".join(lines) % opts.__dict__
     return body + "\n"
+
+
+def _milledcheck_tcl(gerber, cncjob, out_dir, phase):
+    """Tcl that checks one isolation job and writes its report. The written NC file is read
+    back (open_gcode), so the check covers the exact file that ships, not FlatCAM's in-memory
+    job. The report is the record; pass/fail is decided in Python (parse_milledcheck)."""
+    path = "%s/%s" % (out_dir, MILLCHECK_REPORT % phase)
+    shipped = "%s_shipped" % cncjob
+    return [
+        "open_gcode %s/%s.nc -outname %s" % (out_dir, phase, shipped),
+        "set mc_r [milledcheck %s -cncjobs %s -slivers false]" % (gerber, shipped),
+        "set mc_f [open %s w]" % path,
+        "puts $mc_f $mc_r",
+        "close $mc_f",
+    ]
 
 
 def _run(cmd, **kw):
@@ -245,7 +305,15 @@ def drill_tools(args):
                 tools = postprocess.parse_excellon_tools(fh.read())
         except OSError as exc:
             print("WARN cannot read drill file for tool diameters: %s" % exc)
-    return tools or {1: args.drill_tool}
+    tools = tools or {1: args.drill_tool}
+    # F6 drill discipline: near-identical diameters should be collapsed onto one
+    # nominal (one collet each) before export - 0.8/0.85 -> 0.8, 1.0/1.1 -> 1.0.
+    dias = sorted(set(tools.values()))
+    nominals = postprocess.collapse_diameters(dias)
+    if len(nominals) < len(dias):
+        print("WARN drill diameters %s contain near-identical values: collapse to %s "
+              "(one collet each) in the Excellon before exporting" % (dias, nominals))
+    return tools
 
 
 def tool_descriptions(args, tools):
@@ -269,19 +337,36 @@ def tool_descriptions(args, tools):
     profile = "cutout endmill %.3f mm, %.2f mm deep" % (args.cutout_tool, abs(args.cutout_depth))
 
     return {"top": iso, "bottom": iso, "flip": iso,
-            "drills": "drill " + drills, "profile": profile}
+            "drills": "drill " + drills, "adrills": "drill " + drills,
+            "profile": profile}
 
 
 def postprocess_outputs(args):
     """Apply the wizard contract (mode words, tool header, SmartPCB markers)."""
     tools = drill_tools(args)
     desc = tool_descriptions(args, tools)
-    for phase in PHASES + ("flip",):
+    for phase in PHASES + ("flip", "adrills"):
         path = os.path.join(args.out, phase + ".nc")
         if not os.path.exists(path):
             continue
-        changes = postprocess.process_file(path, tools=tools if phase == "drills" else None,
+        changes = postprocess.process_file(path, tools=tools if phase in ("drills", "adrills") else None,
                                            tool=desc.get(phase))
+        if phase == "drills":
+            # One stop per tool change: FlatCAM puts an M0 after every M6 and the wizard's
+            # dialog already stops at the M6, so the M0 is a second, unexplained pause.
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            stripped = postprocess.strip_m0(text)
+            if stripped != text:
+                changes.append("stripped M0 double-stops")
+                text = stripped
+            collapsed, npeck = postprocess.collapse_drill_pecks(text)
+            if npeck:
+                changes.append("collapsed %d peck cycles to single plunges" % npeck)
+                text = collapsed
+            if text != open(path, "r", encoding="utf-8", errors="replace").read():
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
         print("post-processed %s%s" % (path, (": " + ", ".join(changes)) if changes else " (already OK)"))
 
 
@@ -379,6 +464,9 @@ def main():
         "cutz": args.cutout_depth, "margin": args.margin, "gapsize": 3,
         "overlap": args.overlap, "passes": args.passes,
         "src": args.copper_used,
+        # F5: the profile is cut multidepth on 1.6 mm FR4 (0.6 mm per pass),
+        # distinct from the drill job's depth-per-pass.
+        "cutdpp": 0.6,
     })
 
     if not any([args.top, args.bottom, args.drill, args.outline]):
@@ -433,11 +521,45 @@ def main():
         if args.top or args.bottom:
             if "top" not in expected:
                 expected.insert(0, "top")
+    elif args.drill:
+        # two-sided: the alignment pass (adrills.nc) is produced alongside drills.nc
+        expected.append("adrills")
     missing = [p for p in expected if not os.path.exists(os.path.join(args.out, p + ".nc"))]
     if missing:
         print("FlatCAM did not produce: %s" % ", ".join(p + ".nc" for p in missing))
         _print_tail(proc.stdout, proc.stderr)
         print("(the script is at %s - edit and re-run it)" % script_path)
+        return 1
+
+    # Toolpath check: the milled copper must keep every net separate and every net whole.
+    # Gate BEFORE anything is post-processed or verified; a failure deletes the NC files so
+    # a bad toolpath can never be picked up and cut.
+    iso_phases = ["top"] if single else ["top"] + (["bottom"] if args.bottom else [])
+    iso_src = {"top": paths.get(copper if single else "top"), "bottom": paths.get("bottom")}
+    gate_fail = []
+    for phase in iso_phases:
+        if not gerber_has_nets(iso_src.get(phase)):
+            gate_fail.append("%s: the copper Gerber has no X2 net labels (%%TO.N) - the short check "
+                             "would be blind; export with X2 attributes (KiCad default, no --no-x2)" % phase)
+            continue
+        rpath = os.path.join(args.out, MILLCHECK_REPORT % phase)
+        try:
+            with open(rpath, "r", encoding="utf-8", errors="replace") as fh:
+                rtext = fh.read()
+        except OSError:
+            gate_fail.append("%s: no milledcheck report (%s)" % (phase, rpath))
+            continue
+        counts, failures = parse_milledcheck(rtext)
+        print("toolpath check %s: %s" % (phase, ", ".join("%s=%d" % kv for kv in sorted(counts.items()))
+                                         or "no findings line"))
+        gate_fail += ["%s: %s" % (phase, f) if not f.startswith("  ") else f for f in failures]
+    if gate_fail:
+        print("TOOLPATH CHECK FAILED - the milled board would not match the design:")
+        print("\n".join(gate_fail))
+        for name in os.listdir(args.out):
+            if name.endswith(".nc"):
+                os.remove(os.path.join(args.out, name))
+        print("no NC files were kept (the reports %s are in %s)" % (MILLCHECK_REPORT % "*", args.out))
         return 1
 
     postprocess_outputs(args)

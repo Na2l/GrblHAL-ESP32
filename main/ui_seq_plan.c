@@ -27,7 +27,7 @@ unsigned ui_seq_plan_steps (ui_seq_id_t id)
 {
     switch(id) {
         case UI_SEQ_CLEARANCE:  return 1;
-        case UI_SEQ_PROBE_Z:    return 5;
+        case UI_SEQ_PROBE_Z:    return 9;
         case UI_SEQ_TRACE:      return 6;
         case UI_SEQ_BIT_LIFT:   return 1;
         case UI_SEQ_WCS_RETURN: return 5;
@@ -35,6 +35,18 @@ unsigned ui_seq_plan_steps (ui_seq_id_t id)
         case UI_SEQ_TUNE:       return 2;
         default:                return 0;
     }
+}
+
+int ui_seq_plan_latch (ui_seq_id_t id, unsigned step)
+{
+    if(id != UI_SEQ_PROBE_Z)
+        return 0;
+    return step == 3 ? 1 : (step == 5 ? 2 : 0);    // after slow touch 1 (step 2) / 2 (step 4)
+}
+
+bool ui_seq_plan_zero_ok (const ui_seq_state_t *s)
+{
+    return !isnan(s->touch_a) && !isnan(s->touch_b) && fabsf(s->touch_a - s->touch_b) <= PROBE_TOL_MM;
 }
 
 /* Machine Z of the clearance: work 0 is the surface, so the offset + the clearance. */
@@ -69,27 +81,46 @@ int ui_seq_plan (ui_seq_id_t id, unsigned step, const ui_seq_state_t *s,
         }
 
         case UI_SEQ_PROBE_Z:
+            /* The SAME touch recipe as every heightmap grid point (motion_defaults.h): a fast find,
+               then two slow touches from PROBE_BACKOFF_MM above it, and Z0 = their AVERAGE, only
+               when they agree within PROBE_TOL_MM. Z0 and the map are measured the same way.
+               Every move is relative (G91) and follows a touch, so nothing depends on a guessed
+               height; any miss skips the rest and nothing is zeroed. */
             switch(step) {
                 case 0:
-                    /* Search DOWN for the surface: relative from here, G38.3 so a miss is
-                       information instead of ALARM:5. The depth is the machine's search
-                       window (UI_PROBE_SEARCH_MM), not a number the page invents. */
+                    /* Fast find: relative from here, G38.3 so a miss is information instead of
+                       ALARM:5. The depth is the machine's search window (UI_PROBE_SEARCH_MM). */
                     snprintf(line, len, "G91 G38.3 Z-%.3f F%.0f", (double)UI_PROBE_SEARCH_MM,
                              (double)(p[0] > 0.0f ? p[0] : 50.0f));
                     return 1;
                 case 1:
-                    snprintf(line, len, "G90");
+                case 3:
+                    if(!s->probe_found)
+                        return 0;                          // the touch before missed: stop touching
+                    snprintf(line, len, "G91 G0 Z%.3f F300", (double)PROBE_BACKOFF_MM);
                     return 1;
                 case 2:
-                    /* no contact: do not zero Z on a height that is not the surface */
+                case 4:
                     if(!s->probe_found)
                         return 0;
-                    snprintf(line, len, "G10 L20 P1 Z0");  // this touch IS the surface
+                    snprintf(line, len, "G91 G38.3 Z-%.3f F%.0f", (double)PROBE_SLOW_REACH, (double)PROBE_SLOW_MMPM);
                     return 1;
-                case 3:
-                    if(!s->probe_found) {
-                        /* no contact: put the head back where the search started */
-                        snprintf(line, len, "G91 G0 Z%.3f F300", (double)UI_PROBE_SEARCH_MM);
+                case 5:
+                    snprintf(line, len, "G90");
+                    return 1;
+                case 6:
+                    /* Zero on the AVERAGE of the two slow touches, written relative to where the
+                       head is now - never on a miss, never on touches that disagree. */
+                    if(!ui_seq_plan_zero_ok(s))
+                        return 0;
+                    snprintf(line, len, "G10 L20 P1 Z%.4f", (double)(s->mz - 0.5f * (s->touch_a + s->touch_b)));
+                    return 1;
+                case 7:
+                    if(!ui_seq_plan_zero_ok(s)) {
+                        /* nothing zeroed. A slow touch made contact -> the head is AT the surface:
+                           up by the clearance. Otherwise (a miss) up by the search window. */
+                        snprintf(line, len, "G91 G0 Z%.3f F300",
+                                 (double)(isnan(s->touch_a) ? UI_PROBE_SEARCH_MM : PCB_CLEARANCE_MM));
                         return 1;
                     }
                     {
@@ -146,8 +177,16 @@ int ui_seq_plan (ui_seq_id_t id, unsigned step, const ui_seq_state_t *s,
                 default:
                     if(isnan(p[2]))
                         return 0;
-                    /* G1, not G0: grbl ignores F on a G0 and this is the only descent. */
-                    snprintf(line, len, "G90 G1 Z%.3f F200", (double)UI_WCS_FINISH_MM);
+                    /* G1, not G0: grbl ignores F on a G0 and this is the only descent.
+                       The target is a WORK coordinate, so a wrong Z offset entering the
+                       return would turn it into an upward move into the Z top limit (that
+                       is the hard-limit alarm). Cap the work target so the machine end
+                       can never land above 0.5 mm under the Z home. */
+                    float tgt = (float)UI_WCS_FINISH_MM;
+                    float cap = s->home_z - 0.5f - s->wco_z;
+                    if(tgt > cap)
+                        tgt = cap;
+                    snprintf(line, len, "G90 G1 Z%.3f F200", (double)tgt);
                     return 1;
             }
 

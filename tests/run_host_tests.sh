@@ -33,8 +33,17 @@ echo "PASS  LOG_MAX_LEVEL: marker strings 4/$m4 2/$m2 0/$m0, .rodata $r4/$r2/$r0
 [ "$m4" -eq 4 ] && [ "$m2" -eq 2 ] && [ "$m0" -eq 2 ] && [ "$r0" -le "$r2" ] && [ "$r2" -lt "$r4" ]
 cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_live.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/hmlive
 /tmp/hmlive
+cc -std=c99 -Wall -Wextra -Werror -I main tests/test_hm_gcode.c main/hm_gcode.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/hmgcode
+/tmp/hmgcode
+cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_serpentine.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/hmserp
+/tmp/hmserp
 cc -std=c99 -Wall -Wextra -Werror -I main tests/test_heightmap_replay.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/hmreplay
 /tmp/hmreplay
+# Phase B seams (card pb): geometry-checked resume (R6) + counted fail-open skips (R7).
+cc -std=c99 -Wall -Wextra -Werror -I main tests/test_rb_resume.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/rbresume
+/tmp/rbresume
+cc -std=c99 -Wall -Wextra -Werror -I main tests/test_rb_comp.c main/heightmap.c main/heightmap_math.c -lm -o /tmp/rbcomp
+/tmp/rbcomp
 cc -std=c99 -Wall -Wextra -Werror -I main tests/test_ui_seq.c main/ui_seq_plan.c -lm -o /tmp/uiseq
 
 # The tool-change flow spans the page and the plugin: source invariants, no board needed.

@@ -15,6 +15,16 @@
 #define HEIGHTMAP_EPS 1e-4f
 
 static heightmap_t heightmap;
+static bool hm_mirror_x_on = false; // machine-level X mirror: OFF at every boot, a test switch (/api/hmflip, not stored)
+
+void heightmap_set_mirror_x (bool on) { hm_mirror_x_on = on; }
+bool heightmap_get_mirror_x (void) { return hm_mirror_x_on; }
+
+static uint32_t hm_skipped;              // fail-open (skipped) moves of this job (R7)
+static volatile bool hm_precomp;          // the running job's Z already carries the map
+
+void heightmap_comp_set_precompensated (bool on) { hm_precomp = on; }
+bool heightmap_comp_precompensated (void) { return hm_precomp; }
 
 static bool is_finite_f (float v)
 {
@@ -25,6 +35,7 @@ void heightmap_init (void)
 {
     memset(&heightmap, 0, sizeof(heightmap));
     heightmap.state = Heightmap_Empty;
+    hm_skipped = 0;
 }
 
 heightmap_state_t heightmap_get_state (void)
@@ -66,6 +77,12 @@ bool heightmap_begin (uint8_t n, float x0, float y0, float dx, float dy)
 
     memset(&heightmap, 0, sizeof(heightmap));
 
+    // Unmeasured cells are NaN, not 0: the probe order is serpentine, so "measured" is a
+    // property of the cell (heightmap_json), never of the first `count` storage slots.
+    for(uint8_t i = 0; i < HEIGHTMAP_MAX_GRID; i++)
+        for(uint8_t j = 0; j < HEIGHTMAP_MAX_GRID; j++)
+            heightmap.machine_z[i][j] = NAN;
+
     heightmap.n = n;
     heightmap.x0 = x0;
     heightmap.y0 = y0;
@@ -86,6 +103,49 @@ bool heightmap_resume_begin (void)
     return true;
 }
 
+bool heightmap_geometry_matches (const heightmap_t *hm, float x0, float y0, float dx, float dy)
+{
+    if(hm == NULL || hm->n < 2)
+        return false;
+
+    return fabsf(hm->x0 - x0) <= HEIGHTMAP_RESUME_TOL_MM &&
+           fabsf(hm->y0 - y0) <= HEIGHTMAP_RESUME_TOL_MM &&
+           fabsf(hm->dx - dx) <= HEIGHTMAP_RESUME_TOL_MM &&
+           fabsf(hm->dy - dy) <= HEIGHTMAP_RESUME_TOL_MM;
+}
+
+heightmap_resume_result_t heightmap_resume_begin_ex (float x0, float y0, float dx, float dy)
+{
+    if(heightmap.state == Heightmap_Empty || heightmap.n < 2 || heightmap.count == 0)
+        return Heightmap_Resume_NoMap;
+
+    /* The resumed run traverses the geometry it is given; when that is not the stored
+       map's, the points already measured would land at positions contradicting the
+       map's own x0/y0/dx/dy - two geometries in one map. Refuse instead (R6). */
+    if(!heightmap_geometry_matches(&heightmap, x0, y0, dx, dy))
+        return Heightmap_Resume_Geometry;
+
+    heightmap.state = Heightmap_Probing;         // points, n, x0/y0, dx/dy are kept
+
+    return Heightmap_Resume_Ok;
+}
+
+void heightmap_skip_note (hm_comp_decision_t decision)
+{
+    if(decision != Hm_Comp_Apply)
+        hm_skipped++;
+}
+
+uint32_t heightmap_skip_count (void)
+{
+    return hm_skipped;
+}
+
+void heightmap_skip_reset (void)
+{
+    hm_skipped = 0;
+}
+
 bool heightmap_add_point (uint8_t ix, uint8_t iy, float machine_z)
 {
     if(heightmap.state != Heightmap_Probing)
@@ -95,7 +155,7 @@ bool heightmap_add_point (uint8_t ix, uint8_t iy, float machine_z)
         return false;
 
     if(!is_finite_f(machine_z))
-        return false;
+        return false;                            // NaN/inf is never a value: reject at the door
 
     heightmap.machine_z[ix][iy] = machine_z;
     heightmap.count++;
@@ -127,6 +187,16 @@ bool heightmap_complete (void)
     // say what the compensation does.
     heightmap.ref_z = heightmap.machine_z[heightmap.n / 2][heightmap.n / 2];
     heightmap.state = Heightmap_Ready;
+
+    return true;
+}
+
+bool heightmap_set_reference (float machine_z)
+{
+    if(heightmap.state != Heightmap_Ready || !is_finite_f(machine_z))
+        return false;
+
+    heightmap.ref_z = machine_z;
 
     return true;
 }
@@ -211,10 +281,10 @@ size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, ch
 
     w = snprintf(buf, len, "{\"ok\":true,\"state\":\"%s\",\"n\":%u,\"count\":%u,"
                  "\"x0\":%.3f,\"y0\":%.3f,\"dx\":%.3f,\"dy\":%.3f,\"wco_z\":%.3f,"
-                 "\"ref_z\":%.3f,\"z\":[",
+                 "\"ref_z\":%.3f,\"flip_x\":%u,\"z\":[",
                  state, (unsigned)hm->n, (unsigned)hm->count,
                  (double)hm->x0, (double)hm->y0, (double)hm->dx, (double)hm->dy, (double)wco_z,
-                 (double)hm->ref_z);
+                 (double)hm->ref_z, (unsigned)heightmap_get_mirror_x());
 
     if(w < 0 || (size_t)w >= len)
         return 0;
@@ -227,14 +297,13 @@ size_t heightmap_json (const heightmap_t *hm, const char *state, float wco_z, ch
 
             size_t k = (size_t)ix * (size_t)hm->n + (size_t)iy;
 
-            // The probe walks the grid ix-major, so the first `count` points are the
-            // ones that have been measured; the rest have no value to report yet.
-            if(k < (size_t)hm->count)
-                w = snprintf(buf + pos, len - pos, "%s%.4f", k ? "," : "",
-                             // While probing there is no centre reference yet, so the live view
-                             // is shown against the work plane; once complete it is the centre.
-                             (double)(hm->machine_z[ix][iy] - (hm->state == Heightmap_Ready ? hm->ref_z : wco_z)));
-            else
+            // The probe walks the grid serpentine (hm_step_cell), so a cell is measured when
+            // it holds a value - unmeasured cells are NaN (heightmap_begin) and report null.
+            if(isfinite(hm->machine_z[ix][iy])) {
+                float dev = hm->machine_z[ix][iy] -
+                            (hm->state == Heightmap_Ready ? hm->ref_z : wco_z);
+                w = snprintf(buf + pos, len - pos, "%s%.4f", k ? "," : "", (double)dev);
+            } else
                 w = snprintf(buf + pos, len - pos, "%snull", k ? "," : "");
 
             if(w < 0 || (size_t)w >= len - pos)

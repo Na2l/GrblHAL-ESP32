@@ -103,7 +103,8 @@ def main():
         out.append("")
     out.append('static const char app_manifest_json[] = R"MANIFEST(' + MANIFEST.strip() + ')MANIFEST";')
     out.append("")
-    out.append('static const char app_sw_js[] = R"SWJS(' + SW.strip() + ')SWJS";')
+    out.append('static const char app_sw_js[] = R"SWJS(' + SW.strip()
+               + '\n/* build: ' + str(len(load_page())) + ' */' + ')SWJS";')
     out.append("")
 
     page = load_page()

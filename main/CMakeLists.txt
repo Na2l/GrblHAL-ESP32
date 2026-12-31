@@ -83,6 +83,8 @@ set(SRCS
  heightmap.c
  heightmap_math.c
  heightmap_plugin.c
+ hm_gcode.c
+ memmon.c
  lg.c
  lg_ring.c
  lg_cfg.c

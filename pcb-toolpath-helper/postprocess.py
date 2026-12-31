@@ -76,9 +76,43 @@ def ensure_tool_header(gcode, tool):
     return "".join(lines), True
 
 
+def ensure_num_of_lines(gcode):
+    """F8: insert ``(NumOfLines: N)`` right after the ``(Y range: ...)`` comment.
+
+    The firmware reads the X/Y range comments to size the heightmap and jog
+    limits, and NumOfLines for the progress display.  FlatCAM emits the ranges
+    but not the line count, so add it here; N is the file's line count.  No-op
+    when a NumOfLines comment is already present or there is no Y range comment.
+    """
+    if re.search(r"\(NumOfLines:", gcode, re.I):
+        return gcode, False
+    lines = gcode.splitlines(keepends=True)
+    n = len(lines)
+    for i, line in enumerate(lines):
+        if re.search(r"\(Y range:", line, re.I):
+            lines.insert(i + 1, "(NumOfLines: %d)\n" % n)
+            return "".join(lines), True
+    return gcode, False
+
+
 def parse_excellon_tools(text):
     """{tool_number: diameter_mm} from an Excellon drill file."""
     return {int(m.group(1)): float(m.group(2)) for m in TOOL_DEF_RE.finditer(text)}
+
+
+def collapse_diameters(diameters, tol=0.1):
+    """F6 drill discipline: merge near-identical drill diameters onto one nominal.
+
+    0.8/0.85 -> 0.8 and 1.0/1.1 -> 1.0: diameters within `tol` mm collapse onto
+    the smallest (nominal) value of the group, so a single collet serves them and
+    the tool table stays short.  Returns the sorted list of nominal diameters.
+    """
+    nominals = []
+    for d in sorted(set(diameters)):
+        if nominals and d - nominals[-1] <= tol + 1e-9:
+            continue  # same nominal group as the previous diameter
+        nominals.append(d)
+    return nominals
 
 
 def count_drills(gcode):
@@ -138,6 +172,41 @@ def inject_markers(gcode, tools, counts=None):
     return text + ("\n" if gcode.endswith(("\n", "\r\n")) else "")
 
 
+M0_LINE_RE = re.compile(r"^\s*M0\s*$", re.I)
+NUMOFLINES_RE = re.compile(r"\(NumOfLines:[^)]*\)", re.I)
+
+
+def strip_m0(gcode):
+    """Drop the M0 FlatCAM emits after every M6.
+
+    The tool-change dialog already stops the job at each M6; the M0 that follows
+    stops it a second time as a plain job pause the wizard never explains. One
+    stop per change is the dialog's job.
+    """
+    return "".join(ln for ln in gcode.splitlines(keepends=True) if not M0_LINE_RE.match(ln))
+
+
+def collapse_drill_pecks(gcode):
+    """Collapse the 4-peck drill cycle to a single plunge at the same Z feed.
+
+    Operator call, 2026-12-23: one down at the file's existing F-feed (slow, so the
+    bit is fed at the proven rate) and one rapid up, instead of four down/up pecks.
+    The cost is mid-hole chip clearing; the peck depths were -0.5/-1.0/-1.5/-1.7 on
+    this fixture, and the collapse keeps the final depth verbatim. Returns
+    (text, n_collapsed); n==0 when the file has no peck cycle.
+    """
+    pat = re.compile(
+        r"(G00 X[\d.]+ Y[\d.]+[ \t]*\n)"
+        r"(G01 Z-[\d.]+\nG01 Z0\nG00 Z[\d.]+\n){3}"
+        r"G01 Z-(?P<final>[\d.]+)\nG01 Z0\nG00 Z[\d.]+\n")
+    n = 0
+    def sub(m):
+        nonlocal n
+        n += 1
+        return "%sG01 Z-%s\nG00 Z2.0000\n" % (m.group(1), m.group("final"))
+    return pat.sub(sub, gcode), n
+
+
 def process_file(path, tools=None, counts=None, tool=None):
     """Apply the contract fixes in place; returns a list of change descriptions."""
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -154,6 +223,10 @@ def process_file(path, tools=None, counts=None, tool=None):
         text = inject_markers(text, tools, counts)
         if has_markers(text):
             changes.append("added tool-change markers")
+
+    text, added_nol = ensure_num_of_lines(text)
+    if added_nol:
+        changes.append("added NumOfLines")
 
     if text != original:
         with open(path, "w", encoding="utf-8") as fh:

@@ -39,6 +39,7 @@
 #include "heightmap.h"
 #include "ota.h"
 #include "ui.h"
+#include "memmon.h"
 #include "uart_serial.h"
 #include "timers.h"
 #include "nvs.h"
@@ -3889,6 +3890,8 @@ bool driver_init (void)
 #if UI_ENABLE
     ui_init();
 #endif
+
+    memmon_init();                  // memory headroom: logged every 10 s while a job runs
 
 #if MPG_ENABLE == 1
     if(!hal.driver_cap.mpg_mode)

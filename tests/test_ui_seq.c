@@ -21,7 +21,11 @@ static int fails = 0;
 static struct {
     float mz, wco_z, home_z;
     bool z_homed, fully_homed, probe_found;
+    float touch_a, touch_b;     /* ui_seq_state_t's probe.z latches - same layout */
     float x, y;                 /* work */
+    float surface;              /* machine Z of the copper; NAN = nothing under the tip */
+    float slow_err;             /* added to the 2nd slow touch (to force a disagreement) */
+    int slow_n;
 } m;
 
 static void reset (void)
@@ -31,6 +35,10 @@ static void reset (void)
     m.home_z = -2.000f;                                          /* the board: home_z = -2 */
     m.z_homed = m.fully_homed = true;
     m.probe_found = true;
+    m.touch_a = m.touch_b = NAN;
+    m.surface = m.wco_z;
+    m.slow_err = 0.0f;
+    m.slow_n = 0;
     m.x = m.y = 0.0f;
 }
 
@@ -41,11 +49,17 @@ static void apply (const char *line)
 
     if(!strcmp(line, "$H") || !strcmp(line, "$HZ")) { m.mz = m.home_z; return; }
     if(sscanf(line, "G10 L20 P1 Z%f", &v) == 1) { m.wco_z = m.mz - v; return; }
+    if(sscanf(line, "G91 G0 Z%f", &v) == 1) { m.mz += v; return; }
     if(sscanf(line, "G90 G53 G0 Z%f", &v) == 1) { m.mz = v; return; }
     if(sscanf(line, "G90 G1 X%f Y%f", &m.x, &m.y) == 2) return;
     if(sscanf(line, "G90 G1 Z%f", &v) == 1) { m.mz = v + m.wco_z; return; }
-    /* G38.3: descend to the surface (the probe stops there) */
-    if(strstr(line, "G38.3")) { m.mz = m.probe_found ? m.wco_z : m.mz; }
+    /* G91 G38.3 Z-d: descend; stop at the surface if it is within d, else at the end */
+    if(sscanf(line, "G91 G38.3 Z%f", &v) == 1) {
+        float hit = m.surface;
+        if(strstr(line, "F20") && ++m.slow_n == 2) hit += m.slow_err;
+        m.probe_found = !isnan(hit) && hit >= m.mz + v;
+        m.mz = m.probe_found ? hit : m.mz + v;
+    }
 }
 
 static int run (ui_seq_id_t id, const float *p, const char *title, bool verbose)
@@ -57,6 +71,9 @@ static int run (ui_seq_id_t id, const float *p, const char *title, bool verbose)
     if(verbose) printf("\n  %s\n", title);
 
     for(unsigned s = 0; s < steps; s++) {
+        int l = ui_seq_plan_latch(id, s);             /* what ui_seq_peek does before planning */
+        if(l == 1) m.touch_a = m.probe_found ? m.mz : NAN;
+        if(l == 2) m.touch_b = m.probe_found ? m.mz : NAN;
         int r = ui_seq_plan(id, s, (const ui_seq_state_t *)&m, p, line, sizeof(line));
         if(r < 0) break;
         if(r == 0) continue;
@@ -93,7 +110,8 @@ int main (void)
     /* 1. probe from the surface: down, zero, retract exactly the clearance.
           A miss cannot bury the tool because the target is the surface itself. */
     reset();
-    run(UI_SEQ_PROBE_Z, probe, "probe.z (head on the surface)", true);
+    m.mz = m.wco_z + 1.0f;                       /* 1 mm above the copper */
+    run(UI_SEQ_PROBE_Z, probe, "probe.z (1 mm above the surface)", true);
     CHECK(fabsf((m.mz - m.wco_z) - PCB_CLEARANCE_MM) < 0.02f,
           "probe leaves the head %.1f mm above the new Z0", (double)(m.mz - m.wco_z));
 
@@ -139,22 +157,19 @@ int main (void)
         /* P9(b): a MISS sends no G10 - zeroing Z at a height that is not the surface is the bug
            - and returns the head by the same window. */
         {
-            int g10 = 0;
-            char back[64] = "";
+            float start;
 
             reset();
-            m.probe_found = false;
+            m.surface = NAN;                       /* clip off / nothing under the tip */
             m.mz = m.wco_z + 1.5f;
-            for(unsigned s = 0; s < ui_seq_plan_steps(UI_SEQ_PROBE_Z); s++)
-                if(ui_seq_plan(UI_SEQ_PROBE_Z, s, (const ui_seq_state_t *)&m, probe, line, sizeof(line)) > 0) {
-                    if(strstr(line, "G10")) g10++;
-                    if(s == 3) snprintf(back, sizeof(back), "%s", line);
-                }
-            CHECK(g10 == 0, "probe.z: a missed probe sends no G10 anywhere in the plan (%u steps, %d matching lines)",
-                  ui_seq_plan_steps(UI_SEQ_PROBE_Z), g10);
-            CHECK(strcmp(back, want_return) == 0,
-                  "probe.z: a missed probe returns the head by the travelled window (%s)", back);
-            m.probe_found = true;
+            start = m.mz;
+            float wco0 = m.wco_z;
+            run(UI_SEQ_PROBE_Z, probe, "probe.z (miss)", false);
+            CHECK(m.wco_z == wco0, "probe.z: a missed probe zeroes nothing (wco %.3f unchanged)", (double)m.wco_z);
+            CHECK(fabsf(m.mz - start) < 0.001f,
+                  "probe.z: a missed probe returns the head by the travelled window (back at %.3f, started %.3f)",
+                  (double)m.mz, (double)start);
+            (void)want_return;
         }
 
         /* P9(c): the search line is relative and does not depend on where the head is. */
@@ -176,27 +191,42 @@ int main (void)
         }
     }
 
-    /* 2b. a miss zeros nothing and returns the head to where it started */
+    /* 2b. Z0 is the AVERAGE of the two slow touches, the same recipe as every grid point */
     reset();
-    m.probe_found = false;
-    m.mz = m.wco_z + 1.5f;
+    m.mz = m.wco_z + 1.0f;
+    m.surface = m.wco_z - 0.033f;                  /* the copper is 0.033 below the old Z0 */
+    run(UI_SEQ_PROBE_Z, probe, "probe.z (fast + 2 slow, average)", true);
+    CHECK(fabsf(m.wco_z - (-92.829f - 0.033f)) < 1e-4f && !isnan(m.touch_a) && !isnan(m.touch_b),
+          "probe.z: Z0 = the slow touches' average (%.4f, touches %.4f %.4f)",
+          (double)m.wco_z, (double)m.touch_a, (double)m.touch_b);
+    CHECK(fabsf((m.mz - m.wco_z) - PCB_CLEARANCE_MM) < 0.02f,
+          "probe.z: ends %.2f mm above the new Z0", (double)(m.mz - m.wco_z));
     {
-        char zero[64] = "", back[64] = "";
-        ui_seq_plan(UI_SEQ_PROBE_Z, 2, (const ui_seq_state_t *)&m, probe, zero, sizeof(zero));
-        int r = ui_seq_plan(UI_SEQ_PROBE_Z, 3, (const ui_seq_state_t *)&m, probe, back, sizeof(back));
+        char l2[64] = "";
+        ui_seq_plan(UI_SEQ_PROBE_Z, 2, (const ui_seq_state_t *)&m, probe, l2, sizeof(l2));
         char want[64];
-        snprintf(want, sizeof(want), "G91 G0 Z%.3f F300", (double)UI_PROBE_SEARCH_MM);
-        CHECK(zero[0] == '\0' && r == 1 && strstr(back, want) != NULL,
-              "a missed probe skips the zero and retracts the travel (%s)", back);
+        snprintf(want, sizeof(want), "G91 G38.3 Z-%.3f F%.0f", (double)PROBE_SLOW_REACH, (double)PROBE_SLOW_MMPM);
+        CHECK(strcmp(l2, want) == 0, "probe.z: the slow touch is the grid's recipe (%s)", l2);
     }
-    m.probe_found = true;
+
+    /* 2c. slow touches that DISAGREE zero nothing and leave the head clear of the copper */
+    reset();
+    m.mz = m.wco_z + 1.0f;
+    m.slow_err = 0.02f;                            /* 2nd slow touch 0.02 mm off (> tolerance) */
+    {
+        float wco0 = m.wco_z;
+        run(UI_SEQ_PROBE_Z, probe, "probe.z (touches disagree)", false);
+        CHECK(m.wco_z == wco0 && !ui_seq_plan_zero_ok((const ui_seq_state_t *)&m),
+              "probe.z: touches 0.02 apart zero nothing (wco %.3f unchanged)", (double)m.wco_z);
+        CHECK(m.mz - m.surface > 1.5f, "probe.z: and the head ends %.2f mm above the copper", (double)(m.mz - m.surface));
+    }
 
     /* 3. the same sequence a second time must not lift again */
     n = count_z(UI_SEQ_PROBE_Z, probe);
     reset();
-    for(unsigned s = 0; s < 3; s++) { if(ui_seq_plan(UI_SEQ_PROBE_Z, s, (const ui_seq_state_t *)&m, probe, line, sizeof(line)) > 0) apply(line); }
+    run(UI_SEQ_PROBE_Z, probe, "probe.z", false);
     m.mz = m.wco_z + PCB_CLEARANCE_MM;                      /* already at the clearance */
-    CHECK(ui_seq_plan(UI_SEQ_PROBE_Z, 3, (const ui_seq_state_t *)&m, probe, line, sizeof(line)) == 0,
+    CHECK(ui_seq_plan(UI_SEQ_PROBE_Z, 7, (const ui_seq_state_t *)&m, probe, line, sizeof(line)) == 0,
           "probe retract is a no-op when the head is already clear (%d Z lines in the plan)", n);
 
     /* 3. clearance is a floor, never a raise beyond the surface */

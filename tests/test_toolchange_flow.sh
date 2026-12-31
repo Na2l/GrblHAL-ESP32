@@ -47,11 +47,17 @@ has main/index.html 'asks for a new tool'                "a file with more than 
 # ---- 6. no stale line count from another file ------------------------------------------------
 has main/ui.c 'ui_job_last_file'                         "the idle job answer names the file its line count belongs to" $?
 
-# ---- 7. the map is kept only for a tool change ----------------------------------------------
-has main/heightmap_plugin.c 'hm_on_tool_changed'         "a completed tool change arms the exception" $?
-has main/heightmap_plugin.c 'hm_map_keep_next = true;'   "the flag is set (and only by the tool-changed hook)" $?
-has main/heightmap_plugin.c 'map kept (new tool, same board)' "the kept map is reported, not silent" $?
+# ---- 7. EVERY work-zero change invalidates the map (operator, 2026-12-30: no tool-change exception)
+has main/heightmap_plugin.c 'map invalidated (work zero changed)' "a work-zero change invalidates the map, and says so" $?
+! grep -qF 'hm_map_keep_next = true;' main/heightmap_plugin.c; g "no tool-change exception: nothing arms a kept map" $?
 has main/heightmap_plugin.c 'heightmap_reset();'         "every other zeroing still invalidates the map" $?
+
+# ---- 7b. NEVER compensate twice (garage-door3, 2026-12-30): the live hook adds nothing while a
+#      compensated copy streams, decided from the FILE (its HMCOMP header) on every move - no flag
+has main/heightmap_plugin.c 'if(hm_precomp_stream())'                 "the live hook checks the streaming file on every move" $?
+has main/heightmap_plugin.c 'hal.stream.file == hm_precomp_handle'    "the mark is valid only while THAT file streams" $?
+has main/heightmap_plugin.c 'grbl.on_file_open = hm_file_open;'       "every opened stream is classified by its first line" $?
+hasnt main/heightmap_plugin.c 'if(heightmap_comp_precompensated())'   "the old timing flag no longer gates the hook" $?
 
 # ---- 8. the feed ceiling is on the command line, where the clamp sees it ---------------------
 has platformio.ini 'DMAX_FEED_RATE_OVERRIDE=300'         "the override ceiling is a build define planner.c/protocol.c can see" $?
